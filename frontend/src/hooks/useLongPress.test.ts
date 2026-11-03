@@ -3,7 +3,8 @@ import { createElement } from 'react'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { TouchEvent } from 'react'
-import { useLongPress, findScrollContainer, SCROLL_COOLDOWN_MS } from './useLongPress'
+import { useLongPress, SCROLL_COOLDOWN_MS } from './useLongPress'
+import { findScrollContainer } from '../utils/scrollContainer'
 
 type HookResult = ReturnType<typeof useLongPress>
 

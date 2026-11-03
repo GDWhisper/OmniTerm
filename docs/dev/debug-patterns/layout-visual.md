@@ -113,10 +113,11 @@
 
 **诊断信号**：`getBoundingClientRect()` 的 x/y ≈ 预期值 × z 且元素宽高也放大 z 倍；界面缩放 = 100% 时完全正常，≠ 100% 时明显错位——先怀疑坐标值，实测 rect 再定罪，别在偏移常数上瞎调。修复后对照 `Layout.tsx` 里 `translateY(vvOffsetTop / zoom)` 的既有补偿惯例。
 
-**适用**：任何跟随指针/视口的 fixed 悬浮层（拖拽预览、tooltip、自定义 menu）在全局 zoom 容器内用物理坐标定位时。
+**适用**：任何跟随指针/视口或做运行时像素夹取的悬浮层（拖拽预览、tooltip、自定义 menu）在全局 zoom 容器内定位时。**不限于 fixed**——absolute 浮层只要用 rect 值做夹取，与 layout 值（`offsetWidth`/`clientWidth`）混算同样会漂移。
 
 **案例证据**：
 - 2026-08-12 FileManager 拖拽预览不贴鼠标：鼠标 200px 处预览落 265px（z=1.25），且预览自身又套了 `zoom: uiZoom/100` 二次缩放。修复：去内层 zoom，translate 除以 z。
+- 2026-11-03 聊天气泡动作条 hover 浮层（`MessageActionBar` label）与读数说明浮层（`ChatMessage::clampMetaTip`）在 UI 缩放 150% 下向左漂移 100+px（实测按钮 x=630、浮层 x=525）：两处夹取都把 `getBoundingClientRect()` 的物理坐标（`rect.left`）与 `clientWidth` 的**未缩放布局值**相加得到「可见区右缘」，再拿 `offsetWidth` 当浮层宽度，最后把物理差值直接写进 absolute 浮层的 `left`——三个量分属两套坐标系，缩放因子逐项放大误差。修复：抽 `utils/floatAnchor.ts`（`renderScale` / `visibleBounds`），比较统一用物理坐标，写回 `left` 时除以缩放比；滚动容器查找抽到 `utils/scrollContainer.ts` 共用。**本模式不止 fixed 浮层**——absolute 浮层只要参与运行时像素夹取，同样受 zoom 影响；判据是「有没有把 layout 值与 rect 值混算」。
 
 ---
 

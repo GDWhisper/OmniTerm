@@ -47,6 +47,12 @@ Prefix each entry with the area it affects:
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- [frontend] 修复界面缩放 ≠ 100% 时聊天气泡动作条 tooltip 与读数说明浮层横向漂移（150% 缩放下实测偏移 100+px）：运行时夹取统一改用 `getBoundingClientRect()` 物理坐标，写回 `left` 时除回缩放因子，公共几何逻辑收敛到 `frontend/src/utils/floatAnchor.ts` (2026-11-03 01:42)
+
 ## [0.3.7] - 2026-10-28
 
 ### Added

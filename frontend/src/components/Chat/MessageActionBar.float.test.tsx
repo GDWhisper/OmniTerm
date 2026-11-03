@@ -105,9 +105,13 @@ function mockLayout(
     }
     const r = btnRects.get(this)
     if (r) return { ...zero, ...r, width: r.right - r.left, height: r.bottom - r.top }
+    if (this.tagName === 'SPAN') {
+      return { ...zero, width: LABEL_W, height: 20, right: LABEL_W, bottom: 20 }
+    }
     return zero
   })
   offsetWidthSpy.mockImplementation(function (this: HTMLElement) {
+    if (this === scroller) return CONTAINER.right - CONTAINER.left
     if (this.classList.contains('chat-msg-action-btn')) return BTN_W
     return this.tagName === 'SPAN' ? LABEL_W : 0
   })
@@ -160,6 +164,68 @@ describe('MessageActionBar label float horizontal clamp', () => {
       expect(label.style.left).toBe('0px')
     } finally {
       restore()
+    }
+  })
+
+  it('clamps in physical pixels under UI zoom (CSS zoom)', () => {
+    // 界面缩放 ≠ 100% 时 offsetWidth/clientWidth 是**未缩放布局值**，rect 是**物理值**。
+    // 修复前混用两者（visibleRight = rect.left + clientWidth）会把浮层向左推
+    // 100+px：150% 缩放下实测按钮 x=630、浮层 x=525（2026-11-03 用户报告 tooltip 漂移）。
+    const scroller = renderBar([action('copy', 'chat.msg.copy')])
+    const button = container.querySelector<HTMLElement>('.chat-msg-action-btn')!
+    const label = button.querySelector<HTMLElement>('span')!
+
+    // 150% 缩放：容器布局宽 500（含 15px 滚动条槽位）→ 物理宽 750；
+    // 按钮布局宽 20 → 物理宽 30；浮层布局宽 47 → 物理宽 70.5。
+    const SCALE = 1.5
+    const CONTAINER_LEFT = 100
+    const CONTAINER_RIGHT = 850
+    const BTN_LEFT = 800
+    const zero = { x: 0, y: 0, width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, toJSON: () => ({}) }
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    rectSpy.mockImplementation(function (this: HTMLElement) {
+      if (this === scroller) {
+        return {
+          ...zero,
+          left: CONTAINER_LEFT,
+          right: CONTAINER_RIGHT,
+          top: 40,
+          bottom: 600,
+          width: CONTAINER_RIGHT - CONTAINER_LEFT,
+          height: 560,
+        }
+      }
+      if (this === button) {
+        return { ...zero, left: BTN_LEFT, right: BTN_LEFT + 30, top: 100, bottom: 121, width: 30, height: 21 }
+      }
+      if (this === label) {
+        return { ...zero, right: 70.5, bottom: 29.75, width: 70.5, height: 29.75 }
+      }
+      return zero
+    })
+    const offsetWidthSpy = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get')
+    offsetWidthSpy.mockImplementation(function (this: HTMLElement) {
+      if (this === scroller) return 500
+      if (this === button) return 20
+      return 0
+    })
+    const clientWidthSpy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+    clientWidthSpy.mockImplementation(function (this: HTMLElement) {
+      return this === scroller ? 485 : 0
+    })
+
+    try {
+      hover(button)
+
+      // 可见区右缘 = 850 - (500 - 485) × 1.5 = 827.5；浮层物理宽 70.5、间隙 6。
+      const renderedLeft = BTN_LEFT + Number.parseFloat(label.style.left || '0') * SCALE
+      expect(renderedLeft).toBeCloseTo(827.5 - 70.5 - 6, 1)
+      expect(renderedLeft + 70.5).toBeLessThanOrEqual(827.5)
+      expect(renderedLeft).toBeGreaterThanOrEqual(CONTAINER_LEFT)
+    } finally {
+      rectSpy.mockRestore()
+      offsetWidthSpy.mockRestore()
+      clientWidthSpy.mockRestore()
     }
   })
 })
