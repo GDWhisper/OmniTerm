@@ -1,0 +1,66 @@
+# 前端界面审查发现项（交互 + 审美）
+
+> 状态：设计稿（2026-12-12，**未实施**，本轮只落盘不改码）
+> 来源：2026-12-12 实机走查（dev 实例，headless Chromium）
+> 触发条件：排期前端体验向改进；或修改下表所列文件时顺带处理对应项
+> 关联：`docs/visual-design/ui-style-guide.md`（视觉规格）、`docs/architecture/frontend-patterns.md`（组件结构）、`docs/dev/plans/backlog/improvement-directions-remaining.md`（其余体验向 backlog）
+
+## 0. 复核方式与边界
+
+- 视口：桌面 1440×900、移动 390×844；主题：亮（Parchment A2）/ 暗（Deep-space）各一遍。
+- 覆盖面板：侧栏（项目 / worktree / 会话行）、终端、聊天（含已结束只读态）、文件表 + 预览抽屉、GIT、设置、新建会话弹窗。
+- 数据来源：截图目视 + `getComputedStyle` / `getBoundingClientRect` / `scrollWidth` 实测；对比度按 WCAG 相对亮度公式离线计算。
+- **不纳入范围**：未改任何代码；未评估后端与性能；未覆盖 Firefox / Safari；未在真实触屏设备上验证（仅 headless Chromium 模拟视口）；未覆盖 ACP 活跃会话的流式交互（本轮打开的 ACP 会话为已结束只读态，未 spawn agent）。
+
+## 1. P0 — 必修（肉眼可见的缺陷）
+
+| ID | 现象 | 实测证据 | 位置 | 建议 |
+|----|------|----------|------|------|
+| U01 | 侧栏会话时间被裁成 `just n` | 「just now」需 58px，槽宽固定 44px 且 `overflow:hidden` | `frontend/src/index.css:1466`（`--session-age-width: 44px`）、`index.css:1578-1588`（`.session-age`） | 槽宽提到 ~60px；或文案改短（`now` / `刚刚`） |
+| U02 | 桌面默认侧栏宽度下 logo 字标被截断成 `OMNITE…` | 默认宽 256px；字标 `scrollWidth` 140 / `clientWidth` 139，样式带 `text-overflow: ellipsis` | `frontend/src/stores/appStore.ts:29-30`（`MIN_SIDEBAR_WIDTH` / `DEFAULT_SIDEBAR_WIDTH`）、`frontend/src/index.css:1722-1732`（`.logo-wordmark` 17px） | 字标降到 15px；或默认宽度提到 272px（品牌锚点不应被截断） |
+| U03 | 设置面板导航 9 个标签里 5 个被截断；内容区出现横向滚动条 | 导航列固定 92px、`clientWidth` 87px；所需宽度 APPEARANCE 117 / NOTIFICATIONS 147 / TERMINAL 97 / SESSIONS 97 / LANGUAGE 97。面板高度 `calc(33vh)` → 900px 视口仅 297px，主题三段按钮溢出触发横向滚动 | `frontend/src/index.css:1951-1978`（`.settings-tabs` / `.settings-tab`）、`frontend/src/components/Settings/SettingsPopup.tsx:70`（`height: calc(33vh / zoomRatio)`） | 导航列 ~150px（或允许换行 / 缩小字距）；高度改 `min(560px, 60vh)` |
+| U04 | 文件表「最后修改」列每行都被省略 | 窄面板 fit 分配 mtime 80px（372px 容器用例），而 `2026-12-12 09:01` 需 114px；表头 `LAST MODIFIED` 也被截成 `LAST MODIF` | `frontend/src/components/FileManager/fileTableLayout.ts`（`fitFileTableColumns` 窄容器分支）、`frontend/src/index.css:827-830`（`.fm-th-mtime` min-width 80px） | 窄宽度改紧凑格式（`12-12 09:01` 或相对时间）；或 mtime 下限抬到 114px、让 name 先收缩 |
+
+## 2. P1 — 审美 / 可读性
+
+| ID | 现象 | 实测证据 | 位置 | 建议 |
+|----|------|----------|------|------|
+| U05 | 项目路径几乎看不清 | 10px + `--text-faint`：暗色 2.01:1、亮色 2.24:1（AA 需 4.5:1） | 项目卡路径文本（`--text-faint`，10px） | 改 `--text-secondary`，或字号提到 11–12px |
+| U06 | 亮色主题强调文字对比度不足 | `--accent` `#58A6FF` 在羊皮纸底上 1.92–2.15:1；命中路径面包屑、「展开更多」、激活 tab 文字 | `docs/visual-design/ui-style-guide.md` §1.1 token 表 | 为「羊皮纸上的强调文字」单设深蓝（如 `#1F6FEB`），不要直接复用 `--accent` |
+| U07 | 终端空态第二行提示基本不可见 | `--text-dim` 在亮色底上 1.49–1.67:1 | `frontend/src/components/Terminal/Terminal.tsx:325`（`color: var(--text-dim)`） | 改 `--text-faint` 以上档位 |
+| U08 | 硬角体系被局部破坏 | `borderRadius: '4px'` + `outline: 'none'`（无 focus-visible 替代）；另有 `rounded-md` / `rounded-lg` / `rounded-full` 若干（移动端底部胶囊 20px） | `frontend/src/components/Sidebar/CreateSessionModal.tsx:46,51`；`components/Layout/MobileNav.tsx:42,63`；`components/Settings/AgentSettings.tsx:27,34` 等 | 与 ui-style-guide「全局硬角 / radius 0」对齐；补 focus-visible |
+| U09 | 同一工具栏两种按钮语言 | GIT 面板 FETCH/PULL/PUSH 为无阴影细框，旁侧分支按钮为 accent 描边 + 硬阴影 | `frontend/src/components/GitPanel/` 顶部工具栏 | 统一到 `.btn-pixel` / `.pixel-press` 体系 |
+| U10 | 终端 / 聊天标题栏不带会话名 | 标题栏只有 `◆ TERMINAL` + LIVE、`◆ CHAT` + 状态徽标 | `frontend/src/components/Terminal/Terminal.tsx:336-341`、`frontend/src/components/Chat/ChatView.tsx:1076-1078` | 标题栏显示会话名（截断 + hover 全文），侧栏收起时也能确认当前会话 |
+
+## 3. P1 — 交互顺畅
+
+| ID | 现象 | 实测证据 | 位置 | 建议 |
+|----|------|----------|------|------|
+| U11 | 移动端点会话不跳转，需再点一次底部 tab | 激活会话后 `activeTab` 不变（实测点击后仍停在 sessions 标签） | `frontend/src/stores/appStore.ts:615` 起 `activateSession`（不写 `activeTab`）；`components/Layout/Layout.tsx:486` 只在 `onSessionClick` 设 `sessions` | 激活后自动切 `terminal`（批量选择模式除外） |
+| U12 | 移动端「上次输入」悬浮卡静止时压在正文首行上 | 绝对定位 + `top: CHAT_PROMPT_CARD_TOP_PX`；390px 宽下实测卡片覆盖 y≈76 处正文 | `frontend/src/components/Chat/ChatView.tsx:1285-1305` | 移动端给消息区顶部留等高 padding，或卡片缩为一行小标签 |
+| U13 | 无全局快捷键 | document 级 keydown 只有聊天 Ctrl/Cmd+F 与锚定弹窗 Esc；切会话 / 开关侧栏 / 开关右面板全靠鼠标 | `frontend/src/hooks/useChatShortcuts.ts:62`、`frontend/src/hooks/useAnchorPopup.ts:142` | Alt+↑/↓ 或 Ctrl+1..9 切会话、Ctrl+B 侧栏、Ctrl+` 右面板；加「?」快捷键浮层 |
+| U14 | 文件表每行常驻 3 个动作图标（含删除） | 动作列固定 132px，名称列被压缩；破坏性操作常驻 | `frontend/src/components/FileManager/fileTableLayout.ts`（`actions(132)`）、文件表行渲染 | 桌面 hover / focus 才显示，触屏保持常驻 |
+| U15 | 移动端中间 tab 语义与内容不符 | tab 名为 `terminal`（`>_` 图标），ACP 会话实际显示聊天；tab 无 `aria-selected` | `frontend/src/components/Layout/MobileNav.tsx` | ACP 会话时换图标/文案；补 `aria-selected` |
+
+## 4. P2 — 细节
+
+| ID | 现象 | 位置 | 建议 |
+|----|------|------|------|
+| U16 | 新建会话弹窗引擎描述硬编码英文，与中文 UI 混排；未填名时 toast 报 `Session "Unnamed" created` 而侧栏显示 tmux id（`lt_1e699741`），两处名字不一致 | `frontend/src/components/Sidebar/CreateSessionModal.tsx`、toast 文案 | 描述走 i18n；toast 用实际落库名或统一显示规则 |
+| U17 | 终端会话状态图标是灰色小方块，视觉上像未勾选的 checkbox（ACP 为黑底 `A`） | `frontend/src/components/Icons/PixelSprites.tsx`（`status-stopped`） | 终端会话换 `>_` 迷你图标，与 ACP 徽标区分 |
+| U18 | Markdown 预览行内代码底色偏重（像被选中的文本）；句号「。」在 reader 字体栈下垂直居中渲染成 `◦` | `frontend/src/index.css`（`.md-*` / `--reader-font`） | 减轻行内代码底色；`--reader-font` 栈补 CJK 等宽字体 |
+| U19 | GIT 工作区干净时仍占着提交区（输入框 + AMEND + 两个 disabled 按钮 ≈ 面板 1/4 高），空态只有一行字 | `frontend/src/components/GitPanel/` | 无变更时折叠提交区 |
+| U20 | 三个重名会话 `Pi ACP_0829-0027` 无法区分 | 会话名回填链路（见 `docs/dev/plans/2026-10-16-session-title-backfill.md`） | 非纯 UI 问题，但直接影响侧栏扫视；按该计划的口径处理 |
+
+## 5. 环境备注（非 UI 问题）
+
+本机 `localhost` 解析到 `::1`，而 dev 后端只绑 `127.0.0.1`，Vite 代理（`frontend/vite.config.ts` target `http://localhost:${backendPort}`）在本机出现 502，前端停在加载态。走查时临时加了 `::1:9777 → 127.0.0.1:9777` 转发才通。`./dev.sh start` 后前端若一直转圈，先查这一项（Node 的 happy-eyeballs 是否生效未确证）。
+
+## 6. 推进建议
+
+1. 先修 P0（U01–U04）：都是单点 CSS / 文案 / 分配算法小改动，收益最直接。
+2. 再做 P1 审美（U05–U07）：token 层面一次改到位，避免各组件各调一次。
+3. 交互项（U11–U15）按触达频率排：U11 > U13 > U14 > U12 > U15。
+4. P2 随对应文件被触碰时顺带处理（U16–U20）。
+
+实施后需回写：本文件状态与各项结论；涉及视觉规格变更的同步 `docs/visual-design/ui-style-guide.md`；有实质性用户可见改动按核心规则 2 写 `CHANGELOG.md`。
