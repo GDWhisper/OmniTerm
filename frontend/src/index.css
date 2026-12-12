@@ -2098,7 +2098,12 @@ body.parchment-texture {
    ──────────────────────────────────────────────────────────────────── */
 .chat-markdown {
   color: var(--text-primary);
+  /* 无空格超长 token（URL / hash / 路径）的换行兜底。两条一起给：
+     `overflow-wrap: anywhere` 是标准值，`word-break: break-word` 是旧引擎也认的
+     同名语义（layout-visual 模式 7：兜底属性放共享容器，别只在气泡的 inline
+     样式里兜）；缺了它，链接会按 max-content 画到气泡/消息列外。 */
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 /* 首块贴顶、尾块贴底：气泡 padding 已是边界留白 */
 .chat-markdown > :first-child { margin-top: 0; }

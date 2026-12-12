@@ -1182,7 +1182,17 @@ export const ChatMessageView = memo(function ChatMessageView({ message, sessionI
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}
         onTouchCancel={onTouchCancel}
-        style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', padding: '4px 12px' }}
+        style={{
+          // 行宽必须 definite：气泡的 maxWidth(85%)、过程容器与 meta 行都以行宽为
+          // 百分比基准。显式 100%（而非只靠 flex column stretch）让消息列在
+          // 祖先宽度被算成不定宽的引擎/缩放下仍能收口——否则 85% 退化成 auto，
+          // 气泡按 max-content 撑开，长 URL 会画到消息列外被 overflow-x clip 裁掉。
+          width: '100%',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'flex-end',
+          padding: '4px 12px',
+        }}
       >
         {label}
         <div
@@ -1410,6 +1420,8 @@ export const ChatMessageView = memo(function ChatMessageView({ message, sessionI
       onTouchEnd={onTouchEnd}
       onTouchCancel={onTouchCancel}
       style={{
+        // 同 user 分支：显式行宽，保证气泡 85% / 过程容器 85% 有 definite 基准。
+        width: '100%',
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'flex-start',

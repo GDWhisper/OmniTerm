@@ -1065,6 +1065,12 @@ export function ChatView() {
       onKeyDown={onKeyDown}
       style={{
         height: '100%',
+        // 显式宽度：消息行的 85% 上限、浮层 clamp 都以「行宽」为基准。行宽过去
+        // 只靠 flex column 的 stretch 继承，一旦某层祖先在特定引擎/缩放下被算成
+        // 不定宽，百分比会退化成 auto（气泡变 max-content，长 URL 画到消息列外
+        // 被 clip）。整条链（本容器 → 滚动面 → OverlayScroll 内容面 → 消息行）
+        // 都显式 100%，把 definiteness 从聊天面板一路传下去。
+        width: '100%',
         display: 'flex',
         flexDirection: 'column',
         background: 'var(--bg-base)',
@@ -1168,6 +1174,7 @@ export function ChatView() {
           position: 'relative',
           flex: 1,
           minHeight: 0,
+          width: '100%',
           display: 'flex',
           flexDirection: 'column',
         }}
@@ -1175,10 +1182,11 @@ export function ChatView() {
         <OverlayScroll
           ref={scrollRef}
           onScroll={handleScroll}
-          style={{ flex: 1, minHeight: 0 }}
+          style={{ flex: 1, minHeight: 0, width: '100%' }}
           contentStyle={{
             display: 'flex',
             flexDirection: 'column',
+            width: '100%',
             padding: '8px 0',
             fontSize: chatFontSize,
             // 消息列只做纵向滚动，横向一律 clip。OverlayScroll 只设 overflowY，

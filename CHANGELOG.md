@@ -51,6 +51,7 @@ Prefix each entry with the area it affects:
 
 ### Fixed
 
+- [frontend] 修复 ACP 聊天气泡内长 URL（GitHub Release 链接等）溢出气泡、画到消息列外被裁掉：宽度链（ChatView 根 → 消息列包装层 → `OverlayScroll` 外层/内容面 → `.chat-msg-row`）改为逐级显式 `width: 100%`，气泡/过程容器的 `max-width: 85%` 不再依赖 flex stretch 继承的偶然 definite；`.chat-markdown` 同时补 `word-break: break-word` 作为旧引擎的换行兜底（`frontend/src/components/Chat/ChatView.tsx`、`ChatMessage.tsx`、`frontend/src/index.css`） (2026-12-12 09:59)
 - [frontend] 修复界面缩放 ≠ 100% 时聊天气泡动作条 tooltip 与读数说明浮层横向漂移（150% 缩放下实测偏移 100+px）：运行时夹取统一改用 `getBoundingClientRect()` 物理坐标，写回 `left` 时除回缩放因子，公共几何逻辑收敛到 `frontend/src/utils/floatAnchor.ts` (2026-11-03 01:42)
 
 ## [0.3.7] - 2026-10-28
