@@ -1,5 +1,5 @@
 use agent_client_protocol::schema::v1::{
-    SessionConfigKind, SessionConfigOption, SessionConfigSelectOptions,
+    SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory, SessionConfigSelectOptions,
 };
 use sqlx::SqlitePool;
 
@@ -55,6 +55,32 @@ pub async fn save_agent_pref(
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// 会话级锚定：仅当该会话尚未记录此配置项时写入当前值。
+///
+/// 与 [`save_session_config`] 的差别是 `DO NOTHING`——用于「会话开始时把 agent
+/// 当前模型固定下来」：用户主动 set 过的行（以及更早锚定的行）永不被覆盖。
+/// 返回是否真正插入了新行（已有行 → `false`）。
+pub async fn pin_session_config(
+    db: &SqlitePool,
+    session_id: &str,
+    config_id: &str,
+    value: &str,
+) -> Result<bool, sqlx::Error> {
+    let now = chrono::Utc::now().to_rfc3339();
+    let result = sqlx::query(
+        "INSERT INTO session_config_options (session_id, config_id, value, updated_at) \
+         VALUES (?, ?, ?, ?) \
+         ON CONFLICT(session_id, config_id) DO NOTHING",
+    )
+    .bind(session_id)
+    .bind(config_id)
+    .bind(value)
+    .bind(&now)
+    .execute(db)
+    .await?;
+    Ok(result.rows_affected() > 0)
 }
 
 pub async fn list_session_configs(
@@ -185,6 +211,31 @@ pub fn validate_config_value(opt: &SessionConfigOption, value: &str) -> bool {
         },
         // §8：未知配置 kind（协议扩展）不恢复该值。
         _ => false,
+    }
+}
+
+/// 选出「模型」配置项。
+///
+/// 先按历史约定 `id == "model"`（当前所有内置 agent 都用这个 id），再按 ACP §12.5
+/// 的语义字段 `category == Model` 兜底——`category` 是**可选**字段，旧实现可能
+/// 不填；反过来，个别 agent 会把模型参数（如 qoder 的 `reasoning_effort`）也标成
+/// `Model`，故 id 命中优先，避免锚错项。
+pub fn find_model_option(options: &[SessionConfigOption]) -> Option<&SessionConfigOption> {
+    options.iter().find(|o| o.id.0.as_ref() == "model").or_else(|| {
+        options.iter().find(|o| matches!(&o.category, Some(SessionConfigOptionCategory::Model)))
+    })
+}
+
+/// 取配置项当前值，序列化口径与 [`crate::acp::client::AcpClient::set_config_option`]
+/// 的 `value` 参数一致：Select → value id 字符串，Boolean → `"true"` / `"false"`。
+/// 未知 kind（协议扩展）→ `None`，调用方跳过。
+pub fn current_config_value(opt: &SessionConfigOption) -> Option<String> {
+    match &opt.kind {
+        SessionConfigKind::Select(sel) => Some(sel.current_value.0.as_ref().to_string()),
+        SessionConfigKind::Boolean(b) => {
+            Some(if b.current_value { "true" } else { "false" }.to_string())
+        }
+        _ => None,
     }
 }
 
@@ -379,6 +430,69 @@ mod tests {
             .expect("session row");
         }
         pool
+    }
+
+    #[test]
+    fn find_model_option_prefers_id_then_category() {
+        let mut model = select_option("model", "Model", "claude", &["claude", "gpt"]);
+        model.category = Some(SessionConfigOptionCategory::Model);
+        let mut reasoning =
+            select_option("reasoning_effort", "Reasoning Effort", "high", &["low", "high"]);
+        // 个别实现会把模型参数也标成 Model——不能因此抢走真正的 model。
+        reasoning.category = Some(SessionConfigOptionCategory::Model);
+        let mode = select_option("mode", "Mode", "plan", &["plan", "auto"]);
+
+        let opts = [reasoning.clone(), model, mode];
+        assert_eq!(find_model_option(&opts).map(|o| o.id.0.as_ref()), Some("model"));
+
+        // 没有 id="model" 时按 category 兜底（category 是可选字段，反之亦然）。
+        let mut vendor = select_option("vendor_model", "Model", "claude", &["claude"]);
+        vendor.category = Some(SessionConfigOptionCategory::Model);
+        assert_eq!(
+            find_model_option(&[vendor, reasoning]).map(|o| o.id.0.as_ref()),
+            Some("vendor_model")
+        );
+
+        // 两者都没有 → 不锚定（能力缺失即 no-op）。
+        assert!(find_model_option(&[select_option("mode", "Mode", "auto", &["auto"])]).is_none());
+    }
+
+    #[test]
+    fn current_config_value_matches_set_config_option_wire_format() {
+        let sel = select_option("model", "Model", "claude", &["claude"]);
+        assert_eq!(current_config_value(&sel).as_deref(), Some("claude"));
+
+        let on = SessionConfigOption::boolean("sandbox", "Sandbox", true);
+        assert_eq!(current_config_value(&on).as_deref(), Some("true"));
+        let off = SessionConfigOption::boolean("sandbox", "Sandbox", false);
+        assert_eq!(current_config_value(&off).as_deref(), Some("false"));
+    }
+
+    #[tokio::test]
+    async fn pin_session_config_never_overwrites_an_existing_row() {
+        let pool = test_pool().await;
+        // 用户主动设置过 → 锚定必须让位。
+        save_session_config(&pool, "s1", "model", "user-choice").await.unwrap();
+        assert!(!pin_session_config(&pool, "s1", "model", "agent-default").await.unwrap());
+        assert_eq!(
+            list_session_configs(&pool, "s1").await.unwrap(),
+            vec![("model".to_string(), "user-choice".to_string())]
+        );
+
+        // 尚无记录 → 写入；再次锚定不重复、不改写。
+        assert!(pin_session_config(&pool, "s1", "mode", "plan").await.unwrap());
+        assert!(!pin_session_config(&pool, "s1", "mode", "auto").await.unwrap());
+        let mut rows = list_session_configs(&pool, "s1").await.unwrap();
+        rows.sort();
+        assert_eq!(
+            rows,
+            vec![
+                ("mode".to_string(), "plan".to_string()),
+                ("model".to_string(), "user-choice".to_string()),
+            ]
+        );
+        // 会话隔离。
+        assert!(list_session_configs(&pool, "s2").await.unwrap().is_empty());
     }
 
     #[tokio::test]

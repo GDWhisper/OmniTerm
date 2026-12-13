@@ -59,6 +59,7 @@ Prefix each entry with the area it affects:
 
 ### Fixed
 
+- [backend] ACP 会话的模型不再随 agent CLI 的全局默认模型变更漂移：会话创建/恢复完成后把 agent 当前模型锚定为会话级偏好（`INSERT ... DO NOTHING`，用户已选值不被覆盖），恢复时只写会话级、不再把会话值提升为 agent 全局默认（避免多会话互相覆盖默认值） (`src/acp/client.rs`、`src/acp/config_prefs.rs`、`src/api/sessions.rs`、`src/ws/acp.rs`) (2026-12-12 18:54)
 - [frontend] 侧栏会话时间「just now」被裁成「just n」：英文文案改为 `now`（槽宽 44px 不变，中文「刚刚」与最宽档位本就在槽内） (`frontend/src/locales/en/translation.json`) (2026-12-12 18:32)
 - [frontend] 默认侧栏宽度下 logo 字标被截断成 `OMNITE…`：`.logo-wordmark` 字号 17→15px（实测溢出 1px） (`frontend/src/index.css`) (2026-12-12 18:32)
 - [frontend] 文件表「最后修改」列每行被省略、表头被裁成 `Last Modif`：自适应列宽把 mtime 下限由 80px 提到 116px，缺口改由文件名列承担（收缩顺序 `size→name→mtime`） (`frontend/src/components/FileManager/fileTableLayout.ts`、`frontend/src/index.css`) (2026-12-12 18:32)

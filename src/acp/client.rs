@@ -1447,7 +1447,32 @@ impl AcpClient {
         resolved
     }
 
+    /// 用户主动修改配置（WS `set_config_option` 帧）：下发 + 写会话级 + 写 agent 级
+    /// 默认值。agent 级只由本路径维护——恢复动作不应改写「新建会话的默认值」。
     pub async fn set_config_option(&self, config_id: &str, value: &str) -> Result<(), AcpError> {
+        self.set_config_option_with_persist(config_id, value, true).await
+    }
+
+    /// 恢复路径专用：下发上次保存的值并写回会话级，但**不**提升为 agent 级默认值。
+    ///
+    /// 旧实现复用 [`Self::set_config_option`]，导致「恢复 A 会话」会把 A 的模型
+    /// 写成该 agent 的全局默认值——多会话各自锚定不同模型时，全局默认值会随最后
+    /// 一个被恢复的会话来回跳。agent 级语义是「用户主动选过的默认」，只应由
+    /// [`Self::set_config_option`] 维护。
+    async fn set_config_option_restored(
+        &self,
+        config_id: &str,
+        value: &str,
+    ) -> Result<(), AcpError> {
+        self.set_config_option_with_persist(config_id, value, false).await
+    }
+
+    async fn set_config_option_with_persist(
+        &self,
+        config_id: &str,
+        value: &str,
+        persist_agent: bool,
+    ) -> Result<(), AcpError> {
         let config_id: Arc<str> = config_id.into();
         let value: Arc<str> = value.into();
 
@@ -1498,8 +1523,9 @@ impl AcpClient {
         if let Some(handle) = self.config_prefs.lock().ok().and_then(|g| g.clone()) {
             config_prefs::persist_config_snapshot(&handle, &new_opts).await;
         }
-        // 配置变更持久化：只记用户主动 set（restore 路径调用本方法写回相同值，幂等）。
-        // 失败仅 warn，不阻断 agent 配置生效。
+        // 会话级持久化：用户主动 set 与 restore 写回都落（restore 借此把 agent 级
+        // 默认值固化为本会话的起始值）。agent 级只在用户主动 set 时写——见
+        // `set_config_option_restored` 的注释。失败仅 warn，不阻断 agent 配置生效。
         if let Some(handle) = self.config_prefs.lock().ok().and_then(|g| g.clone()) {
             if let Err(e) = config_prefs::save_session_config(
                 &handle.db,
@@ -1511,9 +1537,10 @@ impl AcpClient {
             {
                 tracing::warn!(config_id = %config_id, "save session config failed: {}", e);
             }
-            if let Err(e) =
-                config_prefs::save_agent_pref(&handle.db, &handle.agent_id, &config_id, &value)
-                    .await
+            if persist_agent
+                && let Err(e) =
+                    config_prefs::save_agent_pref(&handle.db, &handle.agent_id, &config_id, &value)
+                        .await
             {
                 tracing::warn!(config_id = %config_id, "save agent config pref failed: {}", e);
             }
@@ -1935,6 +1962,10 @@ impl AcpClient {
     /// 过滤规则（§8 多实现兼容）：`config_id` 不在 agent 当前配置集合中 → 跳过
     /// （agent 已移除该项）；`config_prefs::validate_config_value` 不过 → 跳过。
     /// 单项目失败静默跳过 + warn；整体 10s 超时，防止拖慢会话建立/恢复。
+    ///
+    /// 只写会话级、不改 agent 级：恢复动作表达的是「这个会话上次是什么」，不是
+    /// 「这个 agent 的默认值应该改成什么」。否则多会话各自锚定不同模型时，全局
+    /// 默认值会随最后恢复的会话来回跳（见 [`Self::set_config_option_restored`]）。
     pub async fn restore_config_prefs(&self) {
         let Some(handle) = self.config_prefs.lock().ok().and_then(|g| g.clone()) else {
             return;
@@ -1966,7 +1997,7 @@ impl AcpClient {
                     );
                     continue;
                 }
-                if let Err(e) = client.set_config_option(&config_id, &value).await {
+                if let Err(e) = client.set_config_option_restored(&config_id, &value).await {
                     tracing::warn!(config_id = %config_id, "restore config option failed: {}", e);
                 }
             }
@@ -1974,6 +2005,54 @@ impl AcpClient {
         match tokio::time::timeout(Duration::from_secs(10), applied).await {
             Ok(()) => {}
             Err(_) => tracing::warn!("restore_config_prefs timed out after 10s"),
+        }
+    }
+
+    /// 把 agent 当前上报的模型固定为本会话的会话级偏好（已有记录则不改）。
+    ///
+    /// 调用时机：会话创建完成 / 恢复完成、且 [`Self::restore_config_prefs`] 已写回
+    /// 之后。动机（2026-12-12 实测）：agent CLI 的全局默认模型被外部改写后，会话
+    /// 进程重启/空闲回收恢复时会报出新的 `currentValue`；若本会话从未有会话级
+    /// `model` 记录，界面就会跟着全局默认漂移，用户还得重新选一次。锚定后，
+    /// `restore_config_prefs` 会在每次恢复时把本会话的模型写回（用户主动
+    /// `set_config_option` 仍可覆盖本行）。
+    ///
+    /// 无 prefs 句柄（能力探针）、agent 不提供 model 项、或值不可序列化时 no-op。
+    pub async fn pin_current_model(&self) -> bool {
+        let Some(handle) = self.config_prefs.lock().ok().and_then(|g| g.clone()) else {
+            return false;
+        };
+        let opts = self.initial_config_options.lock().ok().map(|g| g.clone()).unwrap_or_default();
+        let Some(opt) = config_prefs::find_model_option(&opts) else {
+            return false;
+        };
+        let Some(value) = config_prefs::current_config_value(opt) else {
+            return false;
+        };
+        if value.is_empty() {
+            return false;
+        }
+        match config_prefs::pin_session_config(
+            &handle.db,
+            &handle.db_session_id,
+            opt.id.0.as_ref(),
+            &value,
+        )
+        .await
+        {
+            Ok(true) => {
+                tracing::info!(
+                    session_id = %handle.db_session_id,
+                    model = %value,
+                    "pinned session model (global default changes won't affect this session)"
+                );
+                true
+            }
+            Ok(false) => false,
+            Err(e) => {
+                tracing::warn!(error = %e, "pin session model failed; session may follow global default");
+                false
+            }
         }
     }
 
