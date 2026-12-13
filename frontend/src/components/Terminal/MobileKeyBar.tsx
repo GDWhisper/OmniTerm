@@ -128,7 +128,7 @@ export function MobileKeyBar({ latchMod, onSetLatchMod, onKey, scrollMode, onTog
 const keyButtonStyle: React.CSSProperties = {
   minHeight: 36,
   padding: '0 4px',
-  borderRadius: 5,
+  borderRadius: 0,
   border: '1px solid var(--border-strong)',
   background: 'var(--bg-surface)',
   color: 'var(--text-secondary)',

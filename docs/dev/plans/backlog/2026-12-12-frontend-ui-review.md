@@ -1,6 +1,6 @@
 # 前端界面审查发现项（交互 + 审美）
 
-> 状态：**P0（U01–U04）+ P1 审美（U05–U07）已实施 2026-12-13**，U08–U20 仍未实施（随对应文件被触碰时顺带处理）
+> 状态：**P0（U01–U04）+ P1 审美（U05–U10）已实施 2026-12-13**，U11–U20 仍未实施（随对应文件被触碰时顺带处理）
 > 来源：2026-12-12 实机走查（dev 实例，headless Chromium）
 > 触发条件：排期前端体验向改进；或修改下表所列文件时顺带处理对应项
 > 关联：`docs/visual-design/ui-style-guide.md`（视觉规格）、`docs/architecture/frontend-patterns.md`（组件结构）、`docs/dev/plans/backlog/improvement-directions-remaining.md`（其余体验向 backlog）
@@ -28,9 +28,9 @@
 | U05 | 项目路径几乎看不清 | 10px + `--text-faint`：暗色 2.01:1、亮色 2.24:1（AA 需 4.5:1） | 项目卡路径文本（`--text-faint`，10px） | 改 `--text-secondary`，或字号提到 11–12px | ✅ 2026-12-13（见 §8） |
 | U06 | 亮色主题强调文字对比度不足 | `--accent` `#58A6FF` 在羊皮纸底上 1.92–2.15:1；命中路径面包屑、「展开更多」、激活 tab 文字 | `docs/visual-design/ui-style-guide.md` §1.1 token 表 | 为「羊皮纸上的强调文字」单设深蓝（如 `#1F6FEB`），不要直接复用 `--accent` | ✅ 2026-12-13（见 §8） |
 | U07 | 终端空态第二行提示基本不可见 | `--text-dim` 在亮色底上 1.49–1.67:1 | `frontend/src/components/Terminal/Terminal.tsx:325`（`color: var(--text-dim)`） | 改 `--text-faint` 以上档位 | ✅ 2026-12-13（见 §8） |
-| U08 | 硬角体系被局部破坏 | `borderRadius: '4px'` + `outline: 'none'`（无 focus-visible 替代）；另有 `rounded-md` / `rounded-lg` / `rounded-full` 若干（移动端底部胶囊 20px） | `frontend/src/components/Sidebar/CreateSessionModal.tsx:46,51`；`components/Layout/MobileNav.tsx:42,63`；`components/Settings/AgentSettings.tsx:27,34` 等 | 与 ui-style-guide「全局硬角 / radius 0」对齐；补 focus-visible | 未实施 |
-| U09 | 同一工具栏两种按钮语言 | GIT 面板 FETCH/PULL/PUSH 为无阴影细框，旁侧分支按钮为 accent 描边 + 硬阴影 | `frontend/src/components/GitPanel/` 顶部工具栏 | 统一到 `.btn-pixel` / `.pixel-press` 体系 | 未实施 |
-| U10 | 终端 / 聊天标题栏不带会话名 | 标题栏只有 `◆ TERMINAL` + LIVE、`◆ CHAT` + 状态徽标 | `frontend/src/components/Terminal/Terminal.tsx:336-341`、`frontend/src/components/Chat/ChatView.tsx:1076-1078` | 标题栏显示会话名（截断 + hover 全文），侧栏收起时也能确认当前会话 | 未实施 |
+| U08 | 硬角体系被局部破坏 | `borderRadius: '4px'` + `outline: 'none'`（无 focus-visible 替代）；另有 `rounded-md` / `rounded-lg` / `rounded-full` 若干（移动端底部胶囊 20px） | `frontend/src/components/Sidebar/CreateSessionModal.tsx:46,51`；`components/Layout/MobileNav.tsx:42,63`；`components/Settings/AgentSettings.tsx:27,34` 等 | 与 ui-style-guide「全局硬角 / radius 0」对齐；补 focus-visible | ✅ 2026-12-13（见 §9） |
+| U09 | 同一工具栏两种按钮语言 | GIT 面板 FETCH/PULL/PUSH 为无阴影细框，旁侧分支按钮为 accent 描边 + 硬阴影 | `frontend/src/components/GitPanel/` 顶部工具栏 | 统一到 `.btn-pixel` / `.pixel-press` 体系 | ✅ 2026-12-13（见 §9） |
+| U10 | 终端 / 聊天标题栏不带会话名 | 标题栏只有 `◆ TERMINAL` + LIVE、`◆ CHAT` + 状态徽标 | `frontend/src/components/Terminal/Terminal.tsx:336-341`、`frontend/src/components/Chat/ChatView.tsx:1076-1078` | 标题栏显示会话名（截断 + hover 全文），侧栏收起时也能确认当前会话 | ✅ 2026-12-13（见 §9） |
 
 ## 3. P1 — 交互顺畅
 
@@ -86,9 +86,30 @@
 | 项 | 实装 | 实测对比度（亮色 / 暗色） |
 |---|---|---|
 | U05 | `.sidebar-project-header .proj-path`：字号 10→**11px**、颜色 `--text-faint`→**`--text-secondary`** | 亮色 4.91:1（背景 `--bg-surface` #F0E1B0）/ 暗色 4.79:1（背景 `--bg-surface` #242832）；改前 2.25:1 |
-| U06 | 新增 `--accent-text`（亮 `#1355B8`、暗 `#58A6FF`）与 `--accent-text-hover`（亮 `#0C418F`、暗 `#79C0FF`）；应用到 `.fm-breadcrumb a` / `.fm-bc-seg`（路径面包屑）、`.sidebar-session-more-toggle`（展开更多）、`.git-view-tab.active`（GIT 激活 tab）、`.git-count-badge`（计数徽标） | 亮色 5.30–5.92:1（`#1355B8` 在 `--bg-elevated` / `--bg-base` / accent-14 叠底上）；暗色沿用 `#58A6FF` 约 6.6:1；改前 `#58A6FF` 在羊皮纸上 1.92–2.15:1 |
+| U06 | 新增 `--accent-text`（亮 `#1355B8`、暗 `#58A6FF`）与 `--accent-text-hover`（亮 `#0C418F`、暗 `#79C0FF`）；应用到 `.fm-breadcrumb a` / `.fm-bc-seg`（路径面包屑）、`.sidebar-session-more-toggle`（展开更多）、`.git-view-tab.active`（GIT 激活 tab）、`.git-count-badge`（计数徽标），U08 时顺手把 `.git-btn` / `.git-branch-btn` 文字与 AgentHistory 徽标也切到该 token | 亮色 5.30–5.92:1（`#1355B8` 在 `--bg-elevated` / `--bg-base` / accent-14 叠底上）；暗色沿用 `#58A6FF` 约 6.6:1；改前 `#58A6FF` 在羊皮纸上 1.92–2.15:1 |
 | U07 | `Terminal.tsx` 空态第二行 `color: var(--text-dim)`→**`var(--text-secondary)`** | 亮色 5.45:1（`--bg-base`）/ 暗色 6.0:1（`--bg-base` #12141A）；改前 1.67:1 |
 
 **偏差与依据**：走查建议的 `#1F6FEB` 实测在 `--bg-elevated` 上仅 3.53:1，仍不过 AA，故取更深的 `#1355B8`（4.9:1 以上）。`--accent` 仍用于描边 / 填充 / 图标（如面包屑根按钮边框、GIT tab 下边线），只把**文字色**切到新 token；未做全局 `--accent` 语义替换，避免改变非文字元素的视觉重量。
 
 **边界**：U06 只覆盖走查证据点名的四处文字入口，聊天检索高亮（`.chat-search-mark`）、文件表排序表头 hover（`.fm-th-sort:hover`）等其它 accent 文字用法未在本轮统一；它们同属「羊皮纸上的强调文字」，后续触碰对应文件时按同一 token 处理。
+
+## 9. P1 审美实施记录（U08–U10，2026-12-13）
+
+### U08 硬角体系
+
+- **类名**：24 处 `rounded` / `rounded-md` / `rounded-lg` 改为 `rounded-none`（RightPanel、OpenTerminalDialog/ConfirmDialog、ArchivedSessionsSection、DuplicateProjectsDialog、DeleteWorktreeDialog、Sidebar、RepairPathDialog、CreateProjectModal、ExternalSessionsSection、AgentSettings）。
+- **inline 半径**：CreateSessionModal 4→0、MobileNav 20/8→0、AgentSettings 6→0、Terminal 重连按钮 6→0、MobileKeyBar 5→0、RepairPathDialog 5/4→0、CreateProjectModal 5/4→0、UpdateBadge 行内代码 2→0、AgentHistory 输入框 / 徽标 2→0、ExternalSessions 徽标 4→0、GitDrawer 关闭按钮 5→0。
+- **保留的例外**：浮层外壳 2px（`Modal` / `SettingsPopup` / `AgentHistoryPopup` / `ChatAttachDrawer` / `UpdateBadge` 弹层 / `TmuxCheatsheetPopup`）、FileEditor 滚动条拇指 2px、状态圆点 `50%`（`Settings` / `ExternalSessionsSection` 的活动点）。
+- **focus-visible**：`CreateSessionModal` 的类型 / 引擎选项原有 inline `outline: none`，键盘用户无焦点回执；改为 `.session-kind-option` 类 + `:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }`（实测 Tab 到选项时 `outline: solid 2px rgb(88,166,255)`）。
+
+### U09 GIT 工具栏按钮语言
+
+`.git-btn` 补 `2px 2px 0 var(--pixel-shadow)` 硬投影 + `:active` 位移 2px + disabled 去阴影，与 `.git-branch-btn` 同一按压口径；hover / active 文字色由 `--accent` 改为 `--accent-text`（羊皮纸可读性），分支按钮文字同样改用 `--accent-text`（描边仍为 `--accent`）。实测 FETCH/PULL/PUSH/STASH 与分支按钮均为 `box-shadow: 2px 2px 0 rgb(139,119,85)`、`border-radius: 0`。
+
+### U10 标题栏会话名
+
+- `.title-bar-session-name`：reader 12px、奶白 72%、`max-width: 42%`、单行 ellipsis、`text-transform: none`，完整名放 `title` 属性。
+- Terminal 从 `activeExternalSession` / `findSessionById` / archived 兜底取名，选择器只返回字符串（轮询不触发重渲染）；ChatView 用已有 `activeSession.name`。
+- 新增 `ChatView.titlebar.test.tsx`（`ChatView.testUtils` 的夹具补 `name: 'demo-session'`）钉住名称与 `title` 属性。
+
+**验证**：`tsc -b` 无错、`pnpm lint` 0 error、前端 1566 个测试通过；实机 1440×900 与 390×844 抽查：GIT 按钮硬投影 / 半径 0、移动底栏 nav 与按钮半径 0、新建会话弹窗无任何非零圆角、Tab 焦点框可见、聊天标题栏显示会话名。

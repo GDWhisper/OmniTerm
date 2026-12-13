@@ -356,7 +356,7 @@ export function CreateProjectModal(props: {
                 height: 200,
                 background: 'var(--bg-base)',
                 border: '1px solid var(--border-subtle)',
-                borderRadius: 5,
+                borderRadius: 0,
                 padding: 4,
               }}
             >
@@ -365,7 +365,7 @@ export function CreateProjectModal(props: {
                 onClick={handleGoUp}
                 className="flex items-center gap-2 px-2.5 py-1.5 text-xs transition-all"
                 style={{
-                  borderRadius: 4,
+                  borderRadius: 0,
                   color: 'var(--text-faint)',
                   cursor: getParentPath(browsePath) ? 'pointer' : 'not-allowed',
                   opacity: getParentPath(browsePath) ? 1 : 0.5,
@@ -396,7 +396,7 @@ export function CreateProjectModal(props: {
                   <div style={{ color: 'var(--text-muted)' }}>{error}</div>
                   <button
                     onClick={handleRefresh}
-                    className="px-2 py-0.5 rounded transition-all"
+                    className="px-2 py-0.5 rounded-none transition-all"
                     style={{ border: '1px solid var(--border-strong)', color: 'var(--text-secondary)', fontSize: 11 }}
                   >
                     {t('sidebar.retry') ?? '重试'}
@@ -429,7 +429,7 @@ export function CreateProjectModal(props: {
                   onClick={() => handleEnterDir(entry)}
                   className="flex items-center gap-2 px-2.5 py-1.5 text-xs transition-all"
                   style={{
-                    borderRadius: 4,
+                    borderRadius: 0,
                     color: highlighted ? 'var(--text-primary)' : 'var(--text-secondary)',
                     cursor: 'pointer',
                     background: highlighted ? 'var(--accent-10)' : 'transparent',
@@ -486,7 +486,7 @@ export function CreateProjectModal(props: {
                   `A project named "${coverConflict.coveringProject.name}" already covers this path — they belong to the same git repository.`)}
             </p>
             <div
-              className="rounded-md px-3 py-2 truncate"
+              className="rounded-none px-3 py-2 truncate"
               style={{
                 background: 'var(--bg-surface)',
                 border: '1px solid var(--border-strong)',

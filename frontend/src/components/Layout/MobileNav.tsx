@@ -39,7 +39,7 @@ export function MobileNav() {
           alignItems: 'center',
           gap: 24,
           padding: '0 24px',
-          borderRadius: 20,
+          borderRadius: 0,
           background: 'var(--bg-base)',
           border: '1px solid var(--border-subtle)',
         }}
@@ -60,7 +60,7 @@ export function MobileNav() {
                 color: isActive ? 'var(--accent)' : 'var(--text-muted)',
                 background: isActive ? 'rgba(167,139,250,0.10)' : 'transparent',
                 border: 'none',
-                borderRadius: 8,
+                borderRadius: 0,
                 transition: 'all 0.15s ease',
               }}
               aria-label={tab.id}

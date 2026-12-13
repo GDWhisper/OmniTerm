@@ -1541,6 +1541,13 @@ body.fm-dragging * {
   background: var(--bg-elevated);
 }
 
+/* 新建会话弹窗的类型 / 引擎选项：全局硬角，键盘焦点必须有可见回执
+   （旧实现 inline outline:none，键盘用户看不到焦点）。 */
+.session-kind-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .sidebar-session-item .session-name {
   flex: 1;
   min-width: 0;
@@ -1900,6 +1907,22 @@ body.parchment-texture {
 }
 .panel-title-bar .title-bar-badge.badge-danger {
   color: var(--danger, #FF7B72);
+}
+
+/* 标题栏里的当前会话名（终端 / 聊天）：次要信息，reader 字体 + 单行省略。
+   侧栏收起或滚走时，这里是确认「现在操作的是哪个会话」的唯一线索。
+   固定奶白色 + 透明度：标题栏底色是固定 wood，不随主题翻转。 */
+.panel-title-bar .title-bar-session-name {
+  min-width: 0;
+  max-width: 42%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--reader-font);
+  font-size: 12px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: rgba(250, 242, 222, 0.72);
 }
 
 /* ────────────────────────────────────────────────────────────────────
@@ -3457,7 +3480,7 @@ select optgroup option {
   background: transparent;
   border: 2px solid var(--accent);
   border-radius: 0;
-  color: var(--accent);
+  color: var(--accent-text);
   font-family: var(--pixel-font);
   font-size: 12px;
   cursor: pointer;
@@ -3466,7 +3489,7 @@ select optgroup option {
 }
 .git-branch-btn:hover:not(:disabled) {
   background: var(--accent-10);
-  color: var(--accent-bright);
+  color: var(--accent-text-hover);
 }
 .git-branch-btn:active:not(:disabled) {
   transform: translate(2px, 2px);
@@ -3588,19 +3611,26 @@ select optgroup option {
   cursor: pointer;
   transition: all 0.15s ease;
   flex-shrink: 0;
+  /* 与分支按钮同一套像素按压语言（.pixel-press 等价的硬投影 + 位移）。 */
+  box-shadow: 2px 2px 0 var(--pixel-shadow);
 }
 .git-btn:hover:not(:disabled) {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-10);
+}
+.git-btn:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: none;
 }
 .git-btn:disabled {
   opacity: 0.5;
   cursor: default;
+  box-shadow: none;
 }
 .git-btn.active {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-10);
 }
 

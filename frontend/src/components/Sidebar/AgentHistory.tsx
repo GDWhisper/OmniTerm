@@ -126,7 +126,7 @@ export function AgentHistory() {
             background: 'var(--bg-base)',
             color: 'var(--text-primary)',
             border: '1px solid var(--border-strong)',
-            borderRadius: 2,
+            borderRadius: 0,
             padding: '4px 6px',
           }}
         />
@@ -208,7 +208,7 @@ export function AgentHistory() {
                 {local && (
                   <span
                     className="flex-shrink-0 text-[10px] px-1"
-                    style={{ background: 'var(--accent-14)', color: 'var(--accent)', borderRadius: 2 }}
+                    style={{ background: 'var(--accent-14)', color: 'var(--accent-text)', borderRadius: 0 }}
                   >
                     {t('agentHistory.managed')}
                   </span>

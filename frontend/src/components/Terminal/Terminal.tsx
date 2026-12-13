@@ -8,6 +8,7 @@ import { useLongPress } from '../../hooks/useLongPress'
 import { KeyboardIcon } from '../Icons/KeyboardIcon'
 import { MobileKeyBar } from './MobileKeyBar'
 import { READER_FONT } from '../../utils/fonts'
+import { findSessionById } from '../../utils/sessionLookup'
 import { hapticTap } from '../../utils/haptics'
 import { useKeyboardHeight, useIsLandscape } from '../../hooks/useMediaQuery'
 
@@ -20,6 +21,14 @@ export function Terminal() {
   const containerRef = useRef<HTMLDivElement>(null)
   const activeSessionId = useAppStore((s) => s.activeSessionId)
   const activeExternalSession = useAppStore((s) => s.activeExternalSession)
+  // 标题栏展示的会话名：侧栏收起 / 滚走后仍能确认当前操作的是哪个会话。
+  // 选择器只返回字符串（原始值），sessions 轮询整体替换不会引发重渲染。
+  const activeSessionName = useAppStore((s) => {
+    if (s.activeExternalSession) return s.activeExternalSession
+    const found = findSessionById(s.sessions, s.activeSessionId)
+    if (found) return found.name
+    return s.archivedSessions.find((x) => x.id === s.activeSessionId)?.name ?? null
+  })
   const terminalDisconnected = useAppStore((s) => s.terminalDisconnected)
   const isMobile = useAppStore((s) => s.isMobile)
   const fontSize = useAppStore((s) => s.fontSize)
@@ -336,6 +345,11 @@ export function Terminal() {
       <div className="panel-title-bar">
         <span>◆</span>
         <span>terminal</span>
+        {activeSessionName && (
+          <span className="title-bar-session-name" title={activeSessionName}>
+            {activeSessionName}
+          </span>
+        )}
         <span className="title-bar-spacer" />
         {hasSession && <span className="title-bar-badge">● LIVE</span>}
       </div>
@@ -413,7 +427,7 @@ export function Terminal() {
                 background: 'var(--accent)',
                 color: '#fff',
                 border: 'none',
-                borderRadius: '6px',
+                borderRadius: 0,
                 cursor: 'pointer',
                 fontSize: '14px',
                 fontWeight: 500,

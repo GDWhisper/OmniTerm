@@ -1076,6 +1076,11 @@ export function ChatView() {
       <div className="panel-title-bar">
         <span>◆</span>
         <span>chat</span>
+        {activeSession?.name && (
+          <span className="title-bar-session-name" title={activeSession.name}>
+            {activeSession.name}
+          </span>
+        )}
         {chatState.mode && (
           <span
             title={chatState.mode}

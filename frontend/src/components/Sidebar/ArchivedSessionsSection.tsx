@@ -31,7 +31,7 @@ export function ArchivedSessionsSection(props: {
   return (
     <div className="mt-3 pt-3" style={{ borderTop: '1px solid var(--border-subtle)' }}>
       <div
-        className="flex items-center justify-between px-1 mb-1.5 cursor-pointer rounded transition-all"
+        className="flex items-center justify-between px-1 mb-1.5 cursor-pointer rounded-none transition-all"
         onClick={() => setExpanded(!expanded)}
       >
         <div className="flex items-center gap-1.5">
@@ -59,7 +59,7 @@ export function ArchivedSessionsSection(props: {
             return (
               <div
                 key={s.id}
-                className="flex items-center gap-2 rounded-md transition-all mb-1 cursor-pointer"
+                className="flex items-center gap-2 rounded-none transition-all mb-1 cursor-pointer"
                 style={{ padding: '5px 8px' }}
                 onClick={() => props.onOpen(s)}
                 onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--accent-10)' }}

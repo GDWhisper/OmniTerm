@@ -988,7 +988,7 @@ export function Sidebar() {
       >
         <button
           onClick={toggleSidebarCollapsed}
-          className="flex items-center justify-center rounded-md transition-all mt-3"
+          className="flex items-center justify-center rounded-none transition-all mt-3"
           style={{ width: 24, height: 24, color: 'var(--text-faint)', fontSize: 14 }}
           title={t('sidebar.expand')}
           onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--accent)'; e.currentTarget.style.background = 'var(--accent-10)' }}
@@ -1000,7 +1000,7 @@ export function Sidebar() {
         <div className="flex-1 flex items-center justify-center">
           <button
             onClick={toggleSidebarCollapsed}
-            className="flex items-center justify-center rounded-md transition-all"
+            className="flex items-center justify-center rounded-none transition-all"
             style={{ width: 28, height: 28, color: 'var(--text-faint)', fontSize: 14 }}
             title={t('sidebar.expand')}
             onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--accent)'; e.currentTarget.style.background = 'var(--accent-10)' }}
@@ -1060,7 +1060,7 @@ export function Sidebar() {
         <div className="flex items-center gap-1.5">
           <button
             onClick={toggleSidebarCollapsed}
-            className="flex items-center justify-center rounded-md transition-all"
+            className="flex items-center justify-center rounded-none transition-all"
             style={{ width: 24, height: 24, color: '#FAF2DE', fontSize: 14 }}
             title={t('sidebar.collapse')}
             onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--accent)'; e.currentTarget.style.background = 'var(--accent-10)' }}
@@ -1093,7 +1093,7 @@ export function Sidebar() {
             role="button"
             tabIndex={0}
             onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setDuplicateDialogOpen(true) }}
-            className="w-full mb-3 px-3 py-2 rounded-lg text-left transition-all flex items-center gap-2 cursor-pointer"
+            className="w-full mb-3 px-3 py-2 rounded-none text-left transition-all flex items-center gap-2 cursor-pointer"
             style={{
               background: 'rgba(251, 191, 36, 0.08)',
               border: '1px solid rgba(251, 191, 36, 0.3)',
@@ -1453,7 +1453,7 @@ function AgentOnboardingBanner({ sessions }: { sessions: Session[] }) {
 
   return (
     <div
-      className="flex items-center gap-2 px-3 py-2 mx-1 mb-2 rounded-md"
+      className="flex items-center gap-2 px-3 py-2 mx-1 mb-2 rounded-none"
       style={{
         background: 'rgba(167, 139, 250, 0.1)',
         border: '1px solid rgba(167, 139, 250, 0.2)',
@@ -1475,7 +1475,7 @@ function AgentOnboardingBanner({ sessions }: { sessions: Session[] }) {
           localStorage.setItem('omniterm_onboarding_agent_done', 'true')
           setDismissed(true)
         }}
-        className="flex-shrink-0 flex items-center justify-center rounded transition-all"
+        className="flex-shrink-0 flex items-center justify-center rounded-none transition-all"
         style={{
           width: 18,
           height: 18,

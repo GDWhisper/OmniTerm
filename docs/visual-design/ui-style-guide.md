@@ -257,10 +257,11 @@ flex 行内的长文本（如复选框 label 里的分支名）额外需两件�
 }
 ```
 
-**Content pattern**: `[decorator] TITLE [.title-bar-spacer] [.title-bar-badge]`
+**Content pattern**: `[decorator] TITLE [session name] [.title-bar-spacer] [.title-bar-badge]`
 
 - `.title-bar-spacer` — `margin-left: auto`, pushes right-side items to the end
 - `.title-bar-badge` — small status pill (e.g. `LIVE`), dark background + green text
+- `.title-bar-session-name` — 当前会话名（终端 / 聊天标题栏）：reader 字体 12px、`rgba(250,242,222,0.72)`、`max-width: 42%`、单行 ellipsis，完整名放 `title` 属性；**不做 uppercase**（会话名区分大小写）。侧栏收起或滚走时，这是确认「正在操作哪个会话」的线索；装饰性标题与名称之间不额外加分隔符
 
 The sidebar logo uses a separate `.logo-title-bar` with larger padding (`14px 10px`) and the `.font-logo` wordmark.
 
@@ -399,6 +400,8 @@ Rules:
 |---|---|---|
 | `.pixel-float` | 所有浮层：modal、popup、dropdown、tooltip、自动补全 | `2px solid var(--border-strong)` 边框 + `4px 4px 0` 硬阴影 + radius 0（modal 外壳可覆盖至 2px） |
 | `.pixel-press` | 不走 `.btn-pixel` 体系、自带边框/配色的内联样式按钮 | `2px 2px 0` 硬阴影 + `:active` 位移按压 + disabled 无阴影 + radius 0 |
+
+**面板内按钮同样适用**：GIT 面板的 `.git-btn`（FETCH / PULL / PUSH / STASH 等）与 `.git-branch-btn` 都按 `.pixel-press` 口径实现——2px 硬投影 + active 位移，禁止再写「无阴影细框」与「有阴影强调框」两套语言；颜色层级仍保留（普通动作中性色、分支按钮 accent 描边）。
 
 例外：`0 0 0 2px var(--accent-14)` 形式的 **focus ring**（spread、无 blur）允许保留，
 它不是阴影而是可访问性焦点指示。
@@ -1059,7 +1062,8 @@ Before adding any new UI element, verify:
 - [ ] **背景色遵守 §1.2 「禁止纯白」规则** — R > G > B 且 R-B ≥ 25，明显黄调羊皮纸
 - [ ] **不可按的状态指示器遵守 §4.1 Status Badge 规范** — 深棕黑底 + 亮色文字，**无 border / 无 box-shadow**（避免看起来像 button）
 - [ ] Hard shadow uses `3px 3px 0` (not `4px` blur, not glow)
-- [ ] `border-radius: 0` everywhere (modals: `2px` max)
+- [ ] `border-radius: 0` everywhere (modals: `2px` max)；禁止 `rounded-md/lg/xl` / 非零 inline 半径（唯一例外：浮层外壳 2px、状态圆点 `50%`）
+- [ ] 任何 `outline: none` 必须有 `:focus-visible` 替代回执（既有实现：`.session-kind-option` 的 2px accent 外框；输入框可用 `focus:ring-*`）
 - [ ] 聊天气泡复用 `.chat-bubble`（§7.8）——圆角只来自 class，不在组件里 inline；气泡内 markdown 代码块/行内代码同样 radius 0，勿引入半径 props
 - [ ] Modal/弹窗标题一律 `.panel-title-bar` 木条（`Modal.tsx` 已内建），遮罩一律 `var(--modal-backdrop)`（§6.2），禁止 `backdrop-blur`
 - [ ] Pixel font (`.font-pixel`) only for display text, not body/code

@@ -37,16 +37,15 @@ function SelectionCard({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="w-full text-left"
+      className="session-kind-option w-full text-left"
       style={{
         position: 'relative',
         padding: '12px',
         border: selected ? '2px solid var(--accent)' : '1px solid var(--border-subtle)',
         background: selected ? 'var(--bg-surface)' : 'var(--bg-base)',
-        borderRadius: '4px',
+        borderRadius: 0,
         cursor: disabled ? 'not-allowed' : 'pointer',
         opacity: disabled ? 0.5 : 1,
-        outline: 'none',
         transition: 'border-color 0.1s, background 0.1s',
       }}
     >

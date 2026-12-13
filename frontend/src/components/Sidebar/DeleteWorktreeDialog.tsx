@@ -93,7 +93,7 @@ export function DeleteWorktreeDialog(props: {
     >
       <div className="space-y-4">
         <div
-          className="px-3 py-2.5 rounded-md"
+          className="px-3 py-2.5 rounded-none"
           style={{ background: 'var(--danger-12)', border: '1px solid var(--danger)', color: 'var(--text-primary)', fontSize: 12, fontFamily: READER_FONT }}
         >
           <p className="font-semibold mb-1" style={{ color: 'var(--danger)' }}>

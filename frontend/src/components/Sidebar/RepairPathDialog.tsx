@@ -134,7 +134,7 @@ export function RepairPathDialog(props: {
       {repairProject && (
         <div className="space-y-4">
           <div
-            className="rounded-md px-3 py-2"
+            className="rounded-none px-3 py-2"
             style={{
               background: 'var(--bg-surface)',
               border: '1px solid var(--danger-30)',
@@ -196,7 +196,7 @@ export function RepairPathDialog(props: {
               <button
                 onClick={handleRepairRefresh}
                 title={t('sidebar.refresh') ?? 'Refresh'}
-                className="flex items-center gap-1 px-2 py-0.5 rounded transition-all"
+                className="flex items-center gap-1 px-2 py-0.5 rounded-none transition-all"
                 style={{
                   borderWidth: '1px',
                   borderStyle: 'solid',
@@ -225,7 +225,7 @@ export function RepairPathDialog(props: {
                 height: 200,
                 background: 'var(--bg-base)',
                 border: '1px solid var(--border-subtle)',
-                borderRadius: 5,
+                borderRadius: 0,
                 padding: 4,
               }}
             >
@@ -234,7 +234,7 @@ export function RepairPathDialog(props: {
                 onClick={handleRepairGoUp}
                 className="flex items-center gap-2 px-2.5 py-1.5 text-xs transition-all"
                 style={{
-                  borderRadius: 4,
+                  borderRadius: 0,
                   color: 'var(--text-faint)',
                   cursor: getParentPath(repairBrowsePath) ? 'pointer' : 'not-allowed',
                   opacity: getParentPath(repairBrowsePath) ? 1 : 0.5,
@@ -265,7 +265,7 @@ export function RepairPathDialog(props: {
                   <div style={{ color: 'var(--text-muted)' }}>{repairBrowseError}</div>
                   <button
                     onClick={handleRepairRefresh}
-                    className="px-2 py-0.5 rounded transition-all"
+                    className="px-2 py-0.5 rounded-none transition-all"
                     style={{ border: '1px solid var(--border-strong)', color: 'var(--text-secondary)', fontSize: 11 }}
                   >
                     {t('sidebar.retry') ?? 'Retry'}
@@ -288,7 +288,7 @@ export function RepairPathDialog(props: {
                   onClick={() => handleRepairEnterDir(entry)}
                   className="flex items-center gap-2 px-2.5 py-1.5 text-xs transition-all"
                   style={{
-                    borderRadius: 4,
+                    borderRadius: 0,
                     color: 'var(--text-secondary)',
                     cursor: 'pointer',
                   }}
