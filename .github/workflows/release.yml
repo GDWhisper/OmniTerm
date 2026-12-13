@@ -186,12 +186,25 @@ jobs:
     needs: github-release
     if: ${{ !cancelled() && (needs.github-release.result == 'success' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
+    # Trusted Publishing：`id-token: write` 让 npm 用 GitHub OIDC 换取短期凭据，
+    # 不再依赖会过期、需要人工轮换的 NPM_TOKEN secret。contents: read 供
+    # `gh release download` 读取本次 Release 资产。
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
+      # 不传 registry-url：setup-node 会写入 `_authToken=${NODE_AUTH_TOKEN}` 的 .npmrc，
+      # 在无 token 时会干扰 OIDC 流程；npm 默认 registry 本就是 registry.npmjs.org。
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org/
+
+      # Trusted Publishing 要求 npm >= 11.5.1（node 22 自带 npm 10.x）
+      - name: Upgrade npm for trusted publishing
+        run: |
+          npm install -g 'npm@^11.5.1'
+          node -e 'const v=require("child_process").execSync("npm --version").toString().trim();const [a,b]=v.split(".").map(Number);console.log("npm",v);if(a<11||(a===11&&b<5)){console.error("npm < 11.5.1，Trusted Publishing 不可用");process.exit(1)}'
 
       # 解析版本号并校验形如 X.Y.Z（防注入 / 拒绝畸形 ref）
       - name: Resolve version
@@ -228,21 +241,32 @@ jobs:
       - name: Publish (idempotent)
         env:
           VERSION: ${{ steps.ver.outputs.version }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           for dir in npm-dist/platform/* npm-dist/main; do
             name=$(node -p "require('./$dir/package.json').name")
-            if npm view "$name@$VERSION" version >/dev/null 2>&1; then
+            # 只把 E404（包/版本不存在）当作「未发布」；其它失败（5xx / 网络 / 401）必须中断，
+            # 不得把「读失败」误判成「没发过」——npm 就用 404 掩盖过权限问题。
+            if view_err=$(npm view "$name@$VERSION" version 2>&1); then
               echo "⏭️  $name@$VERSION 已发布，跳过"
-            else
-              if ! npm publish "./$dir" --access public 2>publish_err.txt; then
-                if grep -q "previously staged" publish_err.txt; then
-                  echo "🔧 检测到 staged 冲突，移除 staged 版本后重试: $name@$VERSION"
-                  npm unpublish "$name@$VERSION" --force 2>/dev/null || true
-                  npm publish "./$dir" --access public
-                else
-                  echo "❌ $name@$VERSION 发布失败:"; cat publish_err.txt; exit 1
+              continue
+            fi
+            if ! grep -q "E404" <<<"$view_err"; then
+              echo "❌ 无法确认 $name@$VERSION 是否已发布（npm view 非 E404 失败）:"
+              echo "$view_err"
+              exit 1
+            fi
+            if ! npm publish "./$dir" --access public 2>publish_err.txt; then
+              if grep -q "previously staged" publish_err.txt; then
+                echo "🔧 检测到 staged 冲突，尝试移除 staged 版本: $name@$VERSION"
+                if ! npm unpublish "$name@$VERSION" --force 2>unpublish_err.txt; then
+                  echo "❌ unpublish 失败（Trusted Publishing 可能不支持该操作）:"
+                  cat unpublish_err.txt
+                  echo "   请人工处置：npm login 后执行 npm unpublish $name@$VERSION --force，再重跑本 workflow"
+                  exit 1
                 fi
+                npm publish "./$dir" --access public
+              else
+                echo "❌ $name@$VERSION 发布失败:"; cat publish_err.txt; exit 1
               fi
             fi
           done

@@ -286,9 +286,13 @@ npm 渠道采用 **esbuild 式原生平台分包**：主包 `@gdwhisper/omniterm
 
 **CI 自动发布**：`release.yml` 的 `npm-publish` job 在 `github-release` 成功后运行——从本次 Release 下载 `omniterm-*` 资产、`scripts/npm-prepare.sh` staging 出主包+平台包、幂等发布（已存在版本自动跳过，平台包先发主包后发）。tag push 即自动发布，**无需手动操作**。
 
-**前置（一次性）**：公开仓 `GDWhisper/OmniTerm` 需配置 secret `NPM_TOKEN`：
-- npm granular access token，scope `@gdwhisper`、权限 Read/Write、**勾选允许创建新包**（4 个平台包首发时尚不存在）
-- `@gdwhisper/omniterm` 及新包发布策略设为「允许 automation/granular token」，否则 CI 报 403 EOTP
+**前置（一次性）**：npm 侧用 **Trusted Publishing（GitHub OIDC）**，不再依赖会过期的 `NPM_TOKEN` secret（2026-12-13 切换）：
+
+- 在 npmjs.com 为 5 个包（`@gdwhisper/omniterm` 与 4 个平台包）各配置一个 trusted publisher：Publisher = GitHub Actions，Repository = `<owner>/OmniTerm`，Workflow filename = `release.yml`（**必须与实际工作流文件名逐字一致**，改名即失效），Environment 留空（工作流未使用 environment）。
+- 工作流侧要求已内置：`npm-publish` job 声明 `permissions: id-token: write` + `contents: read`，**不传 `registry-url`**（setup-node 会写入 `_authToken=${NODE_AUTH_TOKEN}` 的 .npmrc，无 token 时干扰 OIDC），并先 `npm install -g npm@11`（Trusted Publishing 要求 npm >= 11.5.1，Node 22 自带 10.x）。
+- 仓库 secret `NPM_TOKEN` 已不再被任何 job 读取，可删除。
+- 启用后发布自动附带 provenance，无需 `--provenance`。
+- 失败症状对照：`E404 PUT ... Not found` = trusted publisher 未配置 / 仓库或 workflow 文件名不匹配；`403 EOTP` = 包发布策略仍要求 2FA token。
 
 **补发已发布版本**（如某版本 Release 已存在但 npm 漏发）：
 
@@ -387,8 +391,8 @@ Docker 不再从源码编译，改为复用 CI 已构建的 `linux-x86_64` binar
 
 ### npm publish 403 EOTP / `cannot publish over previously published version`
 
-- **EOTP（要求一次性密码）**：`NPM_TOKEN` 用的是需要 2FA 的普通 token，或包发布策略设为「所有写操作都要 2FA」。改用 granular/automation token，并把 `@gdwhisper/omniterm` 及新包策略设为「允许 automation token」。
-- **首发新平台包失败（cannot create package）**：granular token 未勾选「允许创建新包」。4 个 `@gdwhisper/omniterm-<plat>` 首发时不存在，token 必须有建包权限。
+- **EOTP（要求一次性密码）/ E404**：已改为 Trusted Publishing（OIDC）。`E404 PUT ... Not found` = 该包未配置 trusted publisher，或仓库 / `release.yml` 文件名与 npmjs 上绑定不一致；`403 EOTP` = 包发布策略仍要求 2FA token。核对 npmjs.com 上 5 个包的 Publishing access 与 trusted publisher 绑定后再补发。
+- **新增新包名（OIDC 无法创建）**：trusted publisher 只能绑定**已存在**的包，OIDC 不能创建全新包名。要新增平台包必须先用一次性 granular token 手工 `npm publish` 首发一次，之后再到 npmjs 配置该包的 trusted publisher，或改名复用已有包。
 - **cannot publish over previously published version**：该版本已发布。`npm-publish` job 已做 `npm view` 幂等跳过，正常不会触发；若手动 `npm publish` 撞车，说明版本号未 bump。
 - **npm 版本号被烧（发布后删除，版本号 immutable）**：v0.2.14 中止发布时 5 个包（主包 + 4 平台包）已发布又删除，`time` 元数据里留下该版本时间戳但 `versions` 里没有——**npm 不允许重发同名版本**，`npm view` 幂等检查对已删版本返回 404 拦不住 publish，CI 报 `Cannot publish over previously published version`。**判定**：`curl https://registry.npmjs.org/@gdwhisper/<pkg> | jq '.time["0.2.14"]'` 有值但 `.versions` 无 → 版本号已烧，必须 bump 新版本号重发（npm 渠道可用 `X.Y.Z-fix` 形式作为独立版本号跳过冲突，但它是 pre-release，`cargo install` 默认不选中）。**教训：中止发布时如需撤回 npm，只能删除「刚发布且 24h 内、且不是唯一版本」的版本，且删除即烧号**——中止发布前先确认 npm 是否已发出，发出则后续只能换版本号。
 
