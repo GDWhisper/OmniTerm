@@ -1136,6 +1136,12 @@ body.fm-dragging * {
   height: 24px;
 }
 .fm-table.fm-actions-overlay .fm-td-actions-cell {
+  /* 必须回到 table-cell：基础样式的 display:flex 会让这个盒子变成「匿名单元格里
+     的 flex 盒」，内容（悬浮组）绝对定位后它的高度塌成 0，`top: 50%` 失去参照，
+     悬浮层会整体上移半行（实测偏移 -12px）。table-cell 的高度等于行高，才是
+     正确的包含块；触屏常驻列仍用 flex 居中，不受此规则影响。 */
+  display: table-cell;
+  vertical-align: middle;
   width: 0;
   min-width: 0;
   padding: 0;

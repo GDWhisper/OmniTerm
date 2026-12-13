@@ -304,3 +304,11 @@
 | nit | 禁用入口注释写「不吃点击」与实现（JS stopPropagation 吞点击）不符 | 注释改为如实描述，并写明为什么不用 `pointer-events: none`（会让 title tooltip 一起失效） |
 
 **未处理的既有问题（计划之外，仅记录）**：`useLongPress` 在 `disabled` 时提前 return、未 `clear()` 旧定时器（多指场景可能被回调判据兜住，无实际后果）；`isLongPressEcho` 对 `timeStamp` 早于触发时刻的合成事件会误抑制（仅测试/合成事件场景）；行高 24px 在 CSS 与 `FM_ROW_HEIGHT` 两处硬编码、靠注释同步（与既有 `FM_SCROLLBAR_W` 同形态）。
+
+### 用户实机反馈：悬浮层上移半行（2026-12-13，已修）
+
+用户截图显示 hover 时图标组画在**上一行**的位置。实测：`.fm-td-actions-cell` 高度为 **0**，组相对行中心偏移 **−12px**。
+
+根因：基础样式的 `display: flex` 让这个单元格变成「匿名 table-cell 里的 flex 盒」，内容（悬浮组）绝对定位后它的高度塌成 0，`top: 50%` 失去参照。修法是悬浮模式下把该单元格改回 `display: table-cell`（高度 = 行高，才是正确的包含块），触屏常驻列仍用 flex 居中不受影响。
+
+实测（修正后）：cell `display: table-cell` / 高 24 / 宽 0，组相对行中心偏移 **0**，仍贴滚动容器右缘（1430 / 1440）；390×844 触屏列宽 132、行高 24、图标常驻，均未受影响。
