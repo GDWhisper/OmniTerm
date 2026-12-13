@@ -9,7 +9,7 @@ import { useChatStore } from '../../stores/chatStore'
 import { useFileWatcher } from '../../hooks/useFileWatcher'
 import { useTerminalEngine } from '../../hooks/useTerminalEngine'
 import { isOutsideSkipped, markOutsideSkipped } from '../../utils/fmOutsideSkip'
-import { copyText } from '../../utils/clipboard'
+import { copyWithToast } from '../../utils/clipboard'
 import { ConfirmDialog } from '../Modal/ConfirmDialog'
 import { OpenTerminalDialog, type OpenTerminalTarget } from './OpenTerminalDialog'
 import { OpenTerminalConfirmDialog, type OpenTerminalConfirmTarget } from './OpenTerminalConfirmDialog'
@@ -873,10 +873,9 @@ export function FileManager() {
   }
 
   const handleCopyPath = async (fullPath: string) => {
-    // D1：统一走 utils/clipboard.ts（async API + textarea 兜底），
-    // 原内联实现收敛到公共 util，避免裸 http 下复制失效与逻辑重复。
-    const ok = await copyText(fullPath)
-    addToast(ok ? 'success' : 'error', ok ? t('fm.copyPathSuccess') : t('fm.copyPathFailed'))
+    // D1：统一走 utils/clipboard.ts（async API + textarea 兜底）；成败 toast 收在
+    // copyWithToast，各复制入口不重写一遍判断。
+    await copyWithToast(fullPath, t('fm.copyPathSuccess'), t('fm.copyPathFailed'))
   }
 
   // 「编辑」：与单击行开抽屉完全同一条链路，仅把模式换成 edit。

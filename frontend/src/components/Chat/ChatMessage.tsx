@@ -26,8 +26,7 @@ import { messageActions, type MessageActionHandlers, type MessageActionContext }
 import { MessageActionBar, type ActionMenuPosition } from './MessageActionBar'
 import { markdownMarkers } from '../../utils/markdownI18n'
 import { hapticTap } from '../../utils/haptics'
-import { copyText } from '../../utils/clipboard'
-import { useToastStore } from '../../stores/toastStore'
+import { copyWithToast } from '../../utils/clipboard'
 import { IconCopy } from '../FileManager/icons'
 import { imageFullSrc, imageSrc } from '../../utils/imageAttachment'
 import { Modal } from '../Modal/Modal'
@@ -110,7 +109,7 @@ const TOOL_KIND_LABELS: Record<string, string> = {
 /**
  * 块级复制角标（P1）：悬浮块内容右上角显示，点击复制该块原文。
  * 语义按块类型：text 复制正文、thought 复制思考、tool_call 复制 content（含 diff 原文）。
- * 用 getState-action（useToastStore.getState().addToast）避免订阅 store 破坏 memo。
+ * toast 由 `copyWithToast` 发（内部用 `useToastStore.getState()`，不订阅 store，memo 不受影响）。
  */
 function BlockCopyButton({ text }: { text: string }) {
   const { t } = useTranslation()
@@ -123,12 +122,7 @@ function BlockCopyButton({ text }: { text: string }) {
       aria-label={t('chat.msg.copy')}
       onClick={(e) => {
         e.stopPropagation()
-        void copyText(text).then((ok) => {
-          useToastStore.getState().addToast(
-            ok ? 'success' : 'error',
-            ok ? t('chat.msg.copySuccess') : t('chat.msg.copyFailed'),
-          )
-        })
+        void copyWithToast(text, t('chat.msg.copySuccess'), t('chat.msg.copyFailed'))
       }}
     >
       <IconCopy style={{ width: 12, height: 12, verticalAlign: 'text-bottom' }} />

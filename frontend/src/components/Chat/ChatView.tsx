@@ -17,8 +17,7 @@ import { ThinkingIndicator } from './ThinkingIndicator'
 import { OverlayScroll } from '../Common/OverlayScroll'
 import { IconArrowDown } from '../FileManager/icons'
 import { READER_FONT } from '../../utils/fonts'
-import { copyText } from '../../utils/clipboard'
-import { useToastStore } from '../../stores/toastStore'
+import { copyWithToast } from '../../utils/clipboard'
 import { decodeStoredBlocks, parseConfigOptions } from '../../hooks/useAcpChat'
 import { postSyncPayload } from '../../utils/syncMessages'
 import { toChatMessages, type StoredMessage } from '../../utils/storedMessages'
@@ -964,15 +963,10 @@ export function ChatView() {
     clearChatScrollMemory(activeSessionId)
   }, [activeSessionId, sendPrompt, cancel, setAutoStick])
 
-  // D4 复制正文：统一走 utils/clipboard.ts，成功/失败各一条 toast。
+  // D4 复制正文：统一走 utils/clipboard.ts 的 copyWithToast（成败各一条 toast）。
   // getState-action 约定：不订阅 store，保持回调引用稳定供 ChatMessageView memo 命中。
   const handleCopyMessage = useCallback((text: string) => {
-    void copyText(text).then((ok) => {
-      useToastStore.getState().addToast(
-        ok ? 'success' : 'error',
-        ok ? t('chat.msg.copySuccess') : t('chat.msg.copyFailed'),
-      )
-    })
+    void copyWithToast(text, t('chat.msg.copySuccess'), t('chat.msg.copyFailed'))
   }, [t])
 
   // D7 引用到输入框：写入 pendingInsert 通道，ChatInput 按 sessionId 消费。

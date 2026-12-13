@@ -8,7 +8,7 @@ import { useAppStore } from '../../stores/appStore'
 import { useGitStore, GIT_POLL_INTERVAL_MS } from '../../stores/gitStore'
 import { useToastStore } from '../../stores/toastStore'
 import { getInitialDrawerHeight } from '../../utils/drawer'
-import { copyText } from '../../utils/clipboard'
+import { copyWithToast } from '../../utils/clipboard'
 import { hapticTap } from '../../utils/haptics'
 import { LONG_PRESS_CLICK_SUPPRESS_MS, useLongPress } from '../../hooks/useLongPress'
 import { OverlayScroll } from '../Common/OverlayScroll'
@@ -494,7 +494,7 @@ export function GitPanel({ visible }: GitPanelProps) {
   }
 
   const handleCopySha = async (sha: string) => {
-    if (await copyText(sha)) addToast('success', t('git.shaCopied'))
+    await copyWithToast(sha, t('git.shaCopied'), t('git.shaCopyFailed'))
   }
 
   const handleHistoryAction = (sha: string, action: 'cherry-pick' | 'revert') => {

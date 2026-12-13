@@ -5,7 +5,7 @@ import { useAttention } from './useAttention'
 import { useTranslation } from 'react-i18next'
 import { useAppStore } from '../stores/appStore'
 import { useToastStore } from '../stores/toastStore'
-import { copyText } from '../utils/clipboard'
+import { copyWithToast } from '../utils/clipboard'
 import { READER_FONT } from '../utils/fonts'
 import { syncTextareaInputMode } from '../utils/terminalInputMode'
 import { attachTouchScroll } from '../utils/touchScroll'
@@ -985,13 +985,14 @@ export function useTerminal({ sessionId, externalSessionName, runtimeKind, fontS
         if (!useAppStore.getState().autoCopySelect) return
         const sel = term.getSelection()
         if (sel) {
-          const copied = i18n.t('terminal.copySuccess')
-          // D1：统一走 utils/clipboard.ts（async API + textarea 兜底），
-          // 原内联实现收敛到公共 util；失败时同样提示，不静默。
-          void copyText(sel).then((ok) => {
-            if (ok) useToastStore.getState().addToast('success', copied)
-            else useToastStore.getState().addToast('error', copied)
-          })
+          // D1：统一走 utils/clipboard.ts（async API + textarea 兜底）；
+          // 成败各一条 toast。历史 bug：失败分支误用成功文案（“文本已复制”），
+          // 故此处必须传两条不同文案。
+          void copyWithToast(
+            sel,
+            i18n.t('terminal.copySuccess'),
+            i18n.t('terminal.copyFailed'),
+          )
         }
       })
     }

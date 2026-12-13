@@ -50,7 +50,10 @@ vi.mock('../../stores/appStore', () => ({
 }))
 
 vi.mock('../../stores/toastStore', () => ({
-  useToastStore: (selector: (s: { addToast: typeof addToast }) => unknown) => selector({ addToast }),
+  useToastStore: Object.assign(
+    (selector: (s: { addToast: typeof addToast }) => unknown) => selector({ addToast }),
+    { getState: () => ({ addToast }) },
+  ),
 }))
 
 vi.mock('../../api/client', async (importOriginal) => {

@@ -55,7 +55,8 @@ Prefix each entry with the area it affects:
 
 ### Refactored
 
-- [frontend] 复制入口收敛：新增 `copyWithToast`（`frontend/src/utils/clipboard.ts`）封装「复制 + 成败 toast」，并把上下文菜单的视口 clamp 抽为纯函数 `clampMenuPosition` + 导出高度常量，供组件与测试共用（原先测试各自抄一份 160/168 魔数） (2026-12-12 18:57)
+- [frontend] 全部复制入口收敛到 `copyWithToast`（`frontend/src/utils/clipboard.ts`）：文件管理器路径、Markdown 代码块、聊天正文与块级复制、终端选区、Git SHA 共 5 处重复的「成败三元判断」删除 (2026-12-12 19:24)
+- [frontend] 上下文菜单视口 clamp 抽为纯函数 `clampMenuPosition` + 导出尺寸常量（`frontend/src/components/Common/contextMenuGeometry.ts`），供组件与测试共用——原先两处测试各自抄一份 160/168 魔数且断言不可证伪 (2026-12-12 19:24)
 
 ### Changed
 
@@ -63,6 +64,8 @@ Prefix each entry with the area it affects:
 
 ### Fixed
 
+- [frontend] 终端 Shift 拖选自动复制在**复制失败**时仍提示「文本已复制」（错误文案掩盖失败，用户会以为已复制）；现失败提示「复制失败」，并补回归测试锁住成败两条文案 (`frontend/src/hooks/useTerminal.ts`、`frontend/src/locales/{en,zh}/translation.json`) (2026-12-12 19:24)
+- [frontend] Git HISTORY 复制 SHA 失败时原本静默无反馈，现同样如实报错 (`frontend/src/components/GitPanel/GitPanel.tsx`) (2026-12-12 19:24)
 - [backend] ACP 会话的模型不再随 agent CLI 的全局默认模型变更漂移：会话创建/恢复完成后把 agent 当前模型锚定为会话级偏好（`INSERT ... DO NOTHING`，用户已选值不被覆盖），恢复时只写会话级、不再把会话值提升为 agent 全局默认（避免多会话互相覆盖默认值） (`src/acp/client.rs`、`src/acp/config_prefs.rs`、`src/api/sessions.rs`、`src/ws/acp.rs`) (2026-12-12 18:54)
 - [frontend] 侧栏会话时间「just now」被裁成「just n」：英文文案改为 `now`（槽宽 44px 不变，中文「刚刚」与最宽档位本就在槽内） (`frontend/src/locales/en/translation.json`) (2026-12-12 18:32)
 - [frontend] 默认侧栏宽度下 logo 字标被截断成 `OMNITE…`：`.logo-wordmark` 字号 17→15px（实测溢出 1px） (`frontend/src/index.css`) (2026-12-12 18:32)
