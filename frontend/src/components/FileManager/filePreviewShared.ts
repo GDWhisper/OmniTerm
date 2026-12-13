@@ -21,15 +21,15 @@ export const MAX_MARKDOWN_PREVIEW_LINES = 3000
 
 /**
  * 大图浮层（ImageLightbox，`.png` 等图片预览的居中放大视图）的缩放区间。
- * 基准是「适配屏幕（contain）后的尺寸」而非图片像素：手机截图/超大 png 在
- * 小窗口下按像素 1:1 远不够看清细节，故下限 1（= 适配）、上限取 8 倍适配尺寸。
- * 与库默认值一致时仍显式写出——改档位只改这里，勿在组件里散落字面量。
+ * 基准是「适配屏幕（contain）后的尺寸」而非图片像素：1 = 恰好铺满视口。
+ * 下限取 0.25（可缩到适配尺寸的四分之一，用于整体看一张很宽的图或对比留白），
+ * 上限 8 见下方 pixelRatio 说明。改档位只改这里，勿在组件里散落字面量。
  *
  * 注意 `LIGHTBOX_MAX_ZOOM` 只对**非图片 slide** 生效：库对图片 slide 的上限是
  * `自然像素宽 × pixelRatio / 适配宽`（`resolveMaxZoom` 分支，实测 3828px 宽的
  * 截图在 1440 视口下封顶 2.658×）。pixelRatio 因此是唯一能放大「小图」的旋钮。
  */
-export const LIGHTBOX_MIN_ZOOM = 1
+export const LIGHTBOX_MIN_ZOOM = 0.25
 export const LIGHTBOX_MAX_ZOOM = 8
 
 /**

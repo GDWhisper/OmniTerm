@@ -53,7 +53,7 @@ Prefix each entry with the area it affects:
 
 - [frontend] 会话右键 / 长按菜单新增「复制会话 ID」：复制 `sessions.id`（落库主键），便于按会话定位聊天记录与 `chat_messages.session_id`，以及排查问题 / 上报 bug；复制成功 / 失败各一条 toast（`frontend/src/components/Sidebar/SessionContextMenu.tsx`、`frontend/src/components/Sidebar/Sidebar.tsx`） (2026-12-12 18:46)
 - [frontend] 应用级快捷键：Ctrl/Cmd+B 开关侧栏、Ctrl/Cmd+` 开关右侧面板、Alt+↑/↓ 按侧栏顺序切换会话、「?」打开快捷键帮助浮层（其它 Modal 打开时不叠层）；在输入框/终端内一律让位（Ctrl+B 属 tmux prefix），长按与 IME 合成不重复触发（`frontend/src/hooks/useGlobalShortcuts.ts`、`frontend/src/components/ShortcutsHelp/ShortcutsHelpPopup.tsx`） (2026-12-12 20:10)
-- [frontend] 文件抽屉的图片预览支持点击看大图：居中浮层，滚轮以指针为锚点缩放、拖拽平移、双击与 pinch，Esc / 遮罩 / ✕ 关闭；小图也能放大（上限按自然像素×4，库默认 1 会让 64px 图标完全无法放大）（`frontend/src/components/FileManager/ImageLightbox.tsx`、`FilePreview.tsx`） (2026-12-12 20:53)
+- [frontend] 文件抽屉的图片预览支持点击看大图：居中浮层，滚轮以指针为锚点缩放、拖拽平移、双击与 pinch，Esc / 遮罩 / ✕ 关闭；缩放区间为适配尺寸的 25% 至「自然像素×4 / 适配尺寸」对应的倍数（大图可达 10×+），小图也能放大（库默认 ratio=1 会让 64px 图标完全无法放大）（`frontend/src/components/FileManager/ImageLightbox.tsx`、`FilePreview.tsx`、`filePreviewShared.ts`） (2026-12-12 21:10)
 - [frontend] 新增前端依赖 `yet-another-react-lightbox@3.33.2`（MIT、零传递依赖、peer 支持 React 19）：大图浮层用其 zoom 插件，按需 `React.lazy` 加载为独立 chunk，约 25KB gz 不进首屏 (2026-12-12 20:53)
 
 ### Refactored
