@@ -1,6 +1,6 @@
 # 前端界面审查发现项（交互 + 审美）
 
-> 状态：**P0（U01–U04）已实施 2026-12-13**，U05–U20 仍未实施（随对应文件被触碰时顺带处理）
+> 状态：**P0（U01–U04）+ P1 审美（U05–U07）已实施 2026-12-13**，U08–U20 仍未实施（随对应文件被触碰时顺带处理）
 > 来源：2026-12-12 实机走查（dev 实例，headless Chromium）
 > 触发条件：排期前端体验向改进；或修改下表所列文件时顺带处理对应项
 > 关联：`docs/visual-design/ui-style-guide.md`（视觉规格）、`docs/architecture/frontend-patterns.md`（组件结构）、`docs/dev/plans/backlog/improvement-directions-remaining.md`（其余体验向 backlog）
@@ -23,14 +23,14 @@
 
 ## 2. P1 — 审美 / 可读性
 
-| ID | 现象 | 实测证据 | 位置 | 建议 |
-|----|------|----------|------|------|
-| U05 | 项目路径几乎看不清 | 10px + `--text-faint`：暗色 2.01:1、亮色 2.24:1（AA 需 4.5:1） | 项目卡路径文本（`--text-faint`，10px） | 改 `--text-secondary`，或字号提到 11–12px |
-| U06 | 亮色主题强调文字对比度不足 | `--accent` `#58A6FF` 在羊皮纸底上 1.92–2.15:1；命中路径面包屑、「展开更多」、激活 tab 文字 | `docs/visual-design/ui-style-guide.md` §1.1 token 表 | 为「羊皮纸上的强调文字」单设深蓝（如 `#1F6FEB`），不要直接复用 `--accent` |
-| U07 | 终端空态第二行提示基本不可见 | `--text-dim` 在亮色底上 1.49–1.67:1 | `frontend/src/components/Terminal/Terminal.tsx:325`（`color: var(--text-dim)`） | 改 `--text-faint` 以上档位 |
-| U08 | 硬角体系被局部破坏 | `borderRadius: '4px'` + `outline: 'none'`（无 focus-visible 替代）；另有 `rounded-md` / `rounded-lg` / `rounded-full` 若干（移动端底部胶囊 20px） | `frontend/src/components/Sidebar/CreateSessionModal.tsx:46,51`；`components/Layout/MobileNav.tsx:42,63`；`components/Settings/AgentSettings.tsx:27,34` 等 | 与 ui-style-guide「全局硬角 / radius 0」对齐；补 focus-visible |
-| U09 | 同一工具栏两种按钮语言 | GIT 面板 FETCH/PULL/PUSH 为无阴影细框，旁侧分支按钮为 accent 描边 + 硬阴影 | `frontend/src/components/GitPanel/` 顶部工具栏 | 统一到 `.btn-pixel` / `.pixel-press` 体系 |
-| U10 | 终端 / 聊天标题栏不带会话名 | 标题栏只有 `◆ TERMINAL` + LIVE、`◆ CHAT` + 状态徽标 | `frontend/src/components/Terminal/Terminal.tsx:336-341`、`frontend/src/components/Chat/ChatView.tsx:1076-1078` | 标题栏显示会话名（截断 + hover 全文），侧栏收起时也能确认当前会话 |
+| ID | 现象 | 实测证据 | 位置 | 建议 | 状态 |
+|----|------|----------|------|------|------|
+| U05 | 项目路径几乎看不清 | 10px + `--text-faint`：暗色 2.01:1、亮色 2.24:1（AA 需 4.5:1） | 项目卡路径文本（`--text-faint`，10px） | 改 `--text-secondary`，或字号提到 11–12px | ✅ 2026-12-13（见 §8） |
+| U06 | 亮色主题强调文字对比度不足 | `--accent` `#58A6FF` 在羊皮纸底上 1.92–2.15:1；命中路径面包屑、「展开更多」、激活 tab 文字 | `docs/visual-design/ui-style-guide.md` §1.1 token 表 | 为「羊皮纸上的强调文字」单设深蓝（如 `#1F6FEB`），不要直接复用 `--accent` | ✅ 2026-12-13（见 §8） |
+| U07 | 终端空态第二行提示基本不可见 | `--text-dim` 在亮色底上 1.49–1.67:1 | `frontend/src/components/Terminal/Terminal.tsx:325`（`color: var(--text-dim)`） | 改 `--text-faint` 以上档位 | ✅ 2026-12-13（见 §8） |
+| U08 | 硬角体系被局部破坏 | `borderRadius: '4px'` + `outline: 'none'`（无 focus-visible 替代）；另有 `rounded-md` / `rounded-lg` / `rounded-full` 若干（移动端底部胶囊 20px） | `frontend/src/components/Sidebar/CreateSessionModal.tsx:46,51`；`components/Layout/MobileNav.tsx:42,63`；`components/Settings/AgentSettings.tsx:27,34` 等 | 与 ui-style-guide「全局硬角 / radius 0」对齐；补 focus-visible | 未实施 |
+| U09 | 同一工具栏两种按钮语言 | GIT 面板 FETCH/PULL/PUSH 为无阴影细框，旁侧分支按钮为 accent 描边 + 硬阴影 | `frontend/src/components/GitPanel/` 顶部工具栏 | 统一到 `.btn-pixel` / `.pixel-press` 体系 | 未实施 |
+| U10 | 终端 / 聊天标题栏不带会话名 | 标题栏只有 `◆ TERMINAL` + LIVE、`◆ CHAT` + 状态徽标 | `frontend/src/components/Terminal/Terminal.tsx:336-341`、`frontend/src/components/Chat/ChatView.tsx:1076-1078` | 标题栏显示会话名（截断 + hover 全文），侧栏收起时也能确认当前会话 | 未实施 |
 
 ## 3. P1 — 交互顺畅
 
@@ -59,7 +59,7 @@
 ## 6. 推进建议
 
 1. 先修 P0（U01–U04）：都是单点 CSS / 文案 / 分配算法小改动，收益最直接。
-2. 再做 P1 审美（U05–U07）：token 层面一次改到位，避免各组件各调一次。
+2. 再做 P1 审美（U05–U07）：token 层面一次改到位，避免各组件各调一次（已实施，见 §8）。
 3. 交互项（U11–U15）按触达频率排：U11 > U13 > U14 > U12 > U15。
 4. P2 随对应文件被触碰时顺带处理（U16–U20）。
 
@@ -80,3 +80,15 @@
 - 1440×900 下弹窗由 360×297 变为 480×540，遮挡主区面积变大（占屏 25%→33%），换取内容区不横向滚动。
 - 150% 界面缩放下设置弹窗的横向定位仍按旧逻辑乘了一次 zoom（`left: pos.left` 在 zoom 容器内被二次放大），属既有偏差、本轮未改。
 - 移动端 popup 宽度沿用 `width: isMobile ? undefined` 的写法，实测宽度由内容撑开（390 视口下 460px），改动前后一致，本轮未触及。
+
+## 8. P1 审美实施记录（U05–U07，2026-12-13）
+
+| 项 | 实装 | 实测对比度（亮色 / 暗色） |
+|---|---|---|
+| U05 | `.sidebar-project-header .proj-path`：字号 10→**11px**、颜色 `--text-faint`→**`--text-secondary`** | 亮色 4.91:1（背景 `--bg-surface` #F0E1B0）/ 暗色 4.79:1（背景 `--bg-surface` #242832）；改前 2.25:1 |
+| U06 | 新增 `--accent-text`（亮 `#1355B8`、暗 `#58A6FF`）与 `--accent-text-hover`（亮 `#0C418F`、暗 `#79C0FF`）；应用到 `.fm-breadcrumb a` / `.fm-bc-seg`（路径面包屑）、`.sidebar-session-more-toggle`（展开更多）、`.git-view-tab.active`（GIT 激活 tab）、`.git-count-badge`（计数徽标） | 亮色 5.30–5.92:1（`#1355B8` 在 `--bg-elevated` / `--bg-base` / accent-14 叠底上）；暗色沿用 `#58A6FF` 约 6.6:1；改前 `#58A6FF` 在羊皮纸上 1.92–2.15:1 |
+| U07 | `Terminal.tsx` 空态第二行 `color: var(--text-dim)`→**`var(--text-secondary)`** | 亮色 5.45:1（`--bg-base`）/ 暗色 6.0:1（`--bg-base` #12141A）；改前 1.67:1 |
+
+**偏差与依据**：走查建议的 `#1F6FEB` 实测在 `--bg-elevated` 上仅 3.53:1，仍不过 AA，故取更深的 `#1355B8`（4.9:1 以上）。`--accent` 仍用于描边 / 填充 / 图标（如面包屑根按钮边框、GIT tab 下边线），只把**文字色**切到新 token；未做全局 `--accent` 语义替换，避免改变非文字元素的视觉重量。
+
+**边界**：U06 只覆盖走查证据点名的四处文字入口，聊天检索高亮（`.chat-search-mark`）、文件表排序表头 hover（`.fm-th-sort:hover`）等其它 accent 文字用法未在本轮统一；它们同属「羊皮纸上的强调文字」，后续触碰对应文件时按同一 token 处理。

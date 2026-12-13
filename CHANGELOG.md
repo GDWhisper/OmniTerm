@@ -70,6 +70,9 @@ Prefix each entry with the area it affects:
 - [frontend] 侧栏会话时间「just now」被裁成「just n」：英文文案改为 `now`（槽宽 44px 不变，中文「刚刚」与最宽档位本就在槽内） (`frontend/src/locales/en/translation.json`) (2026-12-12 18:32)
 - [frontend] 默认侧栏宽度下 logo 字标被截断成 `OMNITE…`：`.logo-wordmark` 字号 17→15px（实测溢出 1px） (`frontend/src/index.css`) (2026-12-12 18:32)
 - [frontend] 文件表「最后修改」列每行被省略、表头被裁成 `Last Modif`：自适应列宽把 mtime 下限由 80px 提到 116px，缺口改由文件名列承担（收缩顺序 `size→name→mtime`） (`frontend/src/components/FileManager/fileTableLayout.ts`、`frontend/src/index.css`) (2026-12-12 18:32)
+- [frontend] 侧栏项目卡路径几乎不可读（10px `--text-faint`，亮色底 2.25:1）：字号提到 11px、颜色改 `--text-secondary`（亮色 4.91:1 / 暗色 4.79:1，过 WCAG AA） (`frontend/src/index.css`) (2026-12-12 19:26)
+- [frontend] 亮色主题下羊皮纸底上的强调文字对比度不足（`--accent` `#58A6FF` 仅 1.9–2.2:1）：新增 `--accent-text` / `--accent-text-hover`（亮色 `#1355B8` / `#0C418F`，暗色沿用 accent），应用到路径面包屑、「展开更多」、GIT 激活 tab 与计数徽标（亮色 5.3–5.9:1） (`frontend/src/index.css`、`docs/visual-design/ui-style-guide.md`) (2026-12-12 19:26)
+- [frontend] 终端空态第二行提示基本不可见（`--text-dim` 亮色底 1.67:1）：改用 `--text-secondary`（亮色 5.45:1 / 暗色 6.0:1） (`frontend/src/components/Terminal/Terminal.tsx`) (2026-12-12 19:26)
 - [frontend] 修复 ACP 聊天气泡内长 URL（GitHub Release 链接等）溢出气泡、画到消息列外被裁掉：宽度链（ChatView 根 → 消息列包装层 → `OverlayScroll` 外层/内容面 → `.chat-msg-row`）改为逐级显式 `width: 100%`，气泡/过程容器的 `max-width: 85%` 不再依赖 flex stretch 继承的偶然 definite；`.chat-markdown` 同时补 `word-break: break-word` 作为旧引擎的换行兜底（`frontend/src/components/Chat/ChatView.tsx`、`ChatMessage.tsx`、`frontend/src/index.css`） (2026-12-12 09:59)
 - [frontend] 修复界面缩放 ≠ 100% 时聊天气泡动作条 tooltip 与读数说明浮层横向漂移（150% 缩放下实测偏移 100+px）：运行时夹取统一改用 `getBoundingClientRect()` 物理坐标，写回 `left` 时除回缩放因子，公共几何逻辑收敛到 `frontend/src/utils/floatAnchor.ts` (2026-11-03 01:42)
 

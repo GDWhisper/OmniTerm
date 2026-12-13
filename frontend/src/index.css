@@ -155,7 +155,12 @@
   --text-muted: #6B5D45;
   --text-faint: #A89474;
   --text-dim: #C9B88A;
+  /* 强调色分两档：--accent 用于描边/填充/图标（羊皮纸上做文字只有 ~2:1）；
+     --accent-text 专供羊皮纸背景上的文字（#1355B8 ≈ 4.9:1，过 WCAG AA）。
+     暗色下两者同值，见 .dark 段。 */
   --accent: #58A6FF;
+  --accent-text: #1355B8;
+  --accent-text-hover: #0C418F;
   --accent-bright: #79C0FF;
   --accent-pink: #F778BA;
   --accent-10: rgba(88, 166, 255, 0.10);
@@ -202,6 +207,8 @@
   --text-dim: #30363D;
   /* accent — pastel neon cyan */
   --accent: #58A6FF;
+  --accent-text: #58A6FF;
+  --accent-text-hover: #79C0FF;
   --accent-bright: #79C0FF;
   --accent-10: rgba(88, 166, 255, 0.10);
   --accent-14: rgba(88, 166, 255, 0.14);
@@ -450,25 +457,25 @@ html, body, #root {
 }
 
 .fm-breadcrumb a {
-  color: var(--accent);
+  color: var(--accent-text);
   text-decoration: none;
   cursor: pointer;
   transition: color 0.15s ease;
 }
 
 .fm-breadcrumb a:hover {
-  color: var(--accent-bright);
+  color: var(--accent-text-hover);
   text-decoration: underline;
 }
 
 .fm-bc-seg {
-  color: var(--accent);
+  color: var(--accent-text);
   cursor: pointer;
   transition: color 0.15s ease;
 }
 
 .fm-bc-seg:hover {
-  color: var(--accent-bright);
+  color: var(--accent-text-hover);
   text-decoration: underline;
 }
 
@@ -1300,8 +1307,8 @@ body.fm-dragging * {
 
 .sidebar-project-header .proj-path {
   display: block;
-  font-size: 10px;
-  color: var(--text-faint);
+  font-size: 11px;
+  color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1527,7 +1534,7 @@ body.fm-dragging * {
   cursor: pointer;
   font-size: 12px;
   font-weight: 700;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .sidebar-session-more-toggle:hover {
@@ -3774,7 +3781,7 @@ select optgroup option {
   color: var(--text-primary);
 }
 .git-view-tab.active {
-  color: var(--accent);
+  color: var(--accent-text);
   border-bottom-color: var(--accent);
 }
 .git-count-badge {
@@ -3783,7 +3790,7 @@ select optgroup option {
   line-height: 1;
   padding: 2px 5px;
   background: var(--accent-14);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* ── File sections (STAGED / CHANGES) ── */

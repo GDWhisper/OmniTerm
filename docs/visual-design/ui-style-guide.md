@@ -31,11 +31,15 @@ Two themes controlled by `.dark` on `<html>`:
 | `--wood-dark` | `#8B5A2B` | Title bars, primary buttons |
 | `--wood-shadow` | `#3A2E1F` | Title bar bottom border |
 | `--gold-light` | `#FFCB6B` | Decorative highlights, corner nails |
-| `--accent` | `#58A6FF` | Interactive elements |
+| `--accent` | `#58A6FF` | Interactive elements（描边 / 填充 / 图标） |
+| `--accent-text` | `#1355B8` | 羊皮纸背景上的强调**文字**（链接 / 激活 tab / 操作入口） |
+| `--accent-text-hover` | `#0C418F` | 上述文字 hover |
 | `--accent-pink` | `#F778BA` | Selected/important markers |
 | `--success` | `#5A8F3A` | Success, running state |
 | `--warning` | `#D4A05A` | Warnings |
 | `--danger` | `#C85A3A` | Destructive actions |
+
+**强调色分两档，勿混用**：`--accent`（`#58A6FF`）在羊皮纸底上做**文字**只有 1.9–2.2:1（实测 `--bg-elevated` 1.92、`--bg-base` 2.15），不可读；羊皮纸上的文字一律用 `--accent-text`（`#1355B8`，亮底 4.9–5.9:1，过 WCAG AA），描边、填充、图标仍用 `--accent`。暗色主题下两者同值，无需区分。
 
 ### 1.2 底色规则：禁止纯白（No Pure White Backgrounds）
 
@@ -83,6 +87,7 @@ Two themes controlled by `.dark` on `<html>`:
 | `--border-strong` | `#484F58` |
 | `--pixel-shadow` | `#090A0D` |
 | `--accent` | `#58A6FF` |
+| `--accent-text` / `--accent-text-hover` | `#58A6FF` / `#79C0FF`（同 `--accent`，暗底对比度已足够） |
 | `--success` | `#7EE787` |
 | `--danger` | `#FF7B72` |
 | `--warning` | `#FFA657` |
@@ -564,6 +569,10 @@ Variant classes: `.toast-error` (danger border/text), `.toast-warning` (warning)
 | 触屏 | 没有 hover，动作按钮恒显，时间槽恒为按钮宽度且时间隐藏；标题仅渐隐、不滚动 |
 
 **为什么用「时间元素本身扩宽」而不是空 spacer**：时间元素本来就在 flex 流里占 44px，hover 时把它扩到按钮宽度即可让标题按 flex 规则自动让位；按钮绝对定位叠在同一槽上，空闲时不再为不可见按钮预留 72px（ACP 在线会话的标题实际多出约 28px）。按钮尺寸/间隔是行内 CSS 变量 `--session-action-size` / `--session-gap`，改动须同步 `.release-btn` / `.archived-unarchive-btn` 与删除按钮的 20px。
+
+### 7.4.2 项目卡路径（`.proj-path`，2026-12-12）
+
+项目卡头部第二行（项目名下方）：**11px `--text-secondary`**，单行 ellipsis + `direction: rtl`（长路径截头保尾）。**不用 `--text-faint`**——它在卡头 `--bg-surface` 上仅 2.25:1，实测几乎看不清；`--text-secondary` 亮色 4.9:1 / 暗色 4.8:1，过 WCAG AA。字号 10→11px 同时改善扫视。
 
 ### 7.5 气泡元信息行（`.chat-meta-row` — 耗时 / tps / hover 动作）
 

@@ -322,7 +322,7 @@ export function Terminal() {
               <KeyboardIcon size={40} />
             </div>
             <div style={{ fontSize: 14, color: 'var(--text-muted)' }}>{t('terminal.noSession')}</div>
-            <div style={{ fontSize: 12, marginTop: 8, color: 'var(--text-dim)' }}>
+            <div style={{ fontSize: 12, marginTop: 8, color: 'var(--text-secondary)' }}>
               {t('terminal.hint')}
             </div>
           </div>
