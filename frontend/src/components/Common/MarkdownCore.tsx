@@ -7,8 +7,7 @@ import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism'
 import { READER_FONT } from '../../utils/fonts'
 import { inlineCodeBaseStyle } from '../../utils/inlineCodeStyle'
 import { rewriteLocalUrl } from '../../utils/proxyUrl'
-import { copyText } from '../../utils/clipboard'
-import { useToastStore } from '../../stores/toastStore'
+import { copyWithToast } from '../../utils/clipboard'
 import { IconCopy } from '../FileManager/icons'
 
 /**
@@ -96,12 +95,7 @@ export function FencedCodeBlock({
         title={t('markdown.copyCode')}
         aria-label={t('markdown.copyCode')}
         onClick={() => {
-          void copyText(codeStr).then((ok) => {
-            useToastStore.getState().addToast(
-              ok ? 'success' : 'error',
-              ok ? t('markdown.copyCodeSuccess') : t('markdown.copyFailed'),
-            )
-          })
+          void copyWithToast(codeStr, t('markdown.copyCodeSuccess'), t('markdown.copyFailed'))
         }}
       >
         <IconCopy style={{ width: 12, height: 12, verticalAlign: 'text-bottom' }} />

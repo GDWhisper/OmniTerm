@@ -20,6 +20,7 @@ import { ProjectCard } from './ProjectCard'
 import { sessionsForWorktree } from '../../utils/worktreeSessions'
 import { computeProjectReorder } from '../../utils/projectReorder'
 import { autoScrollNearEdge } from '../../utils/edgeAutoScroll'
+import { copyWithToast } from '../../utils/clipboard'
 import { hapticTap } from '../../utils/haptics'
 import { RenameDialog, type RenameTarget } from './RenameDialog'
 import { DeleteConfirmDialog, type DeleteTarget } from './DeleteConfirmDialog'
@@ -141,7 +142,7 @@ export function Sidebar() {
 
   const addToast = useToastStore((s) => s.addToast)
   const { t } = useTranslation()
-  // agent 注册表：会话显示名的兜底来源（未命名 ACP 会话的 `${agent}_${MMdd-HHmm}`
+  // agent 注册表：会话显示名的兜底来源（未命名 ACP 会话的 `${agent}_${MMdd-HHmmss}`
   // 默认名由它 + created_at 现算，见 utils/sessionDisplayName.ts）。
   const agents = useAgentStore((s) => s.agents)
 
@@ -917,7 +918,7 @@ export function Sidebar() {
   }, [])
 
   // 菜单「重命名」：复用 RenameDialog（入口从行内铅笔按钮迁移至此）
-  // 依赖含 `agents` / `t`：展示名的兜底段（`${agent}_${MMdd-HHmm}`）要查注册表，
+  // 依赖含 `agents` / `t`：展示名的兜底段（`${agent}_${MMdd-HHmmss}`）要查注册表，
   // 而 `t` 提供「未命名」文案。两者都只在加载/切语言时变，回调重建成本可忽略。
   const handleRenameSession = useCallback(
     (session: Session) => {
@@ -934,6 +935,20 @@ export function Sidebar() {
 
   const closeContextMenu = useCallback(() => setContextMenu(null), [])
   const closeBatchDialog = useCallback(() => setBatchTarget(null), [])
+
+  // 菜单「复制会话 ID」：复制 `sessions.id`（DB 主键）——聊天记录、归档行、
+  // `chat_messages.session_id` 都以它为键，贴给后续排查 / 接手会话用。
+  // 菜单随即关闭，复制成败各一条 toast（走 copyWithToast，不静默失败）。
+  const handleCopySessionId = useCallback(
+    (session: Session) => {
+      void copyWithToast(
+        session.id,
+        t('sidebar.sessionIdCopied'),
+        t('sidebar.sessionIdCopyFailed'),
+      )
+    },
+    [t],
+  )
 
   // 菜单「导出为 Markdown」：导出该会话的完整历史为 .md 文件。
   // 导出是异步的（要分页拉全量），菜单会随即关闭，结果由 toast 如实上报。
@@ -973,7 +988,7 @@ export function Sidebar() {
       >
         <button
           onClick={toggleSidebarCollapsed}
-          className="flex items-center justify-center rounded-md transition-all mt-3"
+          className="flex items-center justify-center rounded-none transition-all mt-3"
           style={{ width: 24, height: 24, color: 'var(--text-faint)', fontSize: 14 }}
           title={t('sidebar.expand')}
           onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--accent)'; e.currentTarget.style.background = 'var(--accent-10)' }}
@@ -985,7 +1000,7 @@ export function Sidebar() {
         <div className="flex-1 flex items-center justify-center">
           <button
             onClick={toggleSidebarCollapsed}
-            className="flex items-center justify-center rounded-md transition-all"
+            className="flex items-center justify-center rounded-none transition-all"
             style={{ width: 28, height: 28, color: 'var(--text-faint)', fontSize: 14 }}
             title={t('sidebar.expand')}
             onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--accent)'; e.currentTarget.style.background = 'var(--accent-10)' }}
@@ -1045,7 +1060,7 @@ export function Sidebar() {
         <div className="flex items-center gap-1.5">
           <button
             onClick={toggleSidebarCollapsed}
-            className="flex items-center justify-center rounded-md transition-all"
+            className="flex items-center justify-center rounded-none transition-all"
             style={{ width: 24, height: 24, color: '#FAF2DE', fontSize: 14 }}
             title={t('sidebar.collapse')}
             onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--accent)'; e.currentTarget.style.background = 'var(--accent-10)' }}
@@ -1078,7 +1093,7 @@ export function Sidebar() {
             role="button"
             tabIndex={0}
             onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setDuplicateDialogOpen(true) }}
-            className="w-full mb-3 px-3 py-2 rounded-lg text-left transition-all flex items-center gap-2 cursor-pointer"
+            className="w-full mb-3 px-3 py-2 rounded-none text-left transition-all flex items-center gap-2 cursor-pointer"
             style={{
               background: 'rgba(251, 191, 36, 0.08)',
               border: '1px solid rgba(251, 191, 36, 0.3)',
@@ -1208,7 +1223,7 @@ export function Sidebar() {
         {/* Archived ACP sessions — global collapsible list, read-only history */}
         <ArchivedSessionsSection
           sessions={archivedSessions}
-          onOpen={(s) => activateSession(s.id)}
+          onOpen={(s) => activateSession(s.id, { switchTab: true })}
           onUnarchive={(s) => void unarchiveSessionNow(s.id)}
           onDelete={(s, anchor) =>
             setConfirmDelete({
@@ -1405,6 +1420,7 @@ export function Sidebar() {
         onBatchMode={handleEnterBatchMode}
         onRename={handleRenameSession}
         onExport={handleExportSession}
+        onCopyId={handleCopySessionId}
       />
 
       {/* ── 批量操作确认弹窗（归档 / 释放进程 / 删除）── */}
@@ -1437,7 +1453,7 @@ function AgentOnboardingBanner({ sessions }: { sessions: Session[] }) {
 
   return (
     <div
-      className="flex items-center gap-2 px-3 py-2 mx-1 mb-2 rounded-md"
+      className="flex items-center gap-2 px-3 py-2 mx-1 mb-2 rounded-none"
       style={{
         background: 'rgba(167, 139, 250, 0.1)',
         border: '1px solid rgba(167, 139, 250, 0.2)',
@@ -1459,7 +1475,7 @@ function AgentOnboardingBanner({ sessions }: { sessions: Session[] }) {
           localStorage.setItem('omniterm_onboarding_agent_done', 'true')
           setDismissed(true)
         }}
-        className="flex-shrink-0 flex items-center justify-center rounded transition-all"
+        className="flex-shrink-0 flex items-center justify-center rounded-none transition-all"
         style={{
           width: 18,
           height: 18,

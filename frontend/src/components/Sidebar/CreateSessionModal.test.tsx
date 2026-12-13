@@ -8,6 +8,8 @@ import { useAppStore } from '../../stores/appStore'
 import { useAgentStore } from '../../stores/agentStore'
 import { useToastStore } from '../../stores/toastStore'
 import { api } from '../../api/client'
+import en from '../../locales/en/translation.json'
+import zh from '../../locales/zh/translation.json'
 
 vi.mock('../../api/client', () => ({
   api: { createSession: vi.fn().mockResolvedValue({ id: 'sess-new', name: 'test' }) },
@@ -76,7 +78,7 @@ describe('CreateSessionModal', () => {
 
   it('renders both session type options (Terminal and ACP) on initial load', () => {
     renderModal()
-    expect(document.body.textContent).toContain('终端')
+    expect(document.body.textContent).toContain(i18n.t('sidebar.sessionTypeTerminalLabel'))
     expect(document.body.textContent).toContain('ACP')
   })
 
@@ -99,7 +101,9 @@ describe('CreateSessionModal', () => {
   it('shows pty and tmux engine options and the BETA badge on pty after expanding', () => {
     renderModal()
     const terminalCard = Array.from(document.body.querySelectorAll('button')).find(
-      (b) => b.textContent?.includes('终端') && !b.textContent!.includes('ACP'),
+      (b) =>
+        b.textContent?.includes(i18n.t('sidebar.sessionTypeTerminalLabel')) &&
+        !b.textContent!.includes('ACP'),
     )
     expect(terminalCard).toBeTruthy()
     act(() => terminalCard!.click())
@@ -221,7 +225,7 @@ describe('CreateSessionModal', () => {
   })
 
   /**
-   * 回归：未手写命名时不得把 `${agent}_${MMdd-HHmm}` 落进 `sessions.name`。
+   * 回归：未手写命名时不得把 `${agent}_${MMdd-HHmmss}` 落进 `sessions.name`。
    * `name` 非空 = 「用户命名过」是 agent 标题回填的 schema 级判据
    * （计划 D1），一旦 create 时落个自动名，agent 标题就永远排不上号。
    * 默认名由 sessionDisplayName() 展示期现算，改名之外无可见差异。
@@ -301,5 +305,85 @@ describe('CreateSessionModal', () => {
     await vi.waitFor(() => {
       expect(api.createSession).toHaveBeenCalledWith('proj-1', '/tmp/proj', undefined, undefined, 'tmux', undefined)
     })
+  })
+
+  // ─── toast 名称必须与侧栏显示名一致（U16） ───
+
+  /** 最近一次 addToast 的文案。 */
+  const lastToast = () => {
+    const addToast = useToastStore.getState().addToast as ReturnType<typeof vi.fn>
+    return addToast.mock.calls.at(-1)?.[1] as string | undefined
+  }
+
+  const pressEnter = async () => {
+    const input = document.body.querySelector('input[type="text"]') as HTMLInputElement
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    await vi.waitFor(() => expect(api.createSession).toHaveBeenCalled())
+  }
+
+  it('未填名时 toast 用 tmux 会话名，而不是「未命名」', async () => {
+    ;(api.createSession as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => ({
+      id: 'sess-new',
+      tmux_session_name: 'omni-abc',
+    }))
+    renderModal()
+    await pressEnter()
+    expect(lastToast()).toBe(i18n.t('sidebar.sessionCreated', { name: 'omni-abc' }))
+  })
+
+  it('未填名的 ACP 会话 toast 用秒级默认名，而不是「未命名」', async () => {
+    ;(api.createSession as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => ({
+      id: 'sess-new',
+      agent_id: 'agent-1',
+      created_at: '2026-08-29T00:27:10.000Z',
+    }))
+    renderModal()
+    openAcp()
+    await pressEnter()
+    const msg = lastToast()!
+    expect(msg).toMatch(/Claude_\d{4}-\d{6}/)
+    expect(msg).not.toContain(i18n.t('sidebar.unnamed'))
+  })
+
+  it('用户手写名时 toast 用手写名', async () => {
+    ;(api.createSession as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => ({
+      id: 'sess-new',
+      name: '排查回填缺陷',
+      agent_id: 'agent-1',
+      created_at: '2026-08-29T00:27:10.000Z',
+    }))
+    renderModal()
+    const input = document.body.querySelector('input[type="text"]') as HTMLInputElement
+    const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value',
+    )?.set
+    await act(async () => {
+      nativeInputValueSetter?.call(input, '排查回填缺陷')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await pressEnter()
+    expect(lastToast()).toBe(i18n.t('sidebar.sessionCreated', { name: '排查回填缺陷' }))
+  })
+
+  // 组件与断言都走 i18n.t：key 缺失时两边一起回退成 key，测试仍会通过；而
+  // i18n 的 fallbackLng='en' 又会让「只有 zh 缺」的情况静默回退到英文。
+  // 所以直接读两份 JSON，确认四个 key 各自都有非空译文。
+  const SESSION_TYPE_KEYS = [
+    'sidebar.sessionTypeTerminalLabel',
+    'sidebar.sessionTypeTerminalHint',
+    'sidebar.sessionTypeAcpHint',
+    'sidebar.sessionTypeEngineLabel',
+  ] as const
+
+  it.each([
+    ['en', en],
+    ['zh', zh],
+  ])('四个会话类型文案在 %s 的 locale 文件里都有非空译文', (_lng, bundle) => {
+    for (const key of SESSION_TYPE_KEYS) {
+      expect(bundle[key], key).toBeTruthy()
+    }
   })
 })

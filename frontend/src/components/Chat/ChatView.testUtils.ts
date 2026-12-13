@@ -18,6 +18,7 @@ export const SESSION_ID = 's1'
 
 const session: Session = {
   id: SESSION_ID,
+  name: 'demo-session',
   project_id: 'p1',
   workspace_path: '/tmp/ws',
   hook_enabled: false,

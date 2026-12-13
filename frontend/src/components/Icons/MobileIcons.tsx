@@ -32,6 +32,15 @@ export function IconTerminal(props: SVGProps<SVGSVGElement>) {
   )
 }
 
+export function IconChat(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg {...base} {...props}>
+      {/* 对话气泡：中间 tab 在 ACP 会话下显示聊天，与终端区分 */}
+      <path d="M3 4.5h10v6.5H7.5L4.5 13.5V11H3z" />
+    </svg>
+  )
+}
+
 export function IconFiles(props: SVGProps<SVGSVGElement>) {
   return (
     <svg {...base} {...props}>

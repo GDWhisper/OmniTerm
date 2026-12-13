@@ -19,6 +19,41 @@ export const FILE_REFRESH_DEBOUNCE_MS = 500
  */
 export const MAX_MARKDOWN_PREVIEW_LINES = 3000
 
+/**
+ * 大图浮层（ImageLightbox，`.png` 等图片预览的居中放大视图）的缩放区间。
+ * 基准是「适配屏幕（contain）后的尺寸」而非图片像素：1 = 恰好铺满视口。
+ * 下限取 0.25（可缩到适配尺寸的四分之一，用于整体看一张很宽的图或对比留白），
+ * 上限 8 见下方 pixelRatio 说明。改档位只改这里，勿在组件里散落字面量。
+ *
+ * 注意 `LIGHTBOX_MAX_ZOOM` 只对**非图片 slide** 生效：库对图片 slide 的上限是
+ * `自然像素宽 × pixelRatio / 适配宽`（`resolveMaxZoom` 分支，实测 3828px 宽的
+ * 截图在 1440 视口下封顶 2.658×）。pixelRatio 因此是唯一能放大「小图」的旋钮。
+ */
+export const LIGHTBOX_MIN_ZOOM = 0.25
+export const LIGHTBOX_MAX_ZOOM = 8
+
+/**
+ * 允许超出图片自然像素的倍数（库默认 1 = 只放大到 1:1 native）。
+ * 取 1 会让**小图彻底无法放大**：64px 图标在宽视口下适配尺寸就等于自然尺寸，
+ * 上限算出来恒为 1×，滚轮毫无反应——而「点开看大图」恰恰是图标/小示意图的
+ * 主要诉求。取 4 让 64px 图标可到 256px，同时 3828px 截图的上限仍是 10.6×
+ * （用户滚到看不清自然不会继续，库本身还有夹紧）。
+ */
+export const LIGHTBOX_MAX_PIXEL_RATIO = 4
+
+/** 大图浮层淡入时长（库默认 250ms 拖沓，收短对齐本应用的轻量过渡） */
+export const LIGHTBOX_FADE_MS = 150
+
+/**
+ * 滚轮一格（鼠标一格 Δy ≈ 100）的缩放倍率因子。库的公式是
+ * `zoom × (1 + |Δy| / factor) ^ sign(Δy)`，故 factor 越大步进越细：
+ * - 库默认 100 → 一格 ×2（1→2→4→8），粗糙到无法微调到想要的倍率；
+ * - 取 800 → 一格 ×1.125（+12.5%），1→1.13→1.27…，约 20 格到上限 10.6×，
+ *   也约 10 格缩到下限 0.25。
+ * 触控板每次事件 Δy 很小（1–5），按比例累加，天然更细。要更细/更粗只改这个值。
+ */
+export const LIGHTBOX_WHEEL_ZOOM_FACTOR = 800
+
 /** 支持预览的图片扩展名 */
 export const IMAGE_EXTS: Record<string, true> = { png: true, jpg: true, jpeg: true, gif: true, svg: true, webp: true, bmp: true, ico: true }
 

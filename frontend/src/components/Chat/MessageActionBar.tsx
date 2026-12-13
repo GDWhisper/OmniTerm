@@ -2,6 +2,8 @@ import { createPortal } from 'react-dom'
 import { useCallback, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { READER_FONT } from '../../utils/fonts'
+import { findScrollContainer } from '../../utils/scrollContainer'
+import { renderScale, visibleBounds } from '../../utils/floatAnchor'
 import type { MessageAction, MessageActionContext } from './messageActions'
 
 export interface ActionMenuPosition {
@@ -45,36 +47,32 @@ export function MessageActionBar({ actions, ctx, menu, onCloseMenu }: MessageAct
       const rect = btn.getBoundingClientRect()
       // 浮层实际尺寸：span 常驻 DOM（仅 opacity 切换），可直接测量，避免
       // 用估算阈值——下方空间略大于 0 但放不下浮层时仍应翻转。
+      // 必须用 rect（物理坐标）而非 offsetWidth/offsetHeight（未缩放布局值）：
+      // 界面缩放 ≠ 100% 时两者差一个缩放因子，混用会把浮层横向推偏。
       const label = btn.querySelector('span')
-      const floatH = label ? label.offsetHeight : 0
-      const floatW = label ? label.offsetWidth : 0
+      if (!label) return
+      const labelRect = label.getBoundingClientRect()
+      const scale = renderScale(btn)
+      const gap = FLOAT_GAP * scale
       // 向上找最近滚动容器：浮层 absolute 定位会被其 overflow 裁剪，
       // 可用空间以容器边界为准（聊天气泡列表即 `.overlay-scroll-content`）。
-      let container: HTMLElement | null = btn.parentElement
-      while (container && container !== document.body) {
-        const cs = window.getComputedStyle(container)
-        if (/(auto|scroll)/.test(cs.overflowY)) break
-        container = container.parentElement
-      }
-      // 找不到滚动容器（理论上的兜底）时按视口边界夹取。
-      const viewport = { top: 0, bottom: window.innerHeight, left: 0, right: window.innerWidth }
-      const cRect = container ? container.getBoundingClientRect() : viewport
-      const spaceBelow = cRect.bottom - rect.bottom
+      const container = findScrollContainer(btn.parentElement)
+      const bounds = visibleBounds(container)
+      const spaceBelow = bounds.bottom - rect.bottom
       // 优先下方；下方容不下浮层（贴滚动容器底）则翻转上方
-      setFloatDir(spaceBelow >= floatH + FLOAT_GAP ? 'below' : 'above')
+      setFloatDir(spaceBelow >= labelRect.height + gap ? 'below' : 'above')
       // 水平 clamp：浮层左缘对齐按钮左缘，超出**滚动容器**可见区右缘时左缩。
       // 夹取基准必须是容器而非视口：浮层是滚动容器里的 absolute 子元素，探出容器
       // 右缘的那一段会进容器的 scrollable overflow、把 scrollWidth 顶宽——右对齐
       // user 消息的「引用」浮层因此恒定探出一截（实测 15px，随 label 长度而变），
       // 消息列白白多出横向内容。夹回容器内浮层才完整可读，不被容器右缘裁掉
       // （消息列本身 overflow-x: clip，见 ChatView）。
-      // 可见区右缘 = 容器左缘 + clientWidth：clientWidth 已排除边框与纵向滚动条
-      // 槽位，不减掉它浮层会压在滚动条上。
-      const visibleRight = container ? cRect.left + container.clientWidth : cRect.right
-      const maxLeft = visibleRight - floatW - FLOAT_GAP
-      const minLeft = cRect.left + FLOAT_GAP
-      const left = Math.min(rect.left, maxLeft)
-      setFloatLeft(Math.max(minLeft, left) - rect.left)
+      // 可见区右缘由 visibleBounds 扣掉边框与纵向滚动条槽位，并按物理坐标统一换算；
+      // 写回 `left` 前再除以 scale，抵消祖先 CSS zoom 对长度单位的放大。
+      const maxLeft = bounds.right - labelRect.width - gap
+      const minLeft = bounds.left + gap
+      const left = Math.max(minLeft, Math.min(rect.left, maxLeft))
+      setFloatLeft((left - rect.left) / scale)
     },
     [],
   )

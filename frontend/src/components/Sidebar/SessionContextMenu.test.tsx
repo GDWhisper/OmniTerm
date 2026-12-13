@@ -2,6 +2,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { SessionContextMenu, type SessionContextMenuState } from './SessionContextMenu'
+import {
+  MENU_ITEM_HEIGHT,
+  MENU_MIN_WIDTH,
+  MENU_PADDING,
+  MENU_VIEWPORT_MARGIN,
+} from '../Common/contextMenuGeometry'
 import type { Session } from '../../api/client'
 
 vi.mock('react-i18next', () => ({
@@ -26,6 +32,7 @@ function baseProps(overrides: Partial<Parameters<typeof SessionContextMenu>[0]> 
     onBatchMode: vi.fn(),
     onRename: vi.fn(),
     onExport: vi.fn(),
+    onCopyId: vi.fn(),
     ...overrides,
   }
 }
@@ -122,11 +129,12 @@ describe('SessionContextMenu', () => {
     const menuEl = document.body.querySelector('.pixel-float') as HTMLElement
     const left = parseInt(menuEl.style.left, 10)
     const top = parseInt(menuEl.style.top, 10)
-    expect(left).toBeLessThanOrEqual(window.innerWidth - 160)
-    // 菜单高 = 3 项 × 40 + 8 内边距（ACP 会话多一项「导出为 Markdown」）。
-    expect(top).toBeLessThanOrEqual(window.innerHeight - 128)
-    expect(left).toBeGreaterThanOrEqual(0)
-    expect(top).toBeGreaterThanOrEqual(0)
+    // ACP 会话共 4 项（批量操作 / 重命名 / 导出为 Markdown / 复制会话 ID）：
+    // 超出右/下缘回拉到留 4px 余量的位置——项数变了这里要改，那正是目的。
+    expect(left).toBe(window.innerWidth - MENU_MIN_WIDTH - MENU_VIEWPORT_MARGIN)
+    expect(top).toBe(
+      window.innerHeight - (4 * MENU_ITEM_HEIGHT + MENU_PADDING) - MENU_VIEWPORT_MARGIN,
+    )
   })
 
   it('ACP 会话显示「导出为 Markdown」，点击触发回调', () => {
@@ -149,6 +157,24 @@ describe('SessionContextMenu', () => {
     )
     const labels = [...document.body.querySelectorAll('.context-menu-item')].map((b) => b.textContent)
     expect(labels).not.toContain('chat.export.label')
-    expect(labels).toEqual(['sidebar.batchMode', 'sidebar.rename'])
+    expect(labels).toEqual(['sidebar.batchMode', 'sidebar.rename', 'sidebar.copySessionId'])
+  })
+
+  it('点击「复制会话 ID」触发回调（终端会话同样有 DB id）并关闭菜单', () => {
+    const onCopyId = vi.fn()
+    const onClose = vi.fn()
+    renderMenu(
+      baseProps({
+        menu: { session: { ...session, runtime_kind: 'pty' }, x: 10, y: 10 },
+        onCopyId,
+        onClose,
+      }),
+    )
+
+    act(() => {
+      menuButton('sidebar.copySessionId').click()
+    })
+    expect(onCopyId).toHaveBeenCalledWith({ ...session, runtime_kind: 'pty' })
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 })

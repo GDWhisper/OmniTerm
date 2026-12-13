@@ -1,6 +1,37 @@
 import { useEffect, useState } from 'react'
 import { useAppStore } from '../stores/appStore'
 
+/**
+ * 桌面指针能力判定：主输入设备**可 hover 且是精细指针**（鼠标 / 触控板）。
+ *
+ * 文件表据此二选一：桌面把操作列变成「行内悬浮」（零宽 sticky 单元格 + hover
+ * 显形，名称列拿回全部宽度）；触屏（无 hover）保留常驻操作列——触屏没有 hover，
+ * 悬浮方案在触屏上等于不可达。
+ *
+ * 混合设备按**主指针**判定：Surface / iPad 接着鼠标或触控板时主指针是鼠标 →
+ * 走桌面分支（此时触屏仍有长按菜单兜底）；主指针是触摸 → 走触屏分支。
+ *
+ * 与 CSS 侧保持同一判据：样式挂在 `.fm-actions-overlay` 类上（由本 hook 决定），
+ * 不再用 `@media` 各判一次——两处判据漂移会让「列宽算式」与「实际渲染」错位。
+ */
+export function useHoverCapable(): boolean {
+  const query = '(hover: hover) and (pointer: fine)'
+  const [capable, setCapable] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(query).matches
+      : false,
+  )
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mq = window.matchMedia(query)
+    const handler = (e: MediaQueryListEvent | MediaQueryList) => setCapable(e.matches)
+    handler(mq)
+    mq.addEventListener('change', handler)
+    return () => mq.removeEventListener('change', handler)
+  }, [])
+  return capable
+}
+
 export function useMobileDetection() {
   const setIsMobile = useAppStore((s) => s.setIsMobile)
 

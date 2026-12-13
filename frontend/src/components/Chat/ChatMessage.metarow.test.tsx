@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { ChatMessageView } from './ChatMessage'
@@ -275,6 +275,45 @@ describe('ChatMessageView meta row hover note', () => {
     expect(float?.parentElement).toBe(readingSegments()[0]?.parentElement)
     expect(float?.parentElement?.className).toContain('chat-meta-tip')
     expect(float?.parentElement).not.toBe(metaRow())
+  })
+
+  it('clamps into the viewport in physical pixels under UI zoom (CSS zoom)', () => {
+    // 界面缩放 ≠ 100% 时 offsetWidth（未缩放布局值）与 getBoundingClientRect
+    // （物理值）差一个缩放因子；混用会把浮层夹到偏左/溢出可见区的位置
+    // （2026-11-03 用户报告 tooltip 漂移）。
+    act(() => {
+      root.render(
+        <ChatMessageView
+          message={assistant({ durationMs: 10_000, toolMs: 4_000, tps: 88.8, finishedAt: todayAt(14, 32) })}
+          sessionId="s1"
+          isLastAssistant
+        />,
+      )
+    })
+    const holder = metaRow()!.querySelector<HTMLElement>('.chat-meta-tip')!
+    const float = holder.querySelector<HTMLElement>('.chat-meta-tip-float')!
+    expect(float.style.display).not.toBe('none')
+
+    // 150% 缩放：浮层布局宽 170 → 物理宽 255；读数 span 贴视口右缘外。
+    Object.defineProperty(float, 'offsetWidth', { configurable: true, value: 170 })
+    const zero = { x: 0, y: 0, width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, toJSON: () => ({}) }
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    rectSpy.mockImplementation(function (this: HTMLElement) {
+      if (this === holder) return { ...zero, left: 950, right: 1100, top: 600, bottom: 620, width: 150, height: 20 }
+      if (this === float) return { ...zero, width: 255, height: 20 }
+      return zero
+    })
+    try {
+      act(() => {
+        holder.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      })
+      const renderedLeft = 950 + Number.parseFloat(float.style.left) * 1.5
+      // 浮层右缘不得越过视口（window.innerWidth），左缘不得被推到负向。
+      expect(renderedLeft + 255).toBeLessThanOrEqual(window.innerWidth)
+      expect(renderedLeft).toBeGreaterThanOrEqual(0)
+    } finally {
+      rectSpy.mockRestore()
+    }
   })
 
   it('drops the note when neither estimated reading is on screen', () => {

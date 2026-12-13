@@ -1,14 +1,12 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { copyText } from './clipboard'
+import { copyText, copyWithToast } from './clipboard'
+import { useToastStore } from '../stores/toastStore'
 
 describe('copyText', () => {
   afterEach(() => {
     vi.restoreAllMocks()
-    // 恢复 navigator.clipboard 原始状态
-    const nav = navigator as Navigator & { clipboard?: Clipboard }
-    if (!('clipboard' in nav)) {
-      Object.defineProperty(nav, 'clipboard', { value: undefined, configurable: true })
-    }
+    // 恢复 navigator.clipboard 原始状态（jsdom 默认无此属性 → 直接摘掉，不残留桩）
+    Reflect.deleteProperty(navigator, 'clipboard')
   })
 
   it('安全上下文：优先走 navigator.clipboard.writeText', async () => {
@@ -67,5 +65,40 @@ describe('copyText', () => {
     })
     await expect(copyText('')).resolves.toBe(true)
     expect(writeText).not.toHaveBeenCalled()
+  })
+})
+
+describe('copyWithToast', () => {
+  afterEach(() => {
+    useToastStore.setState({ toasts: [] })
+    Reflect.deleteProperty(navigator, 'clipboard')
+    Reflect.deleteProperty(document, 'execCommand')
+  })
+
+  it('成功：发一条 success toast（用成功文案），返回 true', async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn().mockResolvedValue(undefined) },
+    })
+
+    await expect(copyWithToast('id-1', 'ID copied', 'Copy failed')).resolves.toBe(true)
+    expect(useToastStore.getState().toasts.map((x) => [x.type, x.message])).toEqual([
+      ['success', 'ID copied'],
+    ])
+  })
+
+  it('失败：发一条 error toast（用失败文案），返回 false，不静默', async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+    })
+    document.execCommand = vi.fn().mockReturnValue(false) as typeof document.execCommand
+
+    await expect(copyWithToast('id-1', 'ID copied', 'Copy failed')).resolves.toBe(false)
+    expect(useToastStore.getState().toasts.map((x) => [x.type, x.message])).toEqual([
+      ['error', 'Copy failed'],
+    ])
+    // 兜底路径抛错（jsdom 无 execCommand）也不得在 DOM 里留隐藏 textarea
+    expect(document.body.querySelector('textarea')).toBeNull()
   })
 })

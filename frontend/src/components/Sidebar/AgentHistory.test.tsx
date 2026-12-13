@@ -184,7 +184,7 @@ describe('AgentHistory', () => {
     await act(async () => {
       row?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    expect(activateSession).toHaveBeenCalledWith('local-1')
+    expect(activateSession).toHaveBeenCalledWith('local-1', { switchTab: true })
   })
 
   it('未纳管行不可点击（不偷偷建会话）', async () => {

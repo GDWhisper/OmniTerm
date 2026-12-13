@@ -1847,7 +1847,7 @@ mod zip_tests {
         let mut names = Vec::new();
         for i in 0..archive.len() {
             let mut f = archive.by_index(i).unwrap();
-            let name = f.name().to_string();
+            let name = f.name().expect("entry name").to_string();
             names.push(name.clone());
             if name.ends_with("a.txt") {
                 let mut buf = String::new();

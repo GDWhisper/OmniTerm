@@ -4,12 +4,27 @@ import { createRoot } from 'react-dom/client'
 import { GitPanel } from './GitPanel'
 import { useGitStore } from '../../stores/gitStore'
 
+/** 提交区折叠（U19）用的两组 status：默认有变更，干净态无 entries。 */
+const CHANGED_STATUS = {
+  is_repo: true,
+  repo_root: '/repo',
+  branch: 'dev',
+  detached: false,
+  upstream: null,
+  ahead: 0,
+  behind: 0,
+  entries: [{ path: 'a.txt', index_status: 'M', worktree_status: '.', conflicted: false }],
+}
+
+const CLEAN_STATUS = { ...CHANGED_STATUS, entries: [] as typeof CHANGED_STATUS.entries }
+
 const {
-  addToast, calls, gitCommit, gitPush, getAiCommitConfig, gitGenerateCommitMessage,
+  addToast, calls, gitCommit, gitPush, gitStatus, getAiCommitConfig, gitGenerateCommitMessage,
 } = vi.hoisted(() => {
   const calls: string[] = []
   return {
     calls,
+    gitStatus: vi.fn(),
     addToast: vi.fn(),
     gitCommit: vi.fn(async (...args: unknown[]) => {
       void args
@@ -50,7 +65,10 @@ vi.mock('../../stores/appStore', () => ({
 }))
 
 vi.mock('../../stores/toastStore', () => ({
-  useToastStore: (selector: (s: { addToast: typeof addToast }) => unknown) => selector({ addToast }),
+  useToastStore: Object.assign(
+    (selector: (s: { addToast: typeof addToast }) => unknown) => selector({ addToast }),
+    { getState: () => ({ addToast }) },
+  ),
 }))
 
 vi.mock('../../api/client', async (importOriginal) => {
@@ -58,16 +76,7 @@ vi.mock('../../api/client', async (importOriginal) => {
   return {
     ...actual,
     api: {
-      gitStatus: vi.fn(async () => ({
-        is_repo: true,
-        repo_root: '/repo',
-        branch: 'dev',
-        detached: false,
-        upstream: null,
-        ahead: 0,
-        behind: 0,
-        entries: [{ path: 'a.txt', index_status: 'M', worktree_status: '.', conflicted: false }],
-      })),
+      gitStatus: (...args: unknown[]) => gitStatus(...args),
       gitBranches: vi.fn(async () => ({ branches: [] })),
       gitCommit: (...args: unknown[]) => gitCommit(...args),
       gitPush: (...args: unknown[]) => gitPush(...args),
@@ -113,6 +122,7 @@ function commitTextarea(): HTMLTextAreaElement {
 
 beforeEach(() => {
   calls.length = 0
+  gitStatus.mockReset().mockResolvedValue(CHANGED_STATUS)
   addToast.mockClear()
   gitCommit.mockClear()
   gitPush.mockClear()
@@ -231,5 +241,24 @@ describe('GitPanel commit actions', () => {
     expect(gitCommit).toHaveBeenCalledTimes(1)
     expect(addToast).toHaveBeenCalledWith('success', 'git.committed')
     expect(addToast).toHaveBeenCalledWith('error', 'push failed')
+  })
+})
+
+describe('GitPanel clean working tree (U19)', () => {
+  it('collapses the commit box into a single row when there are no changes', async () => {
+    gitStatus.mockResolvedValue(CLEAN_STATUS)
+    await renderPanel()
+    expect(document.body.querySelector('.git-commit-box')).toBeNull()
+    expect(document.body.querySelector('.git-clean-bar')).toBeTruthy()
+    // 折叠条用独立 key（与文件区空态的 git.cleanWorktree 区分，避免同文案出现两次）
+    expect(document.body.textContent).toContain('git.noChangesToCommit')
+  })
+
+  it('expands the commit box from the clean row', async () => {
+    gitStatus.mockResolvedValue(CLEAN_STATUS)
+    await renderPanel()
+    act(() => button('git.showCommitBox').click())
+    expect(document.body.querySelector('.git-commit-box')).toBeTruthy()
+    expect(document.body.querySelector('.git-clean-bar')).toBeNull()
   })
 })

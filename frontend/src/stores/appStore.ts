@@ -300,8 +300,11 @@ export interface AppState {
    * can't displace the session the user actually works in; those slots are
    * claimed only when the session is back in the default list (after
    * manual unarchive) and activated from there.
+   *
+   * @param opts.switchTab 移动端点击会话行时传 true：把底部 tab 条切到内容面板。
+   *   不传则只换会话、保持当前面板（状态栏滑动等路径依赖这一点）。
    */
-  activateSession: (sessionId: string) => void
+  activateSession: (sessionId: string, opts?: { switchTab?: boolean }) => void
   setConnected: (v: boolean) => void
   setTerminalDisconnected: (v: boolean) => void
   setMultiplexer: (v: string) => void
@@ -612,8 +615,19 @@ export const useAppStore = create<AppState>((set, get) => ({
    * untouched; session memory falls back to the currently active workspace
    * (legacy contract).
    */
-  activateSession: (sessionId) => {
-    const { sessions, worktrees, activeWorkspaceId, workspaceSessionMemory, archivedSessions } = get()
+  activateSession: (sessionId, opts) => {
+    const { sessions, worktrees, activeWorkspaceId, workspaceSessionMemory, archivedSessions, isMobile } = get()
+
+    // 移动端：点会话行的意图是「打开它」，故把底部 tab 条切到 terminal
+    // 面板——那是唯一显示会话内容的面板。不切换的话用户点完还停在会话列表，
+    // 要再点一次底部 tab（U11）。只有点击入口显式传 `switchTab` 才切：
+    // 状态栏滑动（在 files 面板对比会话文件）等路径必须保持当前面板。
+    // 桌面没有 tab 条，不触碰、也不写存档。
+    const switchTab = isMobile && opts?.switchTab === true
+    const mobileTabPatch = switchTab
+      ? { activeTab: 'terminal' as const, mobileLastTab: 'terminal' as const }
+      : {}
+    if (switchTab) localStorage.setItem('omniterm_mobile_last_tab', 'terminal')
 
     // 归档会话 = 只读查看历史（Sidebar「已归档」区块）。查看不得抢占持久化位：
     // 不写 omniterm_active_session（刷新后恢复位）、不写 workspaceSessionMemory
@@ -622,7 +636,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // 直接清除），刷新后真正在用的会话也恢复不出来。只有会话经「取消归档」回到
     // 默认列表后被正常激活，才写这些位。
     if (archivedSessions.some((s) => s.id === sessionId)) {
-      set({ activeExternalSession: null, activeSessionId: sessionId })
+      set({ activeExternalSession: null, activeSessionId: sessionId, ...mobileTabPatch })
       return
     }
 
@@ -669,6 +683,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeProjectId: ownerProjectId ?? get().activeProjectId,
       activeWorkspaceId: ownerWorkspaceId ?? get().activeWorkspaceId,
       workspaceSessionMemory: newMemory,
+      ...mobileTabPatch,
     })
   },
   setConnected: (v) => set({ connected: v }),

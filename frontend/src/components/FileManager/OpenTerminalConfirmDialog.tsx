@@ -49,7 +49,7 @@ export function OpenTerminalConfirmDialog(props: {
             {t('fm.openTerminalConfirm.message', { name: target.projectName })}
           </p>
           <div
-            className="rounded-md px-3 py-2"
+            className="rounded-none px-3 py-2"
             style={{
               background: 'var(--bg-surface)',
               border: '1px solid var(--border-strong)',

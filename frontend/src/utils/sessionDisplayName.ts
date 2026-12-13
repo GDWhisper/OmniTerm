@@ -5,13 +5,14 @@
  *
  *   ① `name`        用户手写名。非空即「用户命名过」，**永不被 agent 侧标题覆盖**
  *   ② `agent_title` agent 侧标题快照（live `session_info_update` / `session/list`）
- *   ③ 宿主默认名    `${agent 显示名}_${MMdd-HHmm}`，由 agent_id + created_at 现算
+ *   ③ 宿主默认名    `${agent 显示名}_${MMdd-HHmmss}`，由 agent_id + created_at 现算
  *   ④ `未命名`      tmux/pty 等无 agent 的会话
  *
  * ③ 为什么不在库里而在这里现算：默认名的生成口径是**浏览器本地时间**
  * （`CreateSessionModal` 历史上就是这么做的），而后端 `created_at` 是 UTC。
  * 落库会让「按 created_at 重算再比对」这类判据因时区漂移静默失效；展示期用
- * `new Date(created_at)` + 本地 getter 现算，则与历史行为逐字相同，且无需
+ * `new Date(created_at)` + 本地 getter 现算，则与历史生成器同源（2026-12-13
+ * 起加秒，历史名会多出秒位），且无需
  * provenance 标记列——`name` 非空即手写，由 schema 保证。
  *
  * 调用方一律经本函数取值，**不要**再写 `session.name || session.tmux_session_name`：
@@ -36,10 +37,13 @@ export interface SessionAgentInfo {
 }
 
 /**
- * 宿主默认名：`${agent 显示名}_${MMdd-HHmm}`（本地时间）。
+ * 宿主默认名：`${agent 显示名}_${MMdd-HHmmss}`（本地时间，精确到秒）。
  *
- * 与历史 `CreateSessionModal` 的生成逻辑逐字一致（月/日/时/分各补零到 2 位），
- * 只是把输入从「创建那一刻」换成「行的 created_at」——两者是同一個时刻。
+ * 2026-12-13 由 `MMdd-HHmm` 加秒（U20）：同一分钟内创建多个同 agent 会话时，
+ * 分钟级默认名会得到完全相同的字符串（实测三个 `Pi ACP_0829-0027`），侧栏
+ * 无法区分。秒级精度把重名概率降到「同一秒批量创建」，且不改变任何 schema
+ * 判据（`name` 非空即手写）——默认名仍只在展示期现算、不落库。
+ * 格式来源（月/日/时/分/秒各补零到 2 位）沿用旧 `CreateSessionModal` 生成器。
  * `created_at` 解析失败时退化为空串，由调用方走最后的兜底。
  */
 export function defaultSessionName(
@@ -53,7 +57,8 @@ export function defaultSessionName(
   const dd = String(d.getDate()).padStart(2, '0')
   const hh = String(d.getHours()).padStart(2, '0')
   const mi = String(d.getMinutes()).padStart(2, '0')
-  return `${agent.display_name}_${mm}${dd}-${hh}${mi}`
+  const ss = String(d.getSeconds()).padStart(2, '0')
+  return `${agent.display_name}_${mm}${dd}-${hh}${mi}${ss}`
 }
 
 /**
@@ -87,5 +92,24 @@ export function sessionDisplayNameOf(
   agents: SessionAgentInfo[],
   unnamed: string,
 ): string {
+  return sessionDisplayName(session, agents, unnamed)
+}
+
+
+/**
+ * 标题栏名称（Terminal 用）：外部 tmux 会话优先，否则交给
+ * `sessionDisplayName` 的同一套优先级。
+ *
+ * 抽成纯函数是为了让「标题栏接线」可单测——Terminal 组件本身要 mock xterm/
+ * WebSocket，成本远高于这条取值规则。ChatView 直接用 `sessionDisplayNameOf`。
+ */
+export function titleBarSessionName(
+  externalName: string | null,
+  session: Session | null | undefined,
+  agents: SessionAgentInfo[],
+  unnamed: string,
+): string | null {
+  if (externalName) return externalName
+  if (!session) return null
   return sessionDisplayName(session, agents, unnamed)
 }

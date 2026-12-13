@@ -15,6 +15,34 @@ import type { DeleteTarget } from './DeleteConfirmDialog'
 import type { ContextMenuPoint } from '../Common/ContextMenu'
 import { popoverAnchor } from '../../utils/popover'
 
+/**
+ * 左侧缩进槽里的引擎徽标（A / >_）共用视觉。**不含 `color`**：两个分支各自
+ * 显式给色（见下方三色常量），基础样式留一个 `var(--text-faint)` 只会在
+ * 暗色主题下留下一个 1.59:1 的陷阱默认值。
+ */
+const ENGINE_BADGE_STYLE: CSSProperties = {
+  position: 'absolute',
+  left: -22,
+  top: '50%',
+  transform: 'translateY(-50%)',
+  padding: '1px 3px',
+  background: 'var(--wood-shadow, #3A2E1F)',
+  fontSize: 8,
+  lineHeight: '10px',
+}
+
+/**
+ * 徽标三色。底色固定是 `--wood-shadow #3A2E1F`（两套主题同值），所以前景色
+ * 也必须主题无关——原先「已释放」用 `var(--text-faint)`，暗色下是 `#484F58`，
+ * 在木底上只有 1.59:1，几乎不可见。
+ *
+ * 亮度层级：驻留绿 8.59:1 > 终端 6.73:1 > 已释放 5.57:1（均在木底上），
+ * 「进程活着」仍然是最抢眼的一档，终端徽标不再比它更亮。
+ */
+const ENGINE_BADGE_ALIVE = '#7EE787'
+const ENGINE_BADGE_TERMINAL = '#C9B88A'
+const ENGINE_BADGE_RELEASED = '#B8A68A'
+
 const MARQUEE_PX_PER_SECOND = 25
 const MARQUEE_MIN_SECONDS = 6
 const MARQUEE_MAX_SECONDS = 24
@@ -153,6 +181,9 @@ export const SessionRow = memo(function SessionRow({
   // 与 worktree 聚合状态同一真源。
   const status = sessionStatus(session, attnReason, activity)
   const isLive = status === 'working' || status === 'blocked'
+  const showDot = !!attnReason || activity === 'waiting' || activity === 'running'
+  // showDot 为真时 dotColor 恒取具体色；最后一档（--text-faint）只在
+  // showDot=false 时命中，此时元素是 visibility:hidden，纯粹为类型完整。
   const dotColor = attnReason
     ? attnReason === 'decision'
       ? 'var(--warning)'
@@ -187,21 +218,15 @@ export const SessionRow = memo(function SessionRow({
           style={{ flexShrink: 0 }}
         />
       )}
-      {/* ACP kind badge — 绝对定位叠加在左侧 28px 缩进槽，不占行内布局；
-          绿字=进程驻留（未释放），灰字=已释放 */}
-      {session.runtime_kind === 'acp' && (
+      {/* 引擎徽标 — 绝对定位叠加在左侧 28px 缩进槽，不占行内布局。
+          ACP = `A`（绿字=进程驻留，灰字=已释放）；终端 = `>_`，与 A 一眼可分。
+          没有徽标的旧版终端行只剩一个灰色状态点，视觉上像未勾选的 checkbox。 */}
+      {session.runtime_kind === 'acp' ? (
         <span
           className="status-badge-3d font-pixel"
           style={{
-            position: 'absolute',
-            left: -22,
-            top: '50%',
-            transform: 'translateY(-50%)',
-            padding: '1px 3px',
-            background: 'var(--wood-shadow, #3A2E1F)',
-            fontSize: 8,
-            lineHeight: '10px',
-            color: session.acp_process_alive ? '#7EE787' : 'var(--text-faint)',
+            ...ENGINE_BADGE_STYLE,
+            color: session.acp_process_alive ? ENGINE_BADGE_ALIVE : ENGINE_BADGE_RELEASED,
           }}
           title={
             session.acp_process_alive
@@ -211,14 +236,30 @@ export const SessionRow = memo(function SessionRow({
         >
           A
         </span>
+      ) : (
+        <span
+          className="status-badge-3d font-pixel"
+          style={{ ...ENGINE_BADGE_STYLE, color: ENGINE_BADGE_TERMINAL }}
+          title={
+            session.runtime_kind === 'pty'
+              ? t('sidebar.sessionTypePtyLabel')
+              : session.runtime_kind === 'tmux'
+                ? t('sidebar.sessionTypeTmuxLabel')
+                : t('sidebar.sessionTypeLabel')
+          }
+        >
+          {'>_'}
+        </span>
       )}
-      {/* Running indicator dot */}
+      {/* Running indicator dot — 静止态不画（只留占位），否则灰色方块会被
+          误读成未勾选的 checkbox；有 attention / waiting / running 时才显形。 */}
       <div
-        className={`flex-shrink-0${isLive ? ' activity-pulse' : ''}`}
+        className={`flex-shrink-0${isLive && showDot ? ' activity-pulse' : ''}`}
         style={{
           width: 6,
           height: 6,
           background: dotColor,
+          visibility: showDot ? 'visible' : 'hidden',
         }}
         title={
           activity === 'waiting'

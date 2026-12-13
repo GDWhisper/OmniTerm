@@ -4,6 +4,7 @@ import { api } from '../../api/client'
 import { useAppStore } from '../../stores/appStore'
 import { useToastStore } from '../../stores/toastStore'
 import { useAgentStore } from '../../stores/agentStore'
+import { sessionDisplayName } from '../../utils/sessionDisplayName'
 import { Modal } from '../Modal/Modal'
 import { PixelButton } from '../PixelUI/PixelButton'
 import { AgentPicker } from '../AgentPicker/AgentPicker'
@@ -37,16 +38,15 @@ function SelectionCard({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="w-full text-left"
+      className="session-kind-option w-full text-left"
       style={{
         position: 'relative',
         padding: '12px',
         border: selected ? '2px solid var(--accent)' : '1px solid var(--border-subtle)',
         background: selected ? 'var(--bg-surface)' : 'var(--bg-base)',
-        borderRadius: '4px',
+        borderRadius: 0,
         cursor: disabled ? 'not-allowed' : 'pointer',
         opacity: disabled ? 0.5 : 1,
-        outline: 'none',
         transition: 'border-color 0.1s, background 0.1s',
       }}
     >
@@ -125,11 +125,11 @@ export function CreateSessionModal(props: {
 
     setSubmitting(true)
     try {
-      // 用户没手写时**不要**生成 `${agent}_${MMdd-HHmm}` 落库：默认名由
+      // 用户没手写时**不要**生成 `${agent}_${MMdd-HHmmss}` 落库：默认名由
       // `sessionDisplayName()` 在展示期按 agent_id + created_at 现算（口径见
       // session-title-backfill 计划 D1/D2）。`name` 非空即「用户命名过」是
       // schema 级判据——这里多写一个自动名，agent 侧标题就永远排不上号。
-      // 落库与展示期现算产生的字符串完全相同，故改名之外无任何可见差异。
+      // 默认名为展示期现算（秒级），不落库；改名之外无可见差异。
       const name = sessName.trim() || undefined
       const runtimeKind = category === 'acp' ? 'acp' : terminalEngine
       const agentId = category === 'acp' ? acpAgentId : undefined
@@ -148,8 +148,12 @@ export function CreateSessionModal(props: {
       // （宿主缺复用器）不是用户意图，不该把设置里的 tmux 偏好静默改掉。
       if (category === 'acp') setLastAcpAgentId(acpAgentId!)
       else if (engineChoice) setDefaultTerminalEngine(engineChoice)
-      activateSession(newSession.id)
-      addToast('success', t('sidebar.sessionCreated', { name: sessName.trim() || t('sidebar.unnamed') }) ?? 'Session created')
+      activateSession(newSession.id, { switchTab: true })
+      // toast 用与侧栏一致的显示名：用户没填名时，会话的真实名是 tmux/pty 名或
+      // `agent_title`，不是「未命名」——两处不一致会让用户找不到刚建的会话。
+      addToast('success', t('sidebar.sessionCreated', {
+        name: sessionDisplayName(newSession, agents, t('sidebar.unnamed')),
+      }))
       handleClose()
     } catch {
       // api client already shows error toast
@@ -230,13 +234,15 @@ export function CreateSessionModal(props: {
                     className="block text-xs font-medium truncate"
                     style={{ color: 'var(--text-primary)' }}
                   >
-                    终端
+                    {t('sidebar.sessionTypeTerminalLabel')}
                   </span>
                   <span
                     className="block text-[10px] truncate"
                     style={{ color: 'var(--text-secondary)', fontFamily: READER_FONT }}
                   >
-                    命令行终端 · {terminalEngineLabel(terminalEngine, t)}
+                    {t('sidebar.sessionTypeTerminalHint', {
+                      engine: terminalEngineLabel(terminalEngine, t),
+                    })}
                   </span>
                 </div>
               </div>
@@ -257,7 +263,7 @@ export function CreateSessionModal(props: {
                     className="block text-[10px] truncate"
                     style={{ color: 'var(--text-secondary)', fontFamily: READER_FONT }}
                   >
-                    ACP 协议 AI 会话
+                    {t('sidebar.sessionTypeAcpHint')}
                   </span>
                 </div>
               </div>
@@ -269,7 +275,7 @@ export function CreateSessionModal(props: {
         {category === 'terminal' && (
           <div>
                 <label className="block text-xs font-medium mb-2" style={{ color: 'var(--text-muted)' }}>
-                  引擎
+                  {t('sidebar.sessionTypeEngineLabel')}
                 </label>
                 <div className="flex gap-2">
                   {/* Tmux 引擎卡 —— 稳定实现放首位；PTY 仍在 beta，排后 */}

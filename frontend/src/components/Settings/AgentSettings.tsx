@@ -24,14 +24,14 @@ const inputStyle: React.CSSProperties = {
   fontFamily: READER_FONT,
 }
 
-const inputClass = 'w-full px-2 py-1.5 rounded-md text-xs focus:outline-none focus:ring-1 focus:ring-[var(--accent)]'
+const inputClass = 'w-full px-2 py-1.5 rounded-none text-xs focus:outline-none focus:ring-1 focus:ring-[var(--accent)]'
 
 const btnBase: React.CSSProperties = {
   background: 'transparent',
   borderWidth: 1,
   borderStyle: 'solid',
   borderColor: 'var(--border-strong)',
-  borderRadius: 6,
+  borderRadius: 0,
   cursor: 'pointer',
   fontFamily: READER_FONT,
   color: 'var(--text-muted)',
@@ -257,7 +257,7 @@ export function AgentSettings() {
         </button>
       </div>
 
-      <details className="rounded-md px-2.5 py-2" style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }}>
+      <details className="rounded-none px-2.5 py-2" style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }}>
         <summary className="cursor-pointer select-none text-[11px]" style={{ color: 'var(--text-muted)' }}>
           {t('settings.agents.presetsHint')}
         </summary>

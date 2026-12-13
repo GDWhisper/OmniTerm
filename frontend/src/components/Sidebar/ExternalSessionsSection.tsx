@@ -53,7 +53,7 @@ export function ExternalSessionsSection(props: {
   return (
     <div className="mt-3 pt-3" style={{ borderTop: '1px solid var(--border-subtle)' }}>
       <div
-        className="flex items-center justify-between px-1 mb-1.5 cursor-pointer rounded transition-all"
+        className="flex items-center justify-between px-1 mb-1.5 cursor-pointer rounded-none transition-all"
         onClick={() => setExternalExpanded(!externalExpanded)}
       >
         <div className="flex items-center gap-1.5">
@@ -78,7 +78,7 @@ export function ExternalSessionsSection(props: {
           {externalSessions.map((s) => (
             <div
               key={s.name}
-              className="flex items-center gap-2 rounded-md transition-all mb-1 cursor-pointer"
+              className="flex items-center gap-2 rounded-none transition-all mb-1 cursor-pointer"
               style={{
                 padding: '5px 8px',
                 background: activeExternalSession === s.name ? 'var(--accent-10)' : 'transparent',
@@ -130,7 +130,7 @@ export function ExternalSessionsSection(props: {
                       border: '1px solid var(--border-strong)',
                       color: 'var(--text-primary)',
                       fontSize: 11,
-                      borderRadius: 4,
+                      borderRadius: 0,
                       padding: '2px 4px',
                       maxWidth: 100,
                       fontFamily: READER_FONT,

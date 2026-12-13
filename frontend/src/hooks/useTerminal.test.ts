@@ -4,11 +4,13 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Terminal } from '@xterm/xterm'
 import { useTerminal } from './useTerminal'
+import { useToastStore } from '../stores/toastStore'
+import { useAppStore } from '../stores/appStore'
 
 // vi.mock 工厂里的 FakeTerminal 带 static instances 收集器；类型层 import 到的
 // 仍是真实 @xterm/xterm 类型（mock 只在运行时生效），故此处按测试视角收窄。
 const FakeTerminalCtor = Terminal as unknown as {
-  instances: Array<{ unicode: { activeVersion: string } }>
+  instances: Array<{ unicode: { activeVersion: string }; getSelection: () => string }>
 }
 
 // Probe-component pattern (no @testing-library/react in deps),
@@ -269,3 +271,89 @@ describe('useTerminal 状态行 resync（C1：mid-stream 直写后强制重同�
     // ⬛🟥 等方块 emoji 少占 1 列，像素 logo 整体压扁错位。
     expect(term!.unicode.activeVersion).toBe('11')
   })})
+
+describe('useTerminal 选区自动复制（Shift 拖选 → clipboard）', () => {
+  let root: Root
+  let hook: HookResult
+  let container: HTMLDivElement
+
+  beforeEach(() => {
+    // 复制逻辑在 rAF 回调里读选区，本组要求 rAF 立即执行。
+    vi.stubGlobal('requestAnimationFrame', (cb: () => void) => (cb(), 1))
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+      },
+    )
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    FakeWebSocket.instances = []
+    FakeTerminalCtor.instances = []
+    useToastStore.setState({ toasts: [] })
+    useAppStore.setState({ autoCopySelect: true })
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(document.createElement('div'))
+    act(() => {
+      root.render(
+        createElement(Probe, {
+          sessionId: 's1',
+          onResult: (r) => {
+            hook = r
+          },
+        }),
+      )
+    })
+  })
+
+  afterEach(() => {
+    act(() => root.unmount())
+    vi.unstubAllGlobals()
+    container.remove()
+    Reflect.deleteProperty(navigator, 'clipboard')
+    Reflect.deleteProperty(document, 'execCommand')
+    useToastStore.setState({ toasts: [] })
+  })
+
+  /** 让 FakeTerminal 的 getSelection 返回指定文本，然后触发一次 mouseup。 */
+  async function mouseUpWithSelection(text: string) {
+    await act(async () => {
+      hook.initTerminal(container)
+    })
+    const term = FakeTerminalCtor.instances.at(-1)!
+    term.getSelection = () => text
+    act(() => {
+      container.dispatchEvent(new MouseEvent('mouseup'))
+    })
+    // copyText 是异步的（clipboard.writeText / execCommand 两条路径），冲一次微任务。
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+  }
+
+  function toasts(): Array<[string, string]> {
+    return useToastStore.getState().toasts.map((x) => [x.type, x.message])
+  }
+
+  it('复制成功：success toast 用成功文案', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+
+    await mouseUpWithSelection('selected text')
+
+    expect(writeText).toHaveBeenCalledWith('selected text')
+    expect(toasts()).toEqual([['success', 'terminal.copySuccess']])
+  })
+
+  it('复制失败：error toast 用失败文案（历史 bug：失败也提示「文本已复制」）', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('denied'))
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    // jsdom 未实现 execCommand：两条路径都失败 → copyText 返回 false
+    await mouseUpWithSelection('selected text')
+
+    expect(toasts()).toEqual([['error', 'terminal.copyFailed']])
+  })
+})

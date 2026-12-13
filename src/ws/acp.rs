@@ -1081,9 +1081,18 @@ async fn restore_acp_session(
         // ReplayEnd 的 commitReplay 时恢复值覆盖重放默认值，配置栏最终显示用户
         // 上次的设置。
         if load_err.is_none() {
-            task_client.restore_config_prefs().await;
+            // 锚定会话模型只在恢复可信时做（超时 / 读库失败时缓存不可信，见 RestoreReport）。
+            let restore = task_client.restore_config_prefs().await;
+            if restore.allows_pin() {
+                // 锚定会话模型：新建时已锚定的会话此处为 no-op；升级前创建的旧会话
+                // 没有 model 记录，这里用当前上报值补一次锚定，从此不再随全局默认漂移。
+                task_client.pin_current_model(restore.model_invalidated).await;
+            }
         }
-        tracing::info!(session_id = %restore_sid, "ACP replay task: restore_config_prefs done");
+        tracing::info!(
+            session_id = %restore_sid,
+            "ACP replay task: restore_config_prefs/pin_current_model done"
+        );
         // load_session 返回即 agent 已推完全部历史。排空缓冲余量后经 notify_tx
         // 发 replay_end——notify_tx 为 FIFO，故 replay_end 必在最后一条重放帧之后
         // 到达前端（前端据此即时 sync 即可）。

@@ -27,7 +27,7 @@ export function RightPanel() {
       >
         <button
           onClick={toggleCollapsed}
-          className="flex items-center justify-center rounded-md transition-all mt-3"
+          className="flex items-center justify-center rounded-none transition-all mt-3"
           style={{ width: 24, height: 24, color: 'var(--text-faint)', fontSize: 14 }}
           title={t('fm.expand')}
           onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--accent)'; e.currentTarget.style.background = 'var(--accent-10)' }}
@@ -39,7 +39,7 @@ export function RightPanel() {
         <div className="flex-1 flex items-center justify-center">
           <button
             onClick={toggleCollapsed}
-            className="flex items-center justify-center rounded-md transition-all"
+            className="flex items-center justify-center rounded-none transition-all"
             style={{ width: 28, height: 28, color: 'var(--text-dim)', fontSize: 14 }}
             title={t('fm.expand')}
             onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--accent)'; e.currentTarget.style.background = 'var(--accent-10)' }}
@@ -51,7 +51,7 @@ export function RightPanel() {
 
         <button
           onClick={toggleCollapsed}
-          className="flex items-center justify-center rounded-md transition-all mb-3"
+          className="flex items-center justify-center rounded-none transition-all mb-3"
           style={{ width: 24, height: 24, color: 'var(--text-faint)', fontSize: 14 }}
           title={t('fm.expand')}
           onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--accent)'; e.currentTarget.style.background = 'var(--accent-10)' }}

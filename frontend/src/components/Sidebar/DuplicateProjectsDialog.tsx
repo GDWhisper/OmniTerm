@@ -102,7 +102,7 @@ export function DuplicateProjectsDialog({
 
         {error && (
           <div
-            className="rounded-md px-3 py-2"
+            className="rounded-none px-3 py-2"
             style={{ background: 'var(--danger-12)', color: 'var(--danger)', fontSize: 12 }}
           >
             {error}
@@ -186,7 +186,7 @@ function DuplicateProjectRow({
   const { t } = useTranslation()
   return (
     <label
-      className="flex items-center gap-3 px-2 py-1.5 rounded cursor-pointer transition-all"
+      className="flex items-center gap-3 px-2 py-1.5 rounded-none cursor-pointer transition-all"
       style={{
         background: selected ? 'var(--accent-10)' : 'transparent',
         border: `1px solid ${selected ? 'var(--accent)' : 'transparent'}`,

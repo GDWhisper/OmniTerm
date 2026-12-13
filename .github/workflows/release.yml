@@ -35,10 +35,13 @@ jobs:
       - run: pnpm build
         working-directory: frontend
 
+      # 产物只供同一次 run 的下游 job 消费，对外分发走 GitHub Release 的副本；
+      # 保留期压到 3 天（默认 90 天），避免每次发版垒 ~42MB 吃满 Actions 存储配额
       - uses: actions/upload-artifact@v4
         with:
           name: frontend-dist
           path: frontend/dist/
+          retention-days: 3
 
   # ── Build Backend (matrix) ──────────────────────────────────────
   backend:
@@ -103,12 +106,14 @@ jobs:
         with:
           name: omniterm-${{ matrix.platform }}
           path: omniterm-${{ matrix.platform }}
+          retention-days: 3
 
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:
           name: omniterm-${{ matrix.platform }}
           path: omniterm-${{ matrix.platform }}.zip
+          retention-days: 3
 
   # ── GitHub Release ─────────────────────────────────────────────
   github-release:

@@ -96,7 +96,7 @@ export function OpenTerminalDialog(props: {
             {t('fm.openTerminalDialog.message')}
           </p>
           <div
-            className="rounded-md px-3 py-2"
+            className="rounded-none px-3 py-2"
             style={{
               background: 'var(--bg-surface)',
               border: '1px solid var(--border-strong)',

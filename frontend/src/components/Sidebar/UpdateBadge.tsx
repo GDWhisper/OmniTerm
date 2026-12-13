@@ -326,7 +326,7 @@ function UpdatePanel({
                     background: 'var(--bg-code-inline)',
                     color: 'var(--text-primary)',
                     padding: '2px 6px',
-                    borderRadius: 2,
+                    borderRadius: 0,
                     userSelect: 'all',
                   }}
                 >

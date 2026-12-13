@@ -1,4 +1,4 @@
-import { useRef, useCallback, useEffect } from 'react'
+import { useRef, useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useAppStore, MIN_SIDEBAR_WIDTH, type AppState } from '../../stores/appStore'
 import { useAgentStore } from '../../stores/agentStore'
@@ -12,12 +12,14 @@ import { RightPanel } from '../RightPanel/RightPanel'
 import { SettingsPopup } from '../Settings/SettingsPopup'
 import { TmuxCheatsheetPopup } from '../TmuxCheatsheet/TmuxCheatsheetPopup'
 import { AgentHistoryPopup } from '../Sidebar/AgentHistoryPopup'
+import { ShortcutsHelpPopup } from '../ShortcutsHelp/ShortcutsHelpPopup'
 import { MobileNav } from './MobileNav'
 import { MobileStatusBar } from './MobileStatusBar'
 import { useKeyboardHeight } from '../../hooks/useMediaQuery'
+import { useGlobalShortcuts } from '../../hooks/useGlobalShortcuts'
 import { decideSwipeAxis, applyEdgeResistance, resolveSwipeCommit } from '../../utils/swipe'
 import { hapticTap } from '../../utils/haptics'
-import { nextSessionId } from '../../utils/sessionNav'
+import { nextSessionId, orderedSessionIds } from '../../utils/sessionNav'
 import { clampFileManagerWidth } from '../../utils/layout'
 
 /**
@@ -89,6 +91,15 @@ export function Layout() {
 
   const layoutRef = useRef<HTMLDivElement>(null)
   const sidebarRef = useRef<HTMLDivElement>(null)
+
+  // 应用级快捷键与「?」帮助浮层。浮层状态放本地：它不需要跨组件共享，
+  // 也不参与 settings / tmux 帮助 / Agent 历史的互斥切换。
+  const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false)
+  useGlobalShortcuts({
+    onToggleHelp: () => setShortcutsHelpOpen((v) => !v),
+    helpOpen: shortcutsHelpOpen,
+    blocked: settingsOpen || tmuxCheatsheetOpen || agentHistoryOpen,
+  })
 
   // Shared drag-teardown: remove all mouse+touch listeners and reset body styles
   const cleanUpDrag = useCallback(() => {
@@ -195,6 +206,9 @@ export function Layout() {
         onSidebarDrag={handleSidebarDrag}
         onFileManagerDrag={handleFileManagerDrag}
       />}
+      {shortcutsHelpOpen && (
+        <ShortcutsHelpPopup open onClose={() => setShortcutsHelpOpen(false)} />
+      )}
     </>
   )
 }
@@ -358,6 +372,7 @@ function MobileLayout() {
     activeTab,
     activeSessionId,
     sessions,
+    worktrees,
     connected,
     mobileGestureEnabled,
     settingsOpen,
@@ -455,12 +470,13 @@ function MobileLayout() {
 
   const handleSwipeSession = useCallback((dir: 'prev' | 'next') => {
     if (activeExternalSession) return // external tmux sessions have no DB ordering
-    const orderedIds = projects.flatMap((p) => sessions[p.id] ?? []).map((s) => s.id)
-    const nextId = nextSessionId(orderedIds, activeSessionId, dir)
+    const nextId = nextSessionId(orderedSessionIds(projects, worktrees, sessions), activeSessionId, dir)
     if (!nextId) return
     hapticTap()
+    // 状态栏滑动只换会话、不换面板：用户可能正在 files 面板对比两个会话
+    // 的文件（面板状态按会话独立存储）。切面板只属于「点击会话行」（U11）。
     activateSession(nextId)
-  }, [projects, sessions, activeSessionId, activeExternalSession, activateSession])
+  }, [projects, worktrees, sessions, activeSessionId, activeExternalSession, activateSession])
 
   const activeSession = findSessionById(sessions, activeSessionId)
   const agents = useAgentStore((s) => s.agents)
@@ -507,9 +523,9 @@ function MobileLayout() {
           onTouchCancel={mobileGestureEnabled ? onSwipeEnd : undefined}
         >
           <div ref={stripRef} style={{ display: 'flex', width: '300%', height: '100%', willChange: 'transform' }}>
-            <div style={PANE_STYLE}><Sidebar /></div>
-            <div style={PANE_STYLE}><SessionView key={sessionViewKey(sessions, activeSessionId, activeExternalSession)} /></div>
-            <div style={PANE_STYLE}><RightPanel /></div>
+            <div id="pane-sessions" role="tabpanel" aria-labelledby="mobile-tab-sessions" aria-hidden={activeTab !== 'sessions'} style={PANE_STYLE}><Sidebar /></div>
+            <div id="pane-terminal" role="tabpanel" aria-labelledby="mobile-tab-terminal" aria-hidden={activeTab !== 'terminal'} style={PANE_STYLE}><SessionView key={sessionViewKey(sessions, activeSessionId, activeExternalSession)} /></div>
+            <div id="pane-files" role="tabpanel" aria-labelledby="mobile-tab-files" aria-hidden={activeTab !== 'files'} style={PANE_STYLE}><RightPanel /></div>
           </div>
         </div>
         <MobileNav />

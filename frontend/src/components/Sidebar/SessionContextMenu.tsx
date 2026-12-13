@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import type { Session } from '../../api/client'
 import { ContextMenu, type ContextMenuPoint } from '../Common/ContextMenu'
-import { IconDownload, IconListChecks, IconPencil } from '../FileManager/icons'
+import { IconCopy, IconDownload, IconListChecks, IconPencil } from '../FileManager/icons'
 
 export interface SessionContextMenuState extends ContextMenuPoint {
   session: Session
@@ -20,6 +20,8 @@ export function SessionContextMenu(props: {
   onRename: (session: Session) => void
   /** 导出该会话为 Markdown 文件（仅 ACP 会话有聊天历史可导）。 */
   onExport: (session: Session) => void
+  /** 复制会话 id（`sessions.id` 主键，聊天记录定位 / 接手会话用）。 */
+  onCopyId: (session: Session) => void
 }) {
   const { t } = useTranslation()
   const { menu, onClose } = props
@@ -57,6 +59,12 @@ export function SessionContextMenu(props: {
               },
             ]
           : []),
+        {
+          id: 'copyId',
+          icon: <IconCopy width={14} height={14} />,
+          label: t('sidebar.copySessionId'),
+          run: () => props.onCopyId(menu.session),
+        },
       ]}
     />
   )

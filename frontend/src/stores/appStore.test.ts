@@ -40,6 +40,9 @@ describe('appStore.activateSession', () => {
       activeWorkspaceId: null,
       workspaceSessionMemory: {},
       archivedSessions: [],
+      isMobile: false,
+      activeTab: 'sessions',
+      mobileLastTab: 'sessions',
     })
   })
   afterEach(() => {
@@ -57,6 +60,35 @@ describe('appStore.activateSession', () => {
   it('persists activeSessionId to localStorage', () => {
     useAppStore.getState().activateSession('sess-1')
     expect(localStorage.getItem('omniterm_active_session')).toBe('sess-1')
+  })
+
+  it('jumps the bottom tab strip to the terminal pane when a click asks for it', () => {
+    // U11：点会话行的意图是打开它，不该让用户再点一次底部 tab。
+    useAppStore.setState({ isMobile: true })
+    useAppStore.getState().activateSession('sess-1', { switchTab: true })
+    expect(useAppStore.getState().activeTab).toBe('terminal')
+    expect(useAppStore.getState().mobileLastTab).toBe('terminal')
+    expect(localStorage.getItem('omniterm_mobile_last_tab')).toBe('terminal')
+  })
+
+  it('keeps the current pane on mobile when switchTab is not requested', () => {
+    // 状态栏滑动只换会话、不换面板（files 面板对比两个会话的文件）。
+    useAppStore.setState({ isMobile: true, activeTab: 'files', mobileLastTab: 'files' })
+    useAppStore.getState().activateSession('sess-1')
+    expect(useAppStore.getState().activeTab).toBe('files')
+    expect(localStorage.getItem('omniterm_mobile_last_tab')).toBeNull()
+  })
+
+  it('leaves the tab strip alone on desktop even when a click asks for it', () => {
+    useAppStore.getState().activateSession('sess-1', { switchTab: true })
+    expect(useAppStore.getState().activeTab).toBe('sessions')
+    expect(localStorage.getItem('omniterm_mobile_last_tab')).toBeNull()
+  })
+
+  it('also jumps to the terminal pane when opening an archived session on mobile', () => {
+    useAppStore.setState({ isMobile: true, archivedSessions: [{ id: 'arch-1' }] as never })
+    useAppStore.getState().activateSession('arch-1', { switchTab: true })
+    expect(useAppStore.getState().activeTab).toBe('terminal')
   })
 
   it('updates workspaceSessionMemory when activeWorkspaceId is set', () => {

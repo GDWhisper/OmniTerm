@@ -1,7 +1,11 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 import { READER_FONT } from '../../utils/fonts'
 import { FILE_REFRESH_DEBOUNCE_MS as REFRESH_DEBOUNCE_MS, buildFileDownloadUrl } from './filePreviewShared'
+
+/** 大图浮层按需加载：内部引入 yet-another-react-lightbox 与其 styles.css，
+ *  独立 chunk 不进首屏（用户不点开大图就不下载）。 */
+const ImageLightbox = lazy(() => import('./ImageLightbox').then((m) => ({ default: m.ImageLightbox })))
 
 interface FilePreviewProps {
   /** Absolute file path (used to construct download URL) */
@@ -27,6 +31,8 @@ export function FilePreview({ filePath, sessionId, workspaceId, projectId, fileN
   const [error, setError] = useState(false)
   // Cache-bust version: incremented on external file change → browser bypasses cache
   const [version, setVersion] = useState(0)
+  // 居中大图浮层（点击图片打开；Esc/遮罩/✕ 关闭由 ImageLightbox 负责）
+  const [lightboxOpen, setLightboxOpen] = useState(false)
 
   // Auto-refresh on SSE file change events (debounced)
   useEffect(() => {
@@ -112,19 +118,32 @@ export function FilePreview({ filePath, sessionId, workspaceId, projectId, fileN
         <span>preview</span>
       </div>
       <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, overflow: 'auto', minHeight: 0 }}>
-        <img
-          key={`${fileName}-${version}`}
-          src={imageUrl}
-          alt={fileName}
-          onError={() => setError(true)}
-          style={{
-            maxWidth: '100%',
-            maxHeight: '100%',
-            objectFit: 'contain',
-            borderRadius: 0,
-          }}
-        />
+        <button
+          type="button"
+          className="fm-preview-image-btn"
+          onClick={() => setLightboxOpen(true)}
+          aria-label={t('preview.openFullSize')}
+          title={t('preview.openFullSize')}
+        >
+          <img
+            key={`${fileName}-${version}`}
+            src={imageUrl}
+            alt={fileName}
+            onError={() => setError(true)}
+            style={{
+              maxWidth: '100%',
+              maxHeight: '100%',
+              objectFit: 'contain',
+              borderRadius: 0,
+            }}
+          />
+        </button>
       </div>
+      {lightboxOpen && (
+        <Suspense fallback={null}>
+          <ImageLightbox src={imageUrl} alt={fileName} onClose={() => setLightboxOpen(false)} />
+        </Suspense>
+      )}
     </div>
   )
 }

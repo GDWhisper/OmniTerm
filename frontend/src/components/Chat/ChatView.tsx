@@ -17,8 +17,8 @@ import { ThinkingIndicator } from './ThinkingIndicator'
 import { OverlayScroll } from '../Common/OverlayScroll'
 import { IconArrowDown } from '../FileManager/icons'
 import { READER_FONT } from '../../utils/fonts'
-import { copyText } from '../../utils/clipboard'
-import { useToastStore } from '../../stores/toastStore'
+import { sessionDisplayNameOf } from '../../utils/sessionDisplayName'
+import { copyWithToast } from '../../utils/clipboard'
 import { decodeStoredBlocks, parseConfigOptions } from '../../hooks/useAcpChat'
 import { postSyncPayload } from '../../utils/syncMessages'
 import { toChatMessages, type StoredMessage } from '../../utils/storedMessages'
@@ -53,6 +53,8 @@ const TOP_LOAD_OVERFLOW_SLACK_PX = 32
 const CHAT_MSG_FLASH_MS = 1500
 /** 「上次输入」悬浮卡片距消息区顶缘的偏移（卡片定位与跳转让位共用）。 */
 const CHAT_PROMPT_CARD_TOP_PX = 12
+/** 移动端卡片贴顶更紧（小屏上 12px 的空隙太贵），跳转让位必须用同一值。 */
+const CHAT_PROMPT_CARD_TOP_MOBILE_PX = 6
 /** 跳转让位：气泡顶缘与卡片底缘之间再留的呼吸距离。 */
 const CHAT_JUMP_TOP_GAP_PX = 8
 /** 气泡底缘升到距消息区顶缘该值以内即视为「已滚出顶缘」（那一段残条本来就被
@@ -121,6 +123,11 @@ export function ChatView() {
   const agents = useAgentStore((s) => s.agents)
   const loaded = useAgentStore((s) => s.loaded)
   const loadAgents = useAgentStore((s) => s.loadAgents)
+  // 标题栏名称走会话显示名单一真源（name → agent_title → 默认名 → 未命名）：
+  // 未手写名的会话没有 `name`，直接读它会让标题栏空白（2026-12-13 审核）。
+  const activeSessionName = activeSession
+    ? sessionDisplayNameOf(activeSession, agents, t('sidebar.unnamed'))
+    : ''
   const fallbackAgentName = agents.find((a) => a.id === activeSession?.agent_id)?.display_name
 
   const conn = useAcpConnectionStore((s) =>
@@ -807,12 +814,13 @@ export function ChatView() {
     )
     if (!bubble) return
     const cardH = lastPromptCardRef.current?.offsetHeight ?? 0
+    const cardTop = isMobile ? CHAT_PROMPT_CARD_TOP_MOBILE_PX : CHAT_PROMPT_CARD_TOP_PX
     writeScrollTop(
       el,
       el.scrollTop +
         bubble.getBoundingClientRect().top -
         el.getBoundingClientRect().top -
-        (CHAT_PROMPT_CARD_TOP_PX + cardH + CHAT_JUMP_TOP_GAP_PX),
+        (cardTop + cardH + CHAT_JUMP_TOP_GAP_PX),
     )
     flashMessage(lastUserMessage.id)
   }
@@ -964,15 +972,10 @@ export function ChatView() {
     clearChatScrollMemory(activeSessionId)
   }, [activeSessionId, sendPrompt, cancel, setAutoStick])
 
-  // D4 复制正文：统一走 utils/clipboard.ts，成功/失败各一条 toast。
+  // D4 复制正文：统一走 utils/clipboard.ts 的 copyWithToast（成败各一条 toast）。
   // getState-action 约定：不订阅 store，保持回调引用稳定供 ChatMessageView memo 命中。
   const handleCopyMessage = useCallback((text: string) => {
-    void copyText(text).then((ok) => {
-      useToastStore.getState().addToast(
-        ok ? 'success' : 'error',
-        ok ? t('chat.msg.copySuccess') : t('chat.msg.copyFailed'),
-      )
-    })
+    void copyWithToast(text, t('chat.msg.copySuccess'), t('chat.msg.copyFailed'))
   }, [t])
 
   // D7 引用到输入框：写入 pendingInsert 通道，ChatInput 按 sessionId 消费。
@@ -1065,6 +1068,12 @@ export function ChatView() {
       onKeyDown={onKeyDown}
       style={{
         height: '100%',
+        // 显式宽度：消息行的 85% 上限、浮层 clamp 都以「行宽」为基准。行宽过去
+        // 只靠 flex column 的 stretch 继承，一旦某层祖先在特定引擎/缩放下被算成
+        // 不定宽，百分比会退化成 auto（气泡变 max-content，长 URL 画到消息列外
+        // 被 clip）。整条链（本容器 → 滚动面 → OverlayScroll 内容面 → 消息行）
+        // 都显式 100%，把 definiteness 从聊天面板一路传下去。
+        width: '100%',
         display: 'flex',
         flexDirection: 'column',
         background: 'var(--bg-base)',
@@ -1076,6 +1085,11 @@ export function ChatView() {
       <div className="panel-title-bar">
         <span>◆</span>
         <span>chat</span>
+        {activeSession && (
+          <span className="title-bar-session-name" title={activeSessionName}>
+            {activeSessionName}
+          </span>
+        )}
         {chatState.mode && (
           <span
             title={chatState.mode}
@@ -1168,6 +1182,7 @@ export function ChatView() {
           position: 'relative',
           flex: 1,
           minHeight: 0,
+          width: '100%',
           display: 'flex',
           flexDirection: 'column',
         }}
@@ -1175,10 +1190,11 @@ export function ChatView() {
         <OverlayScroll
           ref={scrollRef}
           onScroll={handleScroll}
-          style={{ flex: 1, minHeight: 0 }}
+          style={{ flex: 1, minHeight: 0, width: '100%' }}
           contentStyle={{
             display: 'flex',
             flexDirection: 'column',
+            width: '100%',
             padding: '8px 0',
             fontSize: chatFontSize,
             // 消息列只做纵向滚动，横向一律 clip。OverlayScroll 只设 overflowY，
@@ -1291,15 +1307,17 @@ export function ChatView() {
             aria-label={`${t('chat.lastPrompt')}：${lastPromptPreview}`}
             style={{
               position: 'absolute',
-              top: CHAT_PROMPT_CARD_TOP_PX,
+              top: isMobile ? CHAT_PROMPT_CARD_TOP_MOBILE_PX : CHAT_PROMPT_CARD_TOP_PX,
               left: 0,
               right: 0,
               width: 'fit-content',
-              maxWidth: isMobile ? '88%' : '60%',
+              // 移动端收成一行紧凑标签：悬浮卡会盖住正在阅读的正文首行，
+              // 小屏上把内边距与字号都降一档，遮挡高度从 ~34px 降到 ~24px。
+              maxWidth: isMobile ? '72%' : '60%',
               margin: '0 auto',
               zIndex: 20,
               display: 'flex',
-              padding: isMobile ? '7px 12px' : '4px 12px',
+              padding: isMobile ? '3px 8px' : '4px 12px',
               textAlign: 'left',
               fontFamily: READER_FONT,
             }}
@@ -1310,8 +1328,8 @@ export function ChatView() {
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
-                fontSize: 12,
-                lineHeight: 1.5,
+                fontSize: isMobile ? 11 : 12,
+                lineHeight: isMobile ? 1.4 : 1.5,
                 color: 'var(--text-secondary)',
               }}
             >

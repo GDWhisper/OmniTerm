@@ -1,17 +1,32 @@
 import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useAppStore } from '../../stores/appStore'
-import { IconSessions, IconTerminal, IconFiles } from '../Icons/MobileIcons'
+import { findSessionById } from '../../utils/sessionLookup'
+import { IconSessions, IconTerminal, IconChat, IconFiles } from '../Icons/MobileIcons'
 import { hapticTap } from '../../utils/haptics'
 
-const tabs = [
-  { id: 'sessions' as const, Icon: IconSessions },
-  { id: 'terminal' as const, Icon: IconTerminal },
-  { id: 'files' as const, Icon: IconFiles },
-]
-
 export function MobileNav() {
-  const { activeTab, setActiveTab } = useAppStore()
+  const { t } = useTranslation()
+  const { activeTab, setActiveTab, activeSessionId, sessions, archivedSessions } = useAppStore()
   const [pulseTab, setPulseTab] = useState<string | null>(null)
+
+  // 中间 tab 承载「会话内容」：ACP 会话里显示的是聊天而不是终端，图标与
+  // 无障碍名都要跟着换，否则读屏与视觉都在说错话（U15）。
+  // 归档会话不在项目切片里，必须与 SessionView 同口径从 archivedSessions 兜底。
+  const activeSession =
+    findSessionById(sessions, activeSessionId) ??
+    archivedSessions.find((s) => s.id === activeSessionId)
+  const centerIsChat = activeSession?.runtime_kind === 'acp'
+
+  const tabs = [
+    { id: 'sessions' as const, Icon: IconSessions, label: t('mobile.sessions') },
+    {
+      id: 'terminal' as const,
+      Icon: centerIsChat ? IconChat : IconTerminal,
+      label: t(centerIsChat ? 'mobile.chat' : 'mobile.terminal'),
+    },
+    { id: 'files' as const, Icon: IconFiles, label: t('mobile.files') },
+  ].map((tab) => ({ ...tab, tabId: `mobile-tab-${tab.id}`, panelId: `pane-${tab.id}` }))
 
   useEffect(() => {
     setPulseTab(activeTab)
@@ -34,12 +49,25 @@ export function MobileNav() {
       }}
     >
       <nav
+        role="tablist"
+        aria-label={t('mobile.navLabel')}
+        // 方向键在 tab 间移动（ARIA tab 模式的最小键盘契约）。焦点跟到新 tab，
+        // 与底部 tab 条的视觉切换保持同步。
+        onKeyDown={(e) => {
+          if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+          e.preventDefault()
+          const idx = tabs.findIndex((tab) => tab.id === activeTab)
+          const step = e.key === 'ArrowRight' ? 1 : tabs.length - 1
+          const next = tabs[(idx + step) % tabs.length]
+          setActiveTab(next.id)
+          document.getElementById(next.tabId)?.focus()
+        }}
         style={{
           display: 'flex',
           alignItems: 'center',
           gap: 24,
           padding: '0 24px',
-          borderRadius: 20,
+          borderRadius: 0,
           background: 'var(--bg-base)',
           border: '1px solid var(--border-subtle)',
         }}
@@ -50,6 +78,10 @@ export function MobileNav() {
           return (
             <button
               key={tab.id}
+              id={tab.tabId}
+              role="tab"
+              aria-selected={isActive}
+              aria-controls={tab.panelId}
               onClick={() => { hapticTap(); setActiveTab(tab.id) }}
               style={{
                 display: 'flex',
@@ -60,10 +92,10 @@ export function MobileNav() {
                 color: isActive ? 'var(--accent)' : 'var(--text-muted)',
                 background: isActive ? 'rgba(167,139,250,0.10)' : 'transparent',
                 border: 'none',
-                borderRadius: 8,
+                borderRadius: 0,
                 transition: 'all 0.15s ease',
               }}
-              aria-label={tab.id}
+              aria-label={tab.label}
             >
               <tab.Icon width={20} height={20} style={isPulsing ? { animation: 'mobileNavPulse 0.2s ease-in-out' } : {}} />
             </button>

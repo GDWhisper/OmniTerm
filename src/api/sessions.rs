@@ -208,7 +208,15 @@ async fn create_session(
         // spawn 后立即下发，WS 连接时 initial_config_notification 缓存已是恢复值，
         // 前端新建会话即可看到用户上次的配置。内部带 10s 超时，不阻塞会话注册。
         acp_client.attach_config_prefs(state.db.clone(), id.clone(), agent_id.clone()).await;
-        acp_client.restore_config_prefs().await;
+        // 只在恢复可信时才锚定：超时 / 读库失败 / agent 未上报配置时
+        // `initial_config_options` 可能仍是 agent 全局默认（而非本会话上次的值），
+        // 据此锚定会把漂移永久固化。`model_invalidated` 让作废的旧模型行可被覆盖。
+        let restore = acp_client.restore_config_prefs().await;
+        if restore.allows_pin() {
+            // 会话起始模型锚定：把本次会话实际使用的模型写成会话级偏好，之后 agent
+            // CLI 的全局默认变更就不会漂移这个会话（用户主动改配置仍可覆盖）。
+            acp_client.pin_current_model(restore.model_invalidated).await;
+        }
         state.acp_supervisor.insert(id.clone(), acp_client).await;
         info!(
             "created ACP session: {} (agent: {}, acp_session_id: {})",

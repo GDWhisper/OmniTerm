@@ -47,6 +47,54 @@ Prefix each entry with the area it affects:
 
 ---
 
+## [0.3.8] - 2026-12-13
+
+### Added
+
+- [frontend] 会话右键 / 长按菜单新增「复制会话 ID」：复制 `sessions.id`（落库主键），便于按会话定位聊天记录与 `chat_messages.session_id`，以及排查问题 / 上报 bug；复制成功 / 失败各一条 toast（`frontend/src/components/Sidebar/SessionContextMenu.tsx`、`frontend/src/components/Sidebar/Sidebar.tsx`） (2026-12-12 18:46)
+- [frontend] 应用级快捷键：Ctrl/Cmd+B 开关侧栏、Ctrl/Cmd+` 开关右侧面板、Alt+↑/↓ 按侧栏顺序切换会话、「?」打开快捷键帮助浮层（其它 Modal 打开时不叠层）；在输入框/终端内一律让位（Ctrl+B 属 tmux prefix），长按与 IME 合成不重复触发（`frontend/src/hooks/useGlobalShortcuts.ts`、`frontend/src/components/ShortcutsHelp/ShortcutsHelpPopup.tsx`） (2026-12-12 20:10)
+- [frontend] 文件抽屉的图片预览支持点击看大图：居中浮层，滚轮以指针为锚点缩放（一格 ±12.5%，库默认一格 ×2 无法微调）、拖拽平移、双击与 pinch，Esc / 遮罩 / ✕ 关闭，工具栏 FIT 按钮一键复位为适配尺寸（已在 fit 时禁用）；缩放区间为适配尺寸的 25% 至「自然像素×4 / 适配尺寸」对应的倍数（大图可达 10×+），小图也能放大（库默认 ratio=1 会让 64px 图标完全无法放大）（`frontend/src/components/FileManager/ImageLightbox.tsx`、`FilePreview.tsx`、`filePreviewShared.ts`） (2026-12-12 21:25)
+- [frontend] 新增前端依赖 `yet-another-react-lightbox@3.33.2`（MIT、零传递依赖、peer 支持 React 19）：大图浮层用其 zoom 插件，按需 `React.lazy` 加载为独立 chunk，约 25KB gz 不进首屏 (2026-12-12 20:53)
+
+### Refactored
+
+- [frontend] 全部复制入口收敛到 `copyWithToast`（`frontend/src/utils/clipboard.ts`）：文件管理器路径、Markdown 代码块、聊天正文与块级复制、终端选区、Git SHA 共 6 处重复的「成败判断」删除 (2026-12-12 19:24)
+- [frontend] 上下文菜单视口 clamp 抽为纯函数 `clampMenuPosition` + 导出尺寸常量（`frontend/src/components/Common/contextMenuGeometry.ts`），供组件与测试共用——原先两处测试各自抄一份 160/168 魔数且断言不可证伪 (2026-12-12 18:57)
+
+### Changed
+
+- [frontend] 文件表行内动作改为「桌面 hover 悬浮 + 右键/长按菜单」：桌面不再保留 132px 常驻操作列（此前图标隐藏后整列空白、且继续挤压名称列），改为零宽 sticky 单元格 + 行右缘悬浮，默认面板下名称列 90→169px；触屏保留常驻列（无 hover 即不可达）；两端右键 / 长按弹同一动作菜单；动作入口改 `<button>`（键盘可达），悬浮层配色改用 `--accent-text` / `--danger-text` (`frontend/src/components/FileManager/FileManager.tsx`、`fileTableLayout.ts`、`frontend/src/hooks/useMediaQuery.ts`、`frontend/src/index.css`) (2026-12-12 23:29)
+- [frontend] 新建会话弹窗的终端/ACP 说明与「引擎」标签改走 i18n（原先硬编码中文，英文界面中英混排）；创建成功 toast 改用会话实际显示名，不再对未填名会话报「未命名」（与侧栏的 tmux 名/agent 标题一致） (`frontend/src/components/Sidebar/CreateSessionModal.tsx`、`frontend/src/locales/{en,zh}/translation.json`) (2026-12-12 21:05)
+- [frontend] 终端会话行新增 `>_` 引擎徽标（与 ACP 的 `A` 同槽，一眼区分类型；ACP 徽标保留「绿=进程驻留 / 灰=已释放」，终端徽标用中性色；已释放态改用主题无关的 `#B8A68A`，暗色主题下不再因 `--text-faint` 只有 1.59:1 而几乎不可见）；静止会话不再画灰色状态点（保留占位），避免被误读成未勾选的 checkbox (`frontend/src/components/Sidebar/SessionRow.tsx`) (2026-12-12 21:05)
+- [frontend] 行内代码底色由 `#E4D199` 调浅为 `#E8D7AE`（与气泡底 1.16:1 → 1.09:1，仍可辨但不再像被选中的文本）；`--reader-font` / `READER_FONT` 字体栈补 CJK 等宽字体，宿主装有该字体时中文句号「。」不再回退成居中小圆点 (`frontend/src/index.css`、`frontend/src/utils/fonts.ts`) (2026-12-12 21:05)
+- [frontend] GIT 工作区干净时提交区折叠为一行（「✓ 没有可提交的更改」+「提交…」展开按钮），不再无变更也占面板约 1/4 高度；有变更时自动展开，切换会话时折叠态复位 (`frontend/src/components/GitPanel/GitPanel.tsx`、`frontend/src/index.css`) (2026-12-12 21:05)
+- [frontend] 未手写名的会话默认显示名由 `agent_MMdd-HHmm` 改为秒级 `agent_MMdd-HHmmss`：同一分钟内创建多个同 agent 会话不再得到完全相同的名字（实测三个 `Pi ACP_0829-0027`）；命名优先级与「用户手写名不被覆盖」的规则不变 (`frontend/src/utils/sessionDisplayName.ts`、`docs/dev/plans/2026-10-16-session-title-backfill.md`) (2026-12-12 21:05)
+- [frontend] 移动端点会话行即切到内容面板（ACP 显示聊天、tmux 显示终端），不再需要再点一次底部 tab；归档会话查看同样生效。只有点击入口切换面板，状态栏滑动仍保持当前面板 (`frontend/src/stores/appStore.ts`) (2026-12-12 20:10)
+- [frontend] 移动端「上次输入」悬浮卡收成紧凑单行标签（贴顶 6px、内边距与字号降一档），高度 34→25px，减少对正文首行的遮挡；跳转定位用同一组常量 (`frontend/src/components/Chat/ChatView.tsx`) (2026-12-12 20:10)
+- [frontend] 文件表行内动作（复制路径 / 编辑 / 重命名 / 删除，含超限文件的禁用编辑入口）在桌面默认隐藏，hover 或键盘焦点进入该行才显示，触屏保持常驻；隐藏时同步禁用点击，避免误触隐形按钮 (`frontend/src/index.css`) (2026-12-12 20:10)
+- [frontend] 移动端底部中间 tab 在 ACP 会话下改为聊天（对话气泡图标 + `Chat` 名称，归档 ACP 会话同样识别），tmux 会话仍为终端；tab 条补 `role="tablist"` / `aria-selected` / `aria-controls` 与对应 `tabpanel` (`frontend/src/components/Layout/MobileNav.tsx`、`frontend/src/components/Icons/MobileIcons.tsx`) (2026-12-12 20:10)
+- [frontend] 设置面板从「25vw × 33vh」改为「`min(max(25vw, 480px), 视口-16px)` × `min(560px, 60vh)`」，导航列 92→178px 并预留细滚动条：1440 宽下导航标签（含像素字体开启时的 `NOTIFICATIONS`、150% 缩放出现滚动条时）不再被截断，常规宽度下宽度下限让内容区三段式按钮组不再触发横向滚动（更窄窗口走内容区横向滚动），上限避免高缩放时弹窗超出视口（`frontend/src/index.css`、`frontend/src/components/Settings/SettingsPopup.tsx`） (2026-12-12 18:32)
+
+### Fixed
+
+- [infra] 审计新公告处置：`url` 2.5.8→2.5.9（RUSTSEC-2026-0592：`Url::origin()` 对嵌套 `blob:` URL 栈溢出）、`cookie` 0.18.1→0.18.4（RUSTSEC-2026-0594：fork 后私有 cookie nonce 可重复）、`serde_json` 1.0.151→1.0.157（RUSTSEC-2026-0649 `RawValue` 从 Map 反序列化跳过校验、RUSTSEC-2026-0650 `Value` 解析不可信输入栈溢出、RUSTSEC-2026-0659 bool map key 错误信息非 UTF-8）以升级解除；两条无升级路径的按发布指南登记 `deny.toml` 短期 ignore 并附理由：RUSTSEC-2026-0459（`libsqlite3-sys` 0.30.1 的 bundled SQLite 3.46.0，CVE-2026-119375；库路径仅运维侧指定、未设 journal_mode 故无 `-wal`、全仓无 `ATTACH`/`VACUUM INTO` 入口，公告前提不成立）与 RUSTSEC-2026-0543（`chrono` unmaintained，仍在依赖图中，迁移 time/jiff 属独立改造） (`Cargo.lock`、`deny.toml`) (2026-12-13 05:45)
+- [infra] `zip` 2.4.2 → 9.9.0：解除新公告 RUSTSEC-2026-0429（2026-10-22 收录，patched `>= 9.0.0`：`ZipArchive::extract` 按 symlink 条目在中央目录声明的未压缩大小分配目标缓冲，声明值由包作者控制，可致进程 OOM）对 `cargo deny` 门禁的阻塞，并清掉 `deny.toml` 里同版本区间的 RUSTSEC-2026-0367/0368/0369 三条「待升级」忽略条目（升级后已解除，保留即永久失配）；依赖特性收窄为 `deflate-flate2-zlib-rs`（不再拉未使用的 zopfli 压缩后端），`entry.name()` 适配 zip 9 返回 `Result`。同一处修掉两条同类无界分配：更新包 exe 提取改为流式读取 + 64MiB 上限（不再按 zip 头部声明大小 `with_capacity` 预分配），更新资产下载增加 128MiB 上限（Content-Length 预检 + 累计字节截断）。上限均有回归测试（`Cargo.toml`、`Cargo.lock`、`deny.toml`、`src/update.rs`、`src/api/files.rs`；`src/auth/local_access.rs` 为 `clippy::needless_bool` 等价化简） (2026-12-13 05:25)
+- [backend] 会话模型锚定后的自愈与边界收紧（审查 0a610864）：① agent 已**彻底移除**的配置项，其会话级行现在会被删除，不再被 `INSERT ... DO NOTHING` 当成「用户已选」而让会话永久停在 agent 全局默认；agent 仍在但**值**不再被接受（模型下线/配额收窄）则保留用户选择、只不下发，且若作废的是模型项则本次锚定允许覆盖（`model_invalidated` + `PinPolicy::Overwrite`）以免会话被钉在全局默认；② 模型锚定只在恢复可信时执行（`RestoreReport` + `allows_pin()`，超时/读库失败/agent 未上报不再把可能仍是全局默认的值固化成锚点；「无偏好行」不再被误判为不可锚定）；③ `category == Model` 兜底要求候选唯一且为枚举项（协议明写该字段仅用于 UX），多命中时放弃锚定而非错锚；④ 配置值 4KB 上限收口到三条写路径 (`src/acp/client.rs`、`src/acp/config_prefs.rs`、`src/api/sessions.rs`、`src/ws/acp.rs`) (2026-12-13 01:30)
+- [frontend] 终端 Shift 拖选自动复制在**复制失败**时仍提示「文本已复制」（错误文案掩盖失败，用户会以为已复制）；现失败提示「复制失败」，并补回归测试锁住成败两条文案 (`frontend/src/hooks/useTerminal.ts`、`frontend/src/locales/{en,zh}/translation.json`) (2026-12-12 19:24)
+- [frontend] Git HISTORY 复制 SHA 失败时原本静默无反馈，现同样如实报错 (`frontend/src/components/GitPanel/GitPanel.tsx`) (2026-12-12 19:24)
+- [backend] ACP 会话的模型不再随 agent CLI 的全局默认模型变更漂移：会话创建/恢复完成后把 agent 当前模型锚定为会话级偏好（`INSERT ... DO NOTHING`，用户已选值不被覆盖），恢复时只写会话级、不再把会话值提升为 agent 全局默认（避免多会话互相覆盖默认值） (`src/acp/client.rs`、`src/acp/config_prefs.rs`、`src/api/sessions.rs`、`src/ws/acp.rs`) (2026-12-12 18:54)
+- [frontend] 侧栏会话时间「just now」被裁成「just n」：英文文案改为 `now`（槽宽 44px 不变，中文「刚刚」与最宽档位本就在槽内） (`frontend/src/locales/en/translation.json`) (2026-12-12 18:32)
+- [frontend] 默认侧栏宽度下 logo 字标被截断成 `OMNITE…`：`.logo-wordmark` 字号 17→15px（实测溢出 1px） (`frontend/src/index.css`) (2026-12-12 18:32)
+- [frontend] 文件表「最后修改」列每行被省略、表头被裁成 `Last Modif`：自适应列宽把 mtime 下限由 80px 提到 124px（同时容纳时间戳与带排序箭头的表头），缺口改由文件名列承担（收缩顺序 `size→name→mtime`） (`frontend/src/components/FileManager/fileTableLayout.ts`、`frontend/src/index.css`) (2026-12-12 18:32)
+- [frontend] 侧栏项目卡路径几乎不可读（10px `--text-faint`，亮色底 2.25:1）：字号提到 11px、颜色改 `--text-secondary`（亮色 4.91:1 / 暗色 4.79:1，过 WCAG AA） (`frontend/src/index.css`) (2026-12-12 19:26)
+- [frontend] 亮色主题下羊皮纸底上的强调文字对比度不足（`--accent` `#58A6FF` 仅 1.9–2.2:1）：新增 `--accent-text` / `--accent-text-hover`（亮色 `#1355B8` / `#0C418F`，暗色沿用 accent），应用到路径面包屑、「展开更多」、GIT 激活 tab 与计数徽标（亮色 5.3–5.9:1）；后续 GIT 按钮文字与 AgentHistory 徽标同口径 (`frontend/src/index.css`、`docs/visual-design/ui-style-guide.md`) (2026-12-12 19:26)
+- [frontend] 终端空态第二行提示基本不可见（`--text-dim` 亮色底 1.67:1）：改用 `--text-secondary`（亮色 5.45:1 / 暗色 6.0:1） (`frontend/src/components/Terminal/Terminal.tsx`) (2026-12-12 19:26)
+- [frontend] 像素硬角体系归位：26 处 `rounded` / `rounded-md` / `rounded-lg` 与 17 处非零 inline 半径统一改为 0（移动端底栏胶囊 / 按钮、新建会话弹窗选项、设置输入框、目录浏览行、GIT / 文件按钮等）；浮层外壳 2px 与状态圆点 `50%` 保留为例外。新建会话选项补 `:focus-visible` 焦点框（`--accent-text`，原先 `outline: none` 导致键盘无焦点回执） (`frontend/src/index.css` 及 Sidebar / Settings / Layout / FileManager / GitPanel 相关组件) (2026-12-12 19:52)
+- [frontend] GIT 工具栏两种按钮语言统一：`.git-btn`（FETCH / PULL / PUSH / STASH 等）补 `2px 2px 0` 硬投影与 `:active` 位移，和分支按钮同一按压口径；hover 文字改用 `--accent-text` 保证羊皮纸可读性 (`frontend/src/index.css`) (2026-12-12 19:52)
+- [frontend] 终端 / 聊天标题栏新增当前会话名（reader 12px、单行省略、hover 显示完整名），侧栏收起或滚走后仍能确认正在操作哪个会话；名称走 `sessionDisplayName` 单一真源，未手写名的会话回退 `agent_title`/默认名而不是空白；文字透明度提到 0.92（亮色木条 4.72:1，过 AA） (`frontend/src/components/Terminal/Terminal.tsx`、`Chat/ChatView.tsx`、`ChatView.titlebar.test.tsx`、`frontend/src/index.css`) (2026-12-12 19:52)
+- [frontend] 修复 ACP 聊天气泡内长 URL（GitHub Release 链接等）溢出气泡、画到消息列外被裁掉：宽度链（ChatView 根 → 消息列包装层 → `OverlayScroll` 外层/内容面 → `.chat-msg-row`）改为逐级显式 `width: 100%`，气泡/过程容器的 `max-width: 85%` 不再依赖 flex stretch 继承的偶然 definite；`.chat-markdown` 同时补 `word-break: break-word` 作为旧引擎的换行兜底（`frontend/src/components/Chat/ChatView.tsx`、`ChatMessage.tsx`、`frontend/src/index.css`） (2026-12-12 09:59)
+- [frontend] 修复界面缩放 ≠ 100% 时聊天气泡动作条 tooltip 与读数说明浮层横向漂移（150% 缩放下实测偏移 100+px）：运行时夹取统一改用 `getBoundingClientRect()` 物理坐标，写回 `left` 时除回缩放因子，公共几何逻辑收敛到 `frontend/src/utils/floatAnchor.ts` (2026-11-03 01:42)
+
 ## [0.3.7] - 2026-10-28
 
 ### Added

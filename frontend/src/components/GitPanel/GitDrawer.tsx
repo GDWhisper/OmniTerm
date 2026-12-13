@@ -230,7 +230,7 @@ export function GitDrawer({
             onClick={onClose}
             style={{
               display: 'flex', alignItems: 'center', justifyContent: 'center',
-              width: 24, height: 24, border: 'none', borderRadius: 5,
+              width: 24, height: 24, border: 'none', borderRadius: 0,
               background: 'transparent', color: 'var(--text-faint)', cursor: 'pointer',
               transition: 'all 0.15s ease',
             }}

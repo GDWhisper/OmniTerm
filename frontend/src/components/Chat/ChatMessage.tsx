@@ -6,6 +6,8 @@ import type { ChatMessage, ContentBlock, ImageBlock, ToolCallBlock, PlanBlock, S
 import { useAppStore } from '../../stores/appStore'
 import { useStickScroll } from '../../hooks/useStickScroll'
 import { useLongPress } from '../../hooks/useLongPress'
+import { findScrollContainer } from '../../utils/scrollContainer'
+import { renderScale, visibleBounds } from '../../utils/floatAnchor'
 import { OverlayScroll } from '../Common/OverlayScroll'
 import { Markdown } from './Markdown'
 import { READER_FONT } from '../../utils/fonts'
@@ -24,8 +26,7 @@ import { messageActions, type MessageActionHandlers, type MessageActionContext }
 import { MessageActionBar, type ActionMenuPosition } from './MessageActionBar'
 import { markdownMarkers } from '../../utils/markdownI18n'
 import { hapticTap } from '../../utils/haptics'
-import { copyText } from '../../utils/clipboard'
-import { useToastStore } from '../../stores/toastStore'
+import { copyWithToast } from '../../utils/clipboard'
 import { IconCopy } from '../FileManager/icons'
 import { imageFullSrc, imageSrc } from '../../utils/imageAttachment'
 import { Modal } from '../Modal/Modal'
@@ -108,7 +109,7 @@ const TOOL_KIND_LABELS: Record<string, string> = {
 /**
  * 块级复制角标（P1）：悬浮块内容右上角显示，点击复制该块原文。
  * 语义按块类型：text 复制正文、thought 复制思考、tool_call 复制 content（含 diff 原文）。
- * 用 getState-action（useToastStore.getState().addToast）避免订阅 store 破坏 memo。
+ * toast 由 `copyWithToast` 发（内部用 `useToastStore.getState()`，不订阅 store，memo 不受影响）。
  */
 function BlockCopyButton({ text }: { text: string }) {
   const { t } = useTranslation()
@@ -121,12 +122,7 @@ function BlockCopyButton({ text }: { text: string }) {
       aria-label={t('chat.msg.copy')}
       onClick={(e) => {
         e.stopPropagation()
-        void copyText(text).then((ok) => {
-          useToastStore.getState().addToast(
-            ok ? 'success' : 'error',
-            ok ? t('chat.msg.copySuccess') : t('chat.msg.copyFailed'),
-          )
-        })
+        void copyWithToast(text, t('chat.msg.copySuccess'), t('chat.msg.copyFailed'))
       }}
     >
       <IconCopy style={{ width: 12, height: 12, verticalAlign: 'text-bottom' }} />
@@ -905,27 +901,29 @@ const META_TIP_GAP = 4
  * `overflow-x: clip` 裁掉（实测 x=-167）。故 hover 时实测并夹回容器内。
  *
  * 夹取基准必须是**滚动容器**而非视口：浮层是容器里的 absolute 后代，探出容器可见区
- * 的那一段既被裁掉、又会进容器的 scrollable overflow。可见区右缘取 `容器左缘 +
- * clientWidth`（已排除边框与纵向滚动条槽位）。同 MessageActionBar label 的先例。
+ * 的那一段既被裁掉、又会进容器的 scrollable overflow。可见区边界由 `visibleBounds`
+ * 按**物理坐标**给出（已排除边框与纵向滚动条槽位），与浮层/容器矩形同一坐标系；
+ * 界面缩放 ≠ 100% 时 `offsetWidth/clientWidth` 与 rect 差一个缩放因子，禁止混用
+ * （2026-11-03 用户报告 tooltip 漂移）。同 MessageActionBar label 的先例。
  */
 function clampMetaTip(holder: HTMLElement) {
   const float = holder.querySelector<HTMLElement>('.chat-meta-tip-float')
   // 没有说明（无估算读数 → display:none）或还没量到宽度时不必夹。
   if (!float || float.style.display === 'none' || float.offsetWidth === 0) return
   const holderRect = holder.getBoundingClientRect()
-  const floatW = float.offsetWidth
+  // 统一用物理坐标：offsetWidth/offsetHeight 是未缩放布局值，界面缩放 ≠ 100%
+  // 时与 getBoundingClientRect 差一个缩放因子，混用会把浮层夹到偏左的位置。
+  const floatRect = float.getBoundingClientRect()
+  const scale = renderScale(float)
+  const gap = META_TIP_GAP * scale
   // 期望位置：右缘与读数右缘对齐。
-  const desired = holderRect.width - floatW
-  let container: HTMLElement | null = holder.parentElement
-  while (container && container !== document.body) {
-    if (/(auto|scroll)/.test(window.getComputedStyle(container).overflowY)) break
-    container = container.parentElement
-  }
-  const cRect = container ? container.getBoundingClientRect() : { left: 0, right: window.innerWidth }
-  const visibleRight = container ? cRect.left + container.clientWidth : cRect.right
-  const minLeft = cRect.left + META_TIP_GAP - holderRect.left
-  const maxLeft = visibleRight - META_TIP_GAP - floatW - holderRect.left
-  float.style.left = `${Math.max(minLeft, Math.min(desired, maxLeft))}px`
+  const desired = holderRect.width - floatRect.width
+  const container = findScrollContainer(holder.parentElement)
+  const bounds = visibleBounds(container)
+  const minLeft = bounds.left + gap - holderRect.left
+  const maxLeft = bounds.right - gap - floatRect.width - holderRect.left
+  // 写回 absolute 浮层的 left 时除回缩放因子（祖先 CSS zoom 会放大长度单位）。
+  float.style.left = `${Math.max(minLeft, Math.min(desired, maxLeft)) / scale}px`
   float.style.right = 'auto'
 }
 
@@ -1178,7 +1176,17 @@ export const ChatMessageView = memo(function ChatMessageView({ message, sessionI
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}
         onTouchCancel={onTouchCancel}
-        style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', padding: '4px 12px' }}
+        style={{
+          // 行宽必须 definite：气泡的 maxWidth(85%)、过程容器与 meta 行都以行宽为
+          // 百分比基准。显式 100%（而非只靠 flex column stretch）让消息列在
+          // 祖先宽度被算成不定宽的引擎/缩放下仍能收口——否则 85% 退化成 auto，
+          // 气泡按 max-content 撑开，长 URL 会画到消息列外被 overflow-x clip 裁掉。
+          width: '100%',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'flex-end',
+          padding: '4px 12px',
+        }}
       >
         {label}
         <div
@@ -1406,6 +1414,8 @@ export const ChatMessageView = memo(function ChatMessageView({ message, sessionI
       onTouchEnd={onTouchEnd}
       onTouchCancel={onTouchCancel}
       style={{
+        // 同 user 分支：显式行宽，保证气泡 85% / 过程容器 85% 有 definite 基准。
+        width: '100%',
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'flex-start',
