@@ -28,6 +28,11 @@ const ENGINE_BADGE_STYLE: CSSProperties = {
   color: 'var(--text-faint)',
 }
 
+/** ACP 进程驻留的徽标色（深木底上的亮绿）。终端徽标用中性奶白，
+ *  不把「绿=存活」的语义套到 tmux/pty 上。 */
+const ENGINE_BADGE_ALIVE = '#7EE787'
+const ENGINE_BADGE_TERMINAL = '#EADFC4'
+
 const MARQUEE_PX_PER_SECOND = 25
 const MARQUEE_MIN_SECONDS = 6
 const MARQUEE_MAX_SECONDS = 24
@@ -167,6 +172,8 @@ export const SessionRow = memo(function SessionRow({
   const status = sessionStatus(session, attnReason, activity)
   const isLive = status === 'working' || status === 'blocked'
   const showDot = !!attnReason || activity === 'waiting' || activity === 'running'
+  // showDot 为真时 dotColor 恒取具体色；最后一档（--text-faint）只在
+  // showDot=false 时命中，此时元素是 visibility:hidden，纯粹为类型完整。
   const dotColor = attnReason
     ? attnReason === 'decision'
       ? 'var(--warning)'
@@ -207,7 +214,10 @@ export const SessionRow = memo(function SessionRow({
       {session.runtime_kind === 'acp' ? (
         <span
           className="status-badge-3d font-pixel"
-          style={ENGINE_BADGE_STYLE}
+          style={{
+            ...ENGINE_BADGE_STYLE,
+            color: session.acp_process_alive ? ENGINE_BADGE_ALIVE : 'var(--text-faint)',
+          }}
           title={
             session.acp_process_alive
               ? t('sidebar.acpRunning')
@@ -219,12 +229,14 @@ export const SessionRow = memo(function SessionRow({
       ) : (
         <span
           className="status-badge-3d font-pixel"
-          style={{ ...ENGINE_BADGE_STYLE, color: '#7EE787' }}
-          title={t(
+          style={{ ...ENGINE_BADGE_STYLE, color: ENGINE_BADGE_TERMINAL }}
+          title={
             session.runtime_kind === 'pty'
-              ? 'sidebar.sessionTypePtyLabel'
-              : 'sidebar.sessionTypeTmuxLabel',
-          )}
+              ? t('sidebar.sessionTypePtyLabel')
+              : session.runtime_kind === 'tmux'
+                ? t('sidebar.sessionTypeTmuxLabel')
+                : t('sidebar.sessionTypeLabel')
+          }
         >
           {'>_'}
         </span>
@@ -232,7 +244,7 @@ export const SessionRow = memo(function SessionRow({
       {/* Running indicator dot — 静止态不画（只留占位），否则灰色方块会被
           误读成未勾选的 checkbox；有 attention / waiting / running 时才显形。 */}
       <div
-        className={`flex-shrink-0${isLive ? ' activity-pulse' : ''}`}
+        className={`flex-shrink-0${isLive && showDot ? ' activity-pulse' : ''}`}
         style={{
           width: 6,
           height: 6,

@@ -555,7 +555,7 @@
   "git.confirmDiscard": "Discard changes to \"{{name}}\"? This cannot be undone.",
   "git.discarded": "Changes discarded",
   "git.committed": "Committed",
-  "git.treeClean": "Working tree clean",
+  "git.noChangesToCommit": "No changes to commit",
   "git.showCommitBox": "Commit…",
   "git.commitPlaceholder": "Commit message (Ctrl+Enter to commit)",
   "git.commitBtn": "COMMIT ({{count}})",

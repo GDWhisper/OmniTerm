@@ -1030,7 +1030,7 @@ Asset 命名与 `install.sh` 平台映射表一致（`omniterm-{os}-{arch}`，Wi
 | `last_turn_at` | TEXT? | 最近一次 turn 定稿时刻；随 `list_sessions` 下发，当前无 UI 消费者（记账留档，供排序/展示接入） |
 | `config_options_json` | TEXT? | 最后一次已知的完整 `configOptions` 快照（ACP 序列化形态），已结束会话经 `GET /messages` 下发供配置栏置灰只读展示；NULL = 从未收到过配置。随 sessions 行删除自然清理 |
 | `usage_json` | TEXT? | 最后一次已知的 `usage_update` 快照（used/size/cost），刷新 / 换设备后经 `GET /messages` 的 `usage` 字段恢复用量徽章；NULL = 从未收到过 usage 或超限跳过。随 sessions 行删除自然清理 |
-| `agent_title` | TEXT? | agent 侧会话标题快照（live `session_info_update.title` / `session/list` 的 `SessionInfo.title`）。**仅作展示兜底**：显示口径恒为 `name ?? agent_title ?? ${agent}_${MMdd-HHmm}`，故 `name` 非空（用户手写过）时本列被完全忽略——「用户命名不被 agent 自动标题覆盖」由此保证，**不需要 provenance 标记列**。NULL = agent 从未提供过标题。写入收口在 `acp::title::persist_title`（512 字节上限防无界、同值跳过防写放大）；`session/list` 的批量回填在 `acp::title::backfill_from_list`。设计与多实现实测见 `docs/dev/plans/2026-10-16-session-title-backfill.md` |
+| `agent_title` | TEXT? | agent 侧会话标题快照（live `session_info_update.title` / `session/list` 的 `SessionInfo.title`）。**仅作展示兜底**：显示口径恒为 `name ?? agent_title ?? ${agent}_${MMdd-HHmmss}`，故 `name` 非空（用户手写过）时本列被完全忽略——「用户命名不被 agent 自动标题覆盖」由此保证，**不需要 provenance 标记列**。NULL = agent 从未提供过标题。写入收口在 `acp::title::persist_title`（512 字节上限防无界、同值跳过防写放大）；`session/list` 的批量回填在 `acp::title::backfill_from_list`。设计与多实现实测见 `docs/dev/plans/2026-10-16-session-title-backfill.md` |
 
 创建 session 时 `runtime_kind` 枚举默认 `Acp`（ACP 阶段推进所致）；
 创建路径显式传 `'tmux'` / `'pty'` 分流到对应引擎。pty 会话惰性 spawn：

@@ -33,7 +33,7 @@ export function useSessionExport() {
   const loadAgents = useAgentStore((s) => s.loadAgents)
 
   // agent 注册表必须到位：导出件里的 agent 名、以及**未命名会话的显示名**
-  // （默认名 `${agent}_${MMdd-HHmm}` 是展示期现算的，见 utils/sessionDisplayName.ts）
+  // （默认名 `${agent}_${MMdd-HHmmss}` 是展示期现算的，见 utils/sessionDisplayName.ts）
   // 都查它。别的面板（ChatView / 设置 / agent 选择器）也会加载它，但导出入口
   // 在侧栏——聊天面板没开过时它可能还没加载，故这里自己兜一份。
   useEffect(() => {

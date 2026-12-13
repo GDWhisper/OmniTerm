@@ -149,7 +149,7 @@
   --bg-base: #F5ECD8;
   --bg-elevated: #EBE0C4;
   --bg-surface: #F0E1B0;
-  --bg-code-inline: #EADFC4; /* 行内代码底：只比 surface 略深，避免看起来像被选中 */
+  --bg-code-inline: #E8D7AE; /* 行内代码底：比 surface 略深一档（≈1.09:1），既能区分又不显得像选中 */
   --border-subtle: #D4C4A0;
   --border-strong: #3A2E1F;
   --text-primary: #3A2E1F;
@@ -4026,14 +4026,17 @@ select optgroup option {
 }
 
 /* ── Bottom-fixed commit box ── */
+.git-commit-box,
+.git-clean-bar {
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+  flex-shrink: 0;
+}
 .git-commit-box {
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: 8px 10px;
-  border-top: 1px solid var(--border-subtle);
-  background: var(--bg-base);
-  flex-shrink: 0;
 }
 /* 工作区干净时的折叠条（U19）：只占一行，不吞掉面板 1/4 高度 */
 .git-clean-bar {
@@ -4042,9 +4045,6 @@ select optgroup option {
   justify-content: space-between;
   gap: 8px;
   padding: 6px 10px;
-  border-top: 1px solid var(--border-subtle);
-  background: var(--bg-base);
-  flex-shrink: 0;
 }
 .git-clean-label {
   font-family: var(--reader-font);

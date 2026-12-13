@@ -1,6 +1,6 @@
 # 前端界面审查发现项（交互 + 审美）
 
-> 状态：**U01–U20 全部实施 2026-12-13**（P0 / P1 审美 / P1 交互 / P2 细节；三个阶段均经独立子代理审核并完成两轮复查）
+> 状态：**U01–U20 全部实施 2026-12-13**（P0 / P1 审美 / P1 交互 / P2 细节）。P0 / P1 审美 / P1 交互三阶段已完成「独立子代理审核 → 修复 → 同审查者复查」闭环；P2 已完成首轮审核与修复（见 §12），复查结论待回写
 > 来源：2026-12-12 实机走查（dev 实例，headless Chromium）
 > 触发条件：排期前端体验向改进；或修改下表所列文件时顺带处理对应项
 > 关联：`docs/visual-design/ui-style-guide.md`（视觉规格）、`docs/architecture/frontend-patterns.md`（组件结构）、`docs/dev/plans/backlog/improvement-directions-remaining.md`（其余体验向 backlog）
@@ -50,7 +50,7 @@
 | U17 | 终端会话状态图标是灰色小方块，视觉上像未勾选的 checkbox（ACP 为黑底 `A`） | `frontend/src/components/Sidebar/SessionRow.tsx`（引擎徽标 + 状态点；走查记的 PixelSprites 路径不存在） | 终端会话换 `>_` 迷你图标，与 ACP 徽标区分 | ✅ 2026-12-13（见 §11） |
 | U18 | Markdown 预览行内代码底色偏重（像被选中的文本）；句号「。」在 reader 字体栈下垂直居中渲染成 `◦` | `frontend/src/index.css`（`--bg-code-inline` / `--reader-font`）、`utils/fonts.ts` | 减轻行内代码底色；`--reader-font` 栈补 CJK 等宽字体 | ✅ 2026-12-13（见 §11） |
 | U19 | GIT 工作区干净时仍占着提交区（输入框 + AMEND + 两个 disabled 按钮 ≈ 面板 1/4 高），空态只有一行字 | `frontend/src/components/GitPanel/GitPanel.tsx` | 无变更时折叠提交区 | ✅ 2026-12-13（见 §11） |
-| U20 | 三个重名会话 `Pi ACP_0829-0027` 无法区分 | 会话名回填链路（见 `docs/dev/plans/2026-10-16-session-title-backfill.md`） | 非纯 UI 问题，但直接影响侧栏扫视；按该计划的口径处理 | ✅ 2026-12-13（见 §11） | ✅ 2026-12-13（见 §11） |
+| U20 | 三个重名会话 `Pi ACP_0829-0027` 无法区分 | 会话名回填链路（见 `docs/dev/plans/2026-10-16-session-title-backfill.md`） | 非纯 UI 问题，但直接影响侧栏扫视；按该计划的口径处理 | ✅ 2026-12-13（见 §11） |
 
 ## 5. 环境备注（非 UI 问题）
 
@@ -196,3 +196,30 @@
 | U20 | `defaultSessionName` 精度 `MMdd-HHmm` → `MMdd-HHmmss`（秒级） | 同分钟创建的同 agent 会话会得到完全相同的显示名（实测三个 `Pi ACP_0829-0027`）。加秒后重名概率降到「同一秒批量创建」；不改 schema 判据（`name` 非空即手写）、不改优先级、仍展示期现算不落库。历史会话也会显示秒级后缀（名字来自 `created_at`，不是落库字符串）。勘误见 `docs/dev/plans/2026-10-16-session-title-backfill.md` §1.1；补 1 例「同分钟不同秒不重名」单测 |
 
 **验证**：`tsc -b --force` 无错；`pnpm test` 全量通过（新增 SessionRow 2 例、GitPanel.commit 2 例、sessionDisplayName 1 例；CreateSessionModal 的「终端」断言随文案 i18n 改为按 `i18n.t` 取值）。实机 1440×900：侧栏 ACP 行徽标 `A`、静止状态点隐藏、行内代码底色与 CJK 字体栈生效、新建会话弹窗英文文案完整。
+
+## 12. P2 审核修正（2026-12-13，独立子代理首轮审查后）
+
+审查结论 **request changes**：1 条 major（U17 回归）+ 5 条 minor + 2 条 nit。逐条处理：
+
+| 级别 | 问题 | 处理 |
+|---|---|---|
+| major | U17 重构把 ACP 徽标颜色收敛成常量，`A` 恒为灰，丢掉「绿=进程驻留 / 灰=已释放」语义（与 `docs/architecture/backend.md` 记载的 DEAD 指示相反） | ACP 分支恢复动态色 `session.acp_process_alive ? ENGINE_BADGE_ALIVE : var(--text-faint)`；终端徽标改中性奶白 `ENGINE_BADGE_TERMINAL`（不再把「绿=存活」套到 tmux/pty）。补 2 例测试钉住颜色与 title（含 alive=true/false），并修掉测试写法陷阱：同一 root 连续 `render` 会复用 DOM 节点，属性必须在下一次 render 前读出 |
+| minor | U18 底色改过头：`#EADFC4` 与气泡 surface 只剩 1.016:1，行内代码基本不可辨 | 取中间档 `#E8D7AE`（vs surface 1.091 / elevated 1.083 / base 1.211；旧值 1.160/1.152/1.288）。实机三档色板比对（`/tmp/u18-swatch.png`）：旧档偏重、中档可辨且不显脏、过浅档与正文同色——中档是唯一同时满足「可区分」与「不像被选中」的取值 |
+| minor | U19 干净态两条同文案，且新 key `git.treeClean` 与既有 `git.cleanWorktree` 逐字重复 | 折叠条改用独立 key `git.noChangesToCommit`（「没有可提交的更改」/「No changes to commit」），与文件区空态的「工作区干净」区分；删除重复 key |
+| minor | `commitBoxOpen` 未随 bind 变化重置（GitPanel 单实例、切换会话会残留展开态） | 在 bind 重置 effect 里补 `setCommitBoxOpen(false)`，与其余 per-repo 状态一致 |
+| minor | U20 文档仍写「与历史逐字相同」/ 旧分钟格式 | `title-backfill` D2 改为「同源，2026-12-13 起加秒，历史名会多出秒位」；`sessionDisplayName.ts` 头部注释同步；`frontend.md` / `backend.md` 已为 `MMdd-HHmmss` |
+| minor | `ui-style-guide` 字体栈未同步 | §2 `.font-reader` 与 §1.3 `--reader-font` 补三个 CJK 字体并注明「依赖宿主安装，未随包分发」 |
+| minor | §4 表 U20 行多一个状态单元格 | 已删（现为 5 列） |
+| nit | 未知 `runtime_kind` 被标成 tmux | 改显式三分支：pty / tmux / 其它 → 中性 title `sidebar.sessionTypeLabel`；补测试 |
+| nit | 状态点 `--text-faint` 兜底成死分支、`activity-pulse` 仍挂给隐藏点 | 注释标明该档只为类型完整；`activity-pulse` 改为与 `showDot` 取交集 |
+
+**U18 字形修复的实证（回应「computed fontFamily 不证明字体可用」）**：
+
+- `document.fonts.check()` **不可用作证据**——实测对不存在的字体名（`Totally Not A Font XYZ`）同样返回 `true`。
+- 宿主字体实查（`fc-list`）：本机装有 `Noto Sans Mono CJK SC`，未装 `Sarasa Mono SC` / `Source Han Mono SC`。
+- Canvas 字形比对（20px、同一 `。`）：旧栈 bbox `x10–14 / y14–19`（居中小圆点，即走查现象）；新栈 bbox `x5–11 / y20–25`（左下角全角句号）。**修复在本机确实生效**。
+- 边界：未装任一 CJK 等宽字体的宿主上行为与改动前一致（仍回退 `monospace`）；如需跨平台确定性须随包分发子集，本轮未做。
+
+**补充测试**：CreateSessionModal 补 3 例 toast 名称（未填名 tmux 名 / 未填名 ACP 秒级默认名 / 手写名）+ 1 例「四个会话类型 key 在 en、zh 都有真实译文」（原断言与组件同走 `i18n.t`，key 缺失时会一起回退成 key 而假绿）；`sessionDisplayName` 补 1 例「同一秒仍会重名」的已知边界。
+
+**验证**：`tsc -b --force` 无错；`pnpm lint` 0 error；前端全量测试通过（SessionRow 20 例、CreateSessionModal 22 例、sessionDisplayName 17 例）。实机 1440×900：三档行内代码色板、句号字形、ACP 徽标颜色。

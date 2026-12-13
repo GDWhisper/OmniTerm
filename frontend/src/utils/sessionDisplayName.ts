@@ -11,7 +11,8 @@
  * ③ 为什么不在库里而在这里现算：默认名的生成口径是**浏览器本地时间**
  * （`CreateSessionModal` 历史上就是这么做的），而后端 `created_at` 是 UTC。
  * 落库会让「按 created_at 重算再比对」这类判据因时区漂移静默失效；展示期用
- * `new Date(created_at)` + 本地 getter 现算，则与历史行为逐字相同，且无需
+ * `new Date(created_at)` + 本地 getter 现算，则与历史生成器同源（2026-12-13
+ * 起加秒，历史名会多出秒位），且无需
  * provenance 标记列——`name` 非空即手写，由 schema 保证。
  *
  * 调用方一律经本函数取值，**不要**再写 `session.name || session.tmux_session_name`：

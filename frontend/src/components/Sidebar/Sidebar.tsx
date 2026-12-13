@@ -142,7 +142,7 @@ export function Sidebar() {
 
   const addToast = useToastStore((s) => s.addToast)
   const { t } = useTranslation()
-  // agent 注册表：会话显示名的兜底来源（未命名 ACP 会话的 `${agent}_${MMdd-HHmm}`
+  // agent 注册表：会话显示名的兜底来源（未命名 ACP 会话的 `${agent}_${MMdd-HHmmss}`
   // 默认名由它 + created_at 现算，见 utils/sessionDisplayName.ts）。
   const agents = useAgentStore((s) => s.agents)
 
@@ -918,7 +918,7 @@ export function Sidebar() {
   }, [])
 
   // 菜单「重命名」：复用 RenameDialog（入口从行内铅笔按钮迁移至此）
-  // 依赖含 `agents` / `t`：展示名的兜底段（`${agent}_${MMdd-HHmm}`）要查注册表，
+  // 依赖含 `agents` / `t`：展示名的兜底段（`${agent}_${MMdd-HHmmss}`）要查注册表，
   // 而 `t` 提供「未命名」文案。两者都只在加载/切语言时变，回调重建成本可忽略。
   const handleRenameSession = useCallback(
     (session: Session) => {

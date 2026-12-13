@@ -11,6 +11,11 @@ vi.mock('react-i18next', () => ({
   }),
 }))
 
+/** jsdom 把内联 hex 归一化成 rgb()，这里写序列化后的值。 */
+const ALIVE_COLOR = 'rgb(126, 231, 135)'
+const RELEASED_COLOR = 'var(--text-faint)'
+const TERMINAL_COLOR = 'rgb(234, 223, 196)'
+
 function makeSession(overrides: Partial<Session> = {}): Session {
   return {
     id: 's1',
@@ -328,6 +333,38 @@ describe('SessionRow 交互', () => {
 
     const pty = renderRow(baseProps({ session: makeSession({ runtime_kind: 'pty' }) }))
     expect(pty.querySelector('.status-badge-3d')?.textContent).toBe('>_')
+  })
+
+  // 同一 root 连续 render 会复用 DOM 节点，属性必须在下一次 render 前读出来。
+  const badgeOf = (props: SessionRowProps) => {
+    const badge = renderRow(props).querySelector<HTMLElement>('.status-badge-3d')!
+    return { color: badge.style.color, title: badge.getAttribute('title') }
+  }
+
+  it('ACP 徽标保留「绿=进程驻留 / 灰=已释放」的颜色语义', () => {
+    // 回归保护：U17 重构曾把颜色收敛成常量，导致 A 恒为灰（审核 major）。
+    expect(
+      badgeOf(baseProps({ session: makeSession({ runtime_kind: 'acp', acp_process_alive: true }) })),
+    ).toEqual({ color: ALIVE_COLOR, title: 'sidebar.acpRunning' })
+    expect(
+      badgeOf(
+        baseProps({ session: makeSession({ runtime_kind: 'acp', acp_process_alive: false }) }),
+      ),
+    ).toEqual({ color: RELEASED_COLOR, title: 'sidebar.acpReleased' })
+  })
+
+  it('终端徽标用中性色，且未知 runtime_kind 不误标成 tmux', () => {
+    expect(badgeOf(baseProps({ session: makeSession({ runtime_kind: 'tmux' }) }))).toEqual({
+      color: TERMINAL_COLOR,
+      title: 'sidebar.sessionTypeTmuxLabel',
+    })
+    expect(badgeOf(baseProps({ session: makeSession({ runtime_kind: 'pty' }) }))).toEqual({
+      color: TERMINAL_COLOR,
+      title: 'sidebar.sessionTypePtyLabel',
+    })
+    expect(
+      badgeOf(baseProps({ session: makeSession({ runtime_kind: 'future-kind' as never }) })),
+    ).toEqual({ color: TERMINAL_COLOR, title: 'sidebar.sessionTypeLabel' })
   })
 
   it('静止会话不画灰色状态点（只留占位，避免像未勾选的 checkbox）', () => {

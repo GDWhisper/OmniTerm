@@ -106,7 +106,7 @@ Three CSS classes. `.font-pixel`（及所有 `var(--pixel-font)` 用点）受**�
 |---|---|---|
 | `.font-logo` | `'Press Start 2P', 'VT323', monospace` | Logo wordmark only |
 | `.font-pixel` | 开关开：`'Silkscreen', 'VT323', 'Press Start 2P', monospace`；开关关：回退 `--reader-font` | Titles, buttons, status labels, short display text |
-| `.font-reader` | `'JetBrains Mono', 'Fira Code', 'Cascadia Code', ui-monospace, monospace` | Code, body text, inputs, terminal — always use this for readable content |
+| `.font-reader` | `'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'Noto Sans Mono CJK SC', 'Sarasa Mono SC', 'Source Han Mono SC', ui-monospace, monospace（CJK 字体依赖宿主安装，未随包分发）` | Code, body text, inputs, terminal — always use this for readable content |
 
 开关机制：`App.tsx` 依据 `appStore.pixelFontEnabled`（localStorage `omniterm_pixel_font`，**默认关**）切换 `body.pixel-font-on`，该类把 `--pixel-font` 从 `var(--reader-font)` 覆盖为 `var(--pixel-font-static)`。
 
@@ -132,7 +132,7 @@ All `.font-pixel` text is `text-transform: uppercase`.
 | `--logo-font` | `'Press Start 2P', 'VT323', monospace` | logo 字标，永远像素 |
 | `--pixel-font-static` | `'Silkscreen', 'VT323', 'Press Start 2P', monospace` | 顶栏豁免专用，永远像素 |
 | `--pixel-font` | 默认 `var(--reader-font)`；`body.pixel-font-on` 下 = `var(--pixel-font-static)` | 全部可切换像素文字走这个 |
-| `--reader-font` | `'JetBrains Mono', 'Fira Code', 'Cascadia Code', ui-monospace, monospace` | JS 镜像常量 `READER_FONT`（fonts.ts，供 xterm 等需要解析后字符串的消费者） |
+| `--reader-font` | `'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'Noto Sans Mono CJK SC', 'Sarasa Mono SC', 'Source Han Mono SC', ui-monospace, monospace（CJK 字体依赖宿主安装，未随包分发）` | JS 镜像常量 `READER_FONT`（fonts.ts，供 xterm 等需要解析后字符串的消费者） |
 
 ### 像素字距 token（letter-spacing）
 

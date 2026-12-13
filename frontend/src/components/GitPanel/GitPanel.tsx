@@ -135,6 +135,7 @@ export function GitPanel({ visible }: GitPanelProps) {
     setLog([])
     setLogHasMore(false)
     setMessage('')
+    setCommitBoxOpen(false)
     setAmend(false)
     setBranchMenuOpen(false)
     setRenameTarget(null)
@@ -896,7 +897,7 @@ export function GitPanel({ visible }: GitPanelProps) {
           </div>
           ) : (
             <div className="git-clean-bar">
-              <span className="git-clean-label">✓ {t('git.treeClean')}</span>
+              <span className="git-clean-label">✓ {t('git.noChangesToCommit')}</span>
               <button className="git-btn" onClick={() => setCommitBoxOpen(true)}>
                 {t('git.showCommitBox')}
               </button>

@@ -90,6 +90,13 @@ describe('defaultSessionName', () => {
     expect(defaultSessionName(agents[0], CREATED_AT)).toMatch(/^CodeBuddy_\d{4}-\d{6}$/)
   })
 
+  it('已知边界：同一秒内创建的两个会话仍会重名（未做唯一性保证）', () => {
+    // 加秒只把重名概率降到「同一秒批量创建」，不是唯一性约束。
+    const a = defaultSessionName(agents[0], '2026-08-29T00:27:10.000Z')
+    const b = defaultSessionName(agents[0], '2026-08-29T00:27:10.900Z')
+    expect(a).toBe(b)
+  })
+
   it('distinguishes two sessions created in the same minute', () => {
     const a = defaultSessionName(agents[0], '2026-08-29T00:27:10.000Z')
     const b = defaultSessionName(agents[0], '2026-08-29T00:27:50.000Z')

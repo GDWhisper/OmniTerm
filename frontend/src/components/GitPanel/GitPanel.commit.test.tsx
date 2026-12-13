@@ -250,7 +250,8 @@ describe('GitPanel clean working tree (U19)', () => {
     await renderPanel()
     expect(document.body.querySelector('.git-commit-box')).toBeNull()
     expect(document.body.querySelector('.git-clean-bar')).toBeTruthy()
-    expect(document.body.textContent).toContain('git.treeClean')
+    // 折叠条用独立 key（与文件区空态的 git.cleanWorktree 区分，避免同文案出现两次）
+    expect(document.body.textContent).toContain('git.noChangesToCommit')
   })
 
   it('expands the commit box from the clean row', async () => {

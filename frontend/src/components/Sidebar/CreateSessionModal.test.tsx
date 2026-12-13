@@ -223,7 +223,7 @@ describe('CreateSessionModal', () => {
   })
 
   /**
-   * 回归：未手写命名时不得把 `${agent}_${MMdd-HHmm}` 落进 `sessions.name`。
+   * 回归：未手写命名时不得把 `${agent}_${MMdd-HHmmss}` 落进 `sessions.name`。
    * `name` 非空 = 「用户命名过」是 agent 标题回填的 schema 级判据
    * （计划 D1），一旦 create 时落个自动名，agent 标题就永远排不上号。
    * 默认名由 sessionDisplayName() 展示期现算，改名之外无可见差异。
@@ -303,5 +303,80 @@ describe('CreateSessionModal', () => {
     await vi.waitFor(() => {
       expect(api.createSession).toHaveBeenCalledWith('proj-1', '/tmp/proj', undefined, undefined, 'tmux', undefined)
     })
+  })
+
+  // ─── toast 名称必须与侧栏显示名一致（U16） ───
+
+  /** 最近一次 addToast 的文案。 */
+  const lastToast = () => {
+    const addToast = useToastStore.getState().addToast as ReturnType<typeof vi.fn>
+    return addToast.mock.calls.at(-1)?.[1] as string | undefined
+  }
+
+  const pressEnter = async () => {
+    const input = document.body.querySelector('input[type="text"]') as HTMLInputElement
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    await vi.waitFor(() => expect(api.createSession).toHaveBeenCalled())
+  }
+
+  it('未填名时 toast 用 tmux 会话名，而不是「未命名」', async () => {
+    ;(api.createSession as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => ({
+      id: 'sess-new',
+      tmux_session_name: 'omni-abc',
+    }))
+    renderModal()
+    await pressEnter()
+    expect(lastToast()).toBe(i18n.t('sidebar.sessionCreated', { name: 'omni-abc' }))
+  })
+
+  it('未填名的 ACP 会话 toast 用秒级默认名，而不是「未命名」', async () => {
+    ;(api.createSession as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => ({
+      id: 'sess-new',
+      agent_id: 'agent-1',
+      created_at: '2026-08-29T00:27:10.000Z',
+    }))
+    renderModal()
+    openAcp()
+    await pressEnter()
+    const msg = lastToast()!
+    expect(msg).toMatch(/Claude_\d{4}-\d{6}/)
+    expect(msg).not.toContain(i18n.t('sidebar.unnamed'))
+  })
+
+  it('用户手写名时 toast 用手写名', async () => {
+    ;(api.createSession as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => ({
+      id: 'sess-new',
+      name: '排查回填缺陷',
+      agent_id: 'agent-1',
+      created_at: '2026-08-29T00:27:10.000Z',
+    }))
+    renderModal()
+    const input = document.body.querySelector('input[type="text"]') as HTMLInputElement
+    const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value',
+    )?.set
+    await act(async () => {
+      nativeInputValueSetter?.call(input, '排查回填缺陷')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await pressEnter()
+    expect(lastToast()).toBe(i18n.t('sidebar.sessionCreated', { name: '排查回填缺陷' }))
+  })
+
+  // 组件与断言都走 i18n.t：key 缺失时两边一起回退成 key，测试仍会通过。
+  // 这里直接验证两套 locale 都有真实译文。
+  it.each(['en', 'zh'])('四个会话类型文案在 %s 下都有真实译文', (lng) => {
+    const t = i18n.getFixedT(lng)
+    for (const key of [
+      'sidebar.sessionTypeTerminalLabel',
+      'sidebar.sessionTypeTerminalHint',
+      'sidebar.sessionTypeAcpHint',
+      'sidebar.sessionTypeEngineLabel',
+    ]) {
+      expect(t(key, { engine: 'tmux' })).not.toBe(key)
+    }
   })
 })
