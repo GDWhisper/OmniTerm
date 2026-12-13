@@ -13,6 +13,26 @@ pub struct ConfigPrefsHandle {
     pub agent_id: String,
 }
 
+/// 会话级 / agent 级配置值的体积上限。值来自 agent 上报的 `currentValue` 或 WS 帧
+/// （长度由外部决定），条数有界不等于体积有界（P1 案例 2）。三条写路径
+/// （`save_session_config` / `save_agent_pref` / `pin_session_config`）共用本收口：
+/// 超限**放弃写入**而不截断（截断后的模型 id 会让后续 restore 下发非法值）。
+pub const MAX_CONFIG_VALUE_BYTES: usize = 4 * 1024;
+
+/// 值体积闸门（单一收口，P1：上限 + 超限策略 + 单测）。
+fn value_within_cap(config_id: &str, value: &str) -> bool {
+    if value.len() > MAX_CONFIG_VALUE_BYTES {
+        tracing::warn!(
+            config_id = %config_id,
+            size = value.len(),
+            cap = MAX_CONFIG_VALUE_BYTES,
+            "config value exceeds cap; skipping persist"
+        );
+        return false;
+    }
+    true
+}
+
 /// 会话级：记录单个会话内用户主动 set 过的配置（restore 时优先覆盖 agent 级）。
 pub async fn save_session_config(
     db: &SqlitePool,
@@ -20,6 +40,9 @@ pub async fn save_session_config(
     config_id: &str,
     value: &str,
 ) -> Result<(), sqlx::Error> {
+    if !value_within_cap(config_id, value) {
+        return Ok(());
+    }
     let now = chrono::Utc::now().to_rfc3339();
     sqlx::query(
         "INSERT INTO session_config_options (session_id, config_id, value, updated_at) \
@@ -42,6 +65,9 @@ pub async fn save_agent_pref(
     config_id: &str,
     value: &str,
 ) -> Result<(), sqlx::Error> {
+    if !value_within_cap(config_id, value) {
+        return Ok(());
+    }
     let now = chrono::Utc::now().to_rfc3339();
     sqlx::query(
         "INSERT INTO agent_config_preferences (agent_id, config_id, value, updated_at) \
@@ -57,31 +83,30 @@ pub async fn save_agent_pref(
     Ok(())
 }
 
-/// 会话级配置值的体积上限。锚定值来自 agent 上报的 `currentValue`（外部实现决定
-/// 长度），条数有界不等于体积有界（P1 案例 2）。与 [`MAX_CONFIG_SNAPSHOT_BYTES`]
-/// 同量级取 4KiB：超限视为异常 agent 行为，放弃锚定（不截断——截断后的模型 id
-/// 会让后续 restore 下发非法值）。
-pub const MAX_CONFIG_VALUE_BYTES: usize = 4 * 1024;
+/// 会话级锚定的结果（三分而非 `bool`：调用方要能区分「已有行」与「值被拒」）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinOutcome {
+    /// 新写入（本会话原先没有该配置项）。
+    Inserted,
+    /// 已有行（用户主动选过 / 更早锚定过），按 `DO NOTHING` 保留原值。
+    Exists,
+    /// 值超 [`MAX_CONFIG_VALUE_BYTES`]，放弃写入（不截断）。
+    TooLarge,
+}
 
 /// 会话级锚定：仅当该会话尚未记录此配置项时写入当前值。
 ///
 /// 与 [`save_session_config`] 的差别是 `DO NOTHING`——用于「会话开始时把 agent
 /// 当前模型固定下来」：用户主动 set 过的行（以及更早锚定的行）永不被覆盖。
-/// 返回是否真正插入了新行（已有行 / 值超限 → `false`）。
+/// 返回新写入还是命中已有行（已有行保持不变）。
 pub async fn pin_session_config(
     db: &SqlitePool,
     session_id: &str,
     config_id: &str,
     value: &str,
-) -> Result<bool, sqlx::Error> {
-    if value.len() > MAX_CONFIG_VALUE_BYTES {
-        tracing::warn!(
-            config_id = %config_id,
-            size = value.len(),
-            cap = MAX_CONFIG_VALUE_BYTES,
-            "pinned config value exceeds cap; skipping pin"
-        );
-        return Ok(false);
+) -> Result<PinOutcome, sqlx::Error> {
+    if !value_within_cap(config_id, value) {
+        return Ok(PinOutcome::TooLarge);
     }
     let now = chrono::Utc::now().to_rfc3339();
     let result = sqlx::query(
@@ -95,7 +120,7 @@ pub async fn pin_session_config(
     .bind(&now)
     .execute(db)
     .await?;
-    Ok(result.rows_affected() > 0)
+    Ok(if result.rows_affected() > 0 { PinOutcome::Inserted } else { PinOutcome::Exists })
 }
 
 pub async fn list_session_configs(
@@ -246,22 +271,59 @@ pub fn validate_config_value(opt: &SessionConfigOption, value: &str) -> bool {
     }
 }
 
+/// 恢复结果。语义只关于「能否据此锚定模型」，**不反映偏好行是否存在**：
+/// 「没有可恢复偏好」（新建会话 / 升级前旧会话）与「偏好已全部下发」一样都能安全锚定
+/// ——那两类会话恰恰最需要补锚定，把「无事可做」判成跳过会让锚定永不执行。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestoreOutcome {
+    /// agent 配置集合可信、恢复动作未超时（含「无需执行任何动作」）。
+    Completed,
+    /// agent 尚未上报 `config_options`（缓存为空）：信息缺失，不能据此锚定。
+    NoAgentConfig,
+    /// 恢复整体超时：缓存可能是恢复前的（= agent 全局默认）值。
+    TimedOut,
+    /// 读库失败：既不能确认缓存可用，也不能当成「无偏好」静默关掉锚定。
+    PrefsReadFailed,
+}
+
+impl RestoreOutcome {
+    /// 只有缓存可信且未超时才允许继续 `pin_current_model`。
+    pub fn allows_pin(self) -> bool {
+        matches!(self, RestoreOutcome::Completed)
+    }
+}
+
+/// 恢复结果判定（纯函数：门控语义单点定义，避免调用方各自解读）。
+pub fn restore_outcome(agent_config_present: bool, timed_out: bool) -> RestoreOutcome {
+    if !agent_config_present {
+        RestoreOutcome::NoAgentConfig
+    } else if timed_out {
+        RestoreOutcome::TimedOut
+    } else {
+        RestoreOutcome::Completed
+    }
+}
+
 /// 恢复动作：由 [`plan_restore`] 根据 agent **当前**配置集合判定。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RestoreAction {
     /// 下发该值（会话级写回，不提升为 agent 级）。
     Apply { config_id: String, value: String },
-    /// 删除该会话级行：agent 已不提供该配置项，或不再接受该值。
+    /// 删除该会话级行：agent 已不提供该配置项（彻底移除，留着只会挡住后续锚定）。
     DropStale { config_id: String },
+    /// 不删不下发：值暂时不被接受，但配置项仍在。agent 的选项集合是运行期可变的
+    /// （模型下线、配额/认证收窄、grouped 未枚举完），删行会永久丢掉用户的选择，
+    /// 而留着它，选项恢复后仍能还原。
+    SkipInvalid { config_id: String },
 }
 
 /// 把「合并后的偏好 + agent 当前配置集合」翻译成恢复动作序列（纯函数，便于单测）。
 ///
-/// 规则（§8）：`config_id` 不在当前集合 → 删行（残留行不该挡住后续锚定）；
-/// 值不过 [`validate_config_value`] → 删行（同上，否则 `pin_session_config` 的
-/// `DO NOTHING` 会把作废旧值当成用户已选）；其余 → 下发。
-/// 调用方必须保证 `options` 非空：缓存为空说明 agent 尚未上报配置，此时任何删行
-/// 都基于「信息缺失」而非「agent 已移除」，故本函数不做删行——空集合直接返回空。
+/// 规则（§8）：`config_id` 不在当前集合 → 删行（agent 已彻底移除该项）；
+/// 值不过 [`validate_config_value`] → **不删不下发**（选项集合运行期可变，删行等于
+/// 丢掉用户选择，理由见 [`RestoreAction::SkipInvalid`]）；其余 → 下发。
+/// 调用方必须保证 `options` 非空：缓存为空说明 agent 尚未上报配置，此时任何判定都基于
+/// 「信息缺失」而非「agent 已移除」，故本函数返回空（调用方按 `NoAgentConfig` 跳过）。
 pub fn plan_restore(
     merged: Vec<(String, String)>,
     options: &[SessionConfigOption],
@@ -275,7 +337,7 @@ pub fn plan_restore(
             Some(opt) if validate_config_value(opt, &value) => {
                 actions.push(RestoreAction::Apply { config_id, value });
             }
-            Some(_) => actions.push(RestoreAction::DropStale { config_id }),
+            Some(_) => actions.push(RestoreAction::SkipInvalid { config_id }),
             None => actions.push(RestoreAction::DropStale { config_id }),
         }
     }
@@ -557,13 +619,25 @@ mod tests {
     }
 
     #[test]
+    fn restore_outcome_gate_needs_only_a_trustworthy_cache() {
+        // 门控只问「agent 配置集合可信 + 未超时」：偏好行是否存在与锚定无关。
+        // 新建会话 / 升级前旧会话都是「没有偏好行」的形态，恰恰最需要补锚定——
+        // 把「无事可做」判成跳过会让锚定永不执行（回归即此处）。
+        assert!(restore_outcome(true, false).allows_pin());
+        assert!(!restore_outcome(false, false).allows_pin());
+        assert!(!restore_outcome(true, true).allows_pin());
+        assert!(!RestoreOutcome::PrefsReadFailed.allows_pin());
+        assert!(!RestoreOutcome::NoAgentConfig.allows_pin());
+    }
+
+    #[test]
     fn plan_restore_applies_valid_and_drops_stale_rows() {
         let model = select_option("model", "Model", "claude", &["claude", "gpt"]);
         let mode = select_option("mode", "Mode", "plan", &["plan", "auto"]);
         let opts = [model, mode];
         let merged = vec![
             ("model".to_string(), "gpt".to_string()),
-            // 值已不在 agent 当前选项内 → 删行（否则 DO NOTHING 会把它当「用户已选」）。
+            // 值已不在 agent 当前选项内 → 保行不下发（选项集合运行期可变，删行会丢用户选择）。
             ("mode".to_string(), "orphaned-value".to_string()),
             // agent 已彻底移除该项 → 删行。
             ("gone".to_string(), "x".to_string()),
@@ -572,7 +646,7 @@ mod tests {
             plan_restore(merged, &opts),
             vec![
                 RestoreAction::Apply { config_id: "model".to_string(), value: "gpt".to_string() },
-                RestoreAction::DropStale { config_id: "mode".to_string() },
+                RestoreAction::SkipInvalid { config_id: "mode".to_string() },
                 RestoreAction::DropStale { config_id: "gone".to_string() },
             ]
         );
@@ -585,21 +659,39 @@ mod tests {
     async fn pin_session_config_rejects_oversized_value() {
         let pool = test_pool().await;
         let huge = "m".repeat(MAX_CONFIG_VALUE_BYTES + 1);
-        assert!(!pin_session_config(&pool, "s1", "model", &huge).await.unwrap());
+        assert_eq!(
+            pin_session_config(&pool, "s1", "model", &huge).await.unwrap(),
+            PinOutcome::TooLarge
+        );
         assert!(list_session_configs(&pool, "s1").await.unwrap().is_empty());
+
+        // 用户主动 set（WS 帧路径）同样受同一间门约束（单一收口）。
+        save_session_config(&pool, "s1", "model", &huge).await.unwrap();
+        save_agent_pref(&pool, "agent1", "model", &huge).await.unwrap();
+        assert!(list_session_configs(&pool, "s1").await.unwrap().is_empty());
+        assert!(list_agent_prefs(&pool, "agent1").await.unwrap().is_empty());
 
         // 恰好在上限内 → 正常写入（边界不误杀）。
         let at_cap = "m".repeat(MAX_CONFIG_VALUE_BYTES);
-        assert!(pin_session_config(&pool, "s1", "model", &at_cap).await.unwrap());
+        assert_eq!(
+            pin_session_config(&pool, "s1", "model", &at_cap).await.unwrap(),
+            PinOutcome::Inserted
+        );
     }
 
     #[tokio::test]
     async fn delete_session_config_frees_the_row_for_re_pinning() {
         let pool = test_pool().await;
         save_session_config(&pool, "s1", "model", "removed-model").await.unwrap();
-        assert!(!pin_session_config(&pool, "s1", "model", "claude").await.unwrap());
+        assert_eq!(
+            pin_session_config(&pool, "s1", "model", "claude").await.unwrap(),
+            PinOutcome::Exists
+        );
         delete_session_config(&pool, "s1", "model").await.unwrap();
-        assert!(pin_session_config(&pool, "s1", "model", "claude").await.unwrap());
+        assert_eq!(
+            pin_session_config(&pool, "s1", "model", "claude").await.unwrap(),
+            PinOutcome::Inserted
+        );
         assert_eq!(
             list_session_configs(&pool, "s1").await.unwrap(),
             vec![("model".to_string(), "claude".to_string())]
@@ -631,15 +723,24 @@ mod tests {
         let pool = test_pool().await;
         // 用户主动设置过 → 锚定必须让位。
         save_session_config(&pool, "s1", "model", "user-choice").await.unwrap();
-        assert!(!pin_session_config(&pool, "s1", "model", "agent-default").await.unwrap());
+        assert_eq!(
+            pin_session_config(&pool, "s1", "model", "agent-default").await.unwrap(),
+            PinOutcome::Exists
+        );
         assert_eq!(
             list_session_configs(&pool, "s1").await.unwrap(),
             vec![("model".to_string(), "user-choice".to_string())]
         );
 
         // 尚无记录 → 写入；再次锚定不重复、不改写。
-        assert!(pin_session_config(&pool, "s1", "mode", "plan").await.unwrap());
-        assert!(!pin_session_config(&pool, "s1", "mode", "auto").await.unwrap());
+        assert_eq!(
+            pin_session_config(&pool, "s1", "mode", "plan").await.unwrap(),
+            PinOutcome::Inserted
+        );
+        assert_eq!(
+            pin_session_config(&pool, "s1", "mode", "auto").await.unwrap(),
+            PinOutcome::Exists
+        );
         let mut rows = list_session_configs(&pool, "s1").await.unwrap();
         rows.sort();
         assert_eq!(
