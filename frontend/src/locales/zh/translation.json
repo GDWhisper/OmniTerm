@@ -555,6 +555,8 @@
   "git.confirmDiscard": "丢弃 \"{{name}}\" 的改动？此操作不可撤销。",
   "git.discarded": "已丢弃改动",
   "git.committed": "已提交",
+  "git.treeClean": "工作区干净",
+  "git.showCommitBox": "提交…",
   "git.commitPlaceholder": "提交信息（Ctrl+Enter 提交）",
   "git.commitBtn": "COMMIT ({{count}})",
   "git.commitPushBtn": "提交并推送",

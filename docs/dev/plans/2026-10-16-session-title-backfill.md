@@ -15,6 +15,13 @@
 
 **根因**：两条协议通道（live `session_info_update` 通知、`session/list` 查询）一条被前端丢弃、一条未实现；且 `sessions.name` 无法区分「用户手写」与「宿主自动生成」，导致即便拿到标题也不敢写。
 
+## 1.1 勘误（2026-12-13，U20）
+
+- **默认名精度 `MMdd-HHmm` → `MMdd-HHmmss`**：同一分钟内创建多个同 agent 会话会得到完全相同的显示名（前端走查实测三个 `Pi ACP_0829-0027`），侧栏无法区分。`defaultSessionName()` 加秒后重名概率降到「同一秒批量创建」。
+  - 不改变的：`name` 非空即手写这一 schema 判据、展示期现算不落库、优先级顺序。
+  - 只变展示：历史会话也会显示秒级后缀（例如 `Pi ACP_0829-002742`），这是有意为之——名字来自 `created_at`，不是落库字符串。
+  - 翻盘条件：若维护者要求「历史显示名保持不变」，需改为只在 `created_at` 秒位非零时追加，但那会让同分钟内的历史重名仍然存在，故未采用。
+
 ## 2. Phase 0 实探结论（2026-10-16，已完成）
 
 最小 JSON-RPC 探针直连各 agent（`initialize` + `session/list`，只读、不建会话）：
@@ -33,7 +40,7 @@
 
 | # | 决策 | 理由 | 否决项 | 翻盘条件 |
 |---|------|------|--------|----------|
-| **D1** | `name` 只放用户手写名；agent 标题入**新列** `sessions.agent_title`；展示优先级 `name ?? agent_title ?? ${agent}_${MMdd-HHmm}` | 「用户命名不被覆盖」由 **schema 级不变式**保证（`name` 非空即手写），不依赖任何可能与现实漂移的 provenance 标记列。`agent_title` 照 `usage_json` 范式（可空、随行删除清理、写入有上限 + 同值跳过） | ① 复用 `name` + `name_source` 布尔/枚举列（状态列会漂移）；② 后端重算默认名再比对（**坏**：前端用本地时间生成默认名、后端 `created_at` 是 UTC，重算永不相等 → 回填永不触发且不报错）；③ 正则猜 `_\d{4}-\d{4}$`（误判 = 静默改用户名字） | 出现「用户要把会话改回自动标题」的诉求 → 补显式清空 `name` 的入口（当前 `PATCH` 用 `COALESCE` 故意不清空） |
+| **D1** | `name` 只放用户手写名；agent 标题入**新列** `sessions.agent_title`；展示优先级 `name ?? agent_title ?? ${agent}_${MMdd-HHmmss}`（2026-12-13 加秒，见勘误） | 「用户命名不被覆盖」由 **schema 级不变式**保证（`name` 非空即手写），不依赖任何可能与现实漂移的 provenance 标记列。`agent_title` 照 `usage_json` 范式（可空、随行删除清理、写入有上限 + 同值跳过） | ① 复用 `name` + `name_source` 布尔/枚举列（状态列会漂移）；② 后端重算默认名再比对（**坏**：前端用本地时间生成默认名、后端 `created_at` 是 UTC，重算永不相等 → 回填永不触发且不报错）；③ 正则猜 `_\d{4}-\d{4}$`（误判 = 静默改用户名字） | 出现「用户要把会话改回自动标题」的诉求 → 补显式清空 `name` 的入口（当前 `PATCH` 用 `COALESCE` 故意不清空） |
 | **D2** | 默认名改为**展示期派生**（`utils/sessionDisplayName.ts` 用 `agent_id` + `created_at` 现算），不再落库 | D1 否决项②的根因是时区口径分裂；展示期用 `new Date(created_at)` + 本地 getter，与历史行为**逐字相同**（dev 库 12 个会话名可原样重现），且让「未命名」变成 schema 可判的事实 | 继续在 create 时落库默认名（则 D1 的判据退化成猜） | 前端需要按名字排序/筛选（派生值每次重算，成本可忽略但语义要确认） |
 | **D3** | 展示收敛到单一函数 `sessionDisplayName()`，7 个调用点全部改接 | 工程准则 7①：同一判断 ≥2 处必须收敛。原口径 `name \|\| tmux_session_name` 有**两个站点没有 `?? 未命名` 兜底**（`SessionRow.tsx:167` / `ArchivedSessionsSection.tsx:69`），历史依赖 ACP 默认名非空才没暴露 | 各处散落 fallback（必然漂移，且 agent 标题永远接不进去） | — |
 | **D4** | `session/list` 走 `AcpClient::spawn_probe`（不发 `session/new`） | 每次展开面板都起一个短命进程；走 `spawn_and_connect` 会在 agent 自己历史里留一条空会话（opencode 实测即多一行 `New session - <时间>`）——**面板往它正在展示的列表里掺数据** | 复用 `spawn_and_connect`（与 agent 侧删除同构，省一个 `SessionMode` 变体） | 实测某 agent 的 `session/list` 要求先有绑定会话 → 退回 `New`（当前四个实现均无此要求） |
@@ -140,7 +147,7 @@
 
 - [x] 用户手写名的会话，agent 侧有自动标题也不覆盖（`persist_never_touches_the_user_supplied_name` / `backfill_never_touches_a_user_supplied_name` / `sessionDisplayName` 优先级单测三重钉住）
 - [x] 用户没命名 + agent 支持 → 侧栏显示 agent 标题（omp live 通知 / opencode 等 `session/list` 两条通道）——**上线时此条为假**：写侧仍落库默认名（E-16），面板又因尾斜杠拿不到列表（E-17）；两处修复后实测 `OpenCode_1016-1944` → `opencode 添加自定义供应商`
-- [x] 用户没命名 + agent 不支持 → 继续显示 `${agent}_${MMdd-HHmm}`（codebuddy 实测）
+- [x] 用户没命名 + agent 不支持 → 继续显示 `${agent}_${MMdd-HHmmss}`（codebuddy 实测）
 - [x] 默认名展示值与历史逐字相同（本地时间 + `created_at` 现算，无需迁移存量行）
 - [x] `session/list` 双上限（200 条 / 10 页）有单测，超限 `truncated=true` 且 UI 明示
 - [x] title 缺省不清除已有快照（D7，实施中由单测抓出）

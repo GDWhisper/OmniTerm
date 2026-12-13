@@ -176,7 +176,7 @@ agent 回合结束 / 出错 / 需要审批时，除站内提醒（侧栏红点 +
 |---|---|---|
 | ① | `sessions.name` | 用户手写名。非空即「命名过」，**永不被 agent 侧标题覆盖** |
 | ② | `sessions.agent_title` | agent 侧标题快照（live `session_info_update` / `session/list` 回填，见 backend.md「agent 侧会话标题回填」） |
-| ③ | `${agent}_${MMdd-HHmm}` | 宿主默认名，**展示期现算**（`agent_id` + `created_at`，本地时间） |
+| ③ | `${agent}_${MMdd-HHmmss}` | 宿主默认名，**展示期现算**（`agent_id` + `created_at`，本地时间） |
 | ④ | `tmux_session_name` / 「未命名」 | tmux/pty 等无 agent 的会话 |
 
 **默认名为什么不落库**：`CreateSessionModal` 历史上在 create 时用 `new Date()`（本地时间）生成并落库，而后端 `created_at` 是 UTC——任何「按 created_at 重算再比对」的判据都会因时区永不相等而**静默失效**。改为展示期用 `new Date(created_at)` + 本地 getter 现算，与历史输出逐字相同，且让「未命名」成为 schema 可判定的事实（`name IS NULL` ⇔ 从未命名），不需要 provenance 标记列。

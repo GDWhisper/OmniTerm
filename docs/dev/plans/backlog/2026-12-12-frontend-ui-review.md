@@ -1,6 +1,6 @@
 # 前端界面审查发现项（交互 + 审美）
 
-> 状态：**P0（U01–U04）+ P1 审美（U05–U10）+ P1 交互（U11–U15）已实施 2026-12-13**，U16–U20 仍未实施（随对应文件被触碰时顺带处理）
+> 状态：**U01–U20 全部实施 2026-12-13**（P0 / P1 审美 / P1 交互 / P2 细节；三个阶段均经独立子代理审核并完成两轮复查）
 > 来源：2026-12-12 实机走查（dev 实例，headless Chromium）
 > 触发条件：排期前端体验向改进；或修改下表所列文件时顺带处理对应项
 > 关联：`docs/visual-design/ui-style-guide.md`（视觉规格）、`docs/architecture/frontend-patterns.md`（组件结构）、`docs/dev/plans/backlog/improvement-directions-remaining.md`（其余体验向 backlog）
@@ -44,13 +44,13 @@
 
 ## 4. P2 — 细节
 
-| ID | 现象 | 位置 | 建议 |
-|----|------|------|------|
-| U16 | 新建会话弹窗引擎描述硬编码英文，与中文 UI 混排；未填名时 toast 报 `Session "Unnamed" created` 而侧栏显示 tmux id（`lt_1e699741`），两处名字不一致 | `frontend/src/components/Sidebar/CreateSessionModal.tsx`、toast 文案 | 描述走 i18n；toast 用实际落库名或统一显示规则 |
-| U17 | 终端会话状态图标是灰色小方块，视觉上像未勾选的 checkbox（ACP 为黑底 `A`） | `frontend/src/components/Icons/PixelSprites.tsx`（`status-stopped`） | 终端会话换 `>_` 迷你图标，与 ACP 徽标区分 |
-| U18 | Markdown 预览行内代码底色偏重（像被选中的文本）；句号「。」在 reader 字体栈下垂直居中渲染成 `◦` | `frontend/src/index.css`（`.md-*` / `--reader-font`） | 减轻行内代码底色；`--reader-font` 栈补 CJK 等宽字体 |
-| U19 | GIT 工作区干净时仍占着提交区（输入框 + AMEND + 两个 disabled 按钮 ≈ 面板 1/4 高），空态只有一行字 | `frontend/src/components/GitPanel/` | 无变更时折叠提交区 |
-| U20 | 三个重名会话 `Pi ACP_0829-0027` 无法区分 | 会话名回填链路（见 `docs/dev/plans/2026-10-16-session-title-backfill.md`） | 非纯 UI 问题，但直接影响侧栏扫视；按该计划的口径处理 |
+| ID | 现象 | 位置 | 建议 | 状态 |
+|----|------|------|------|------|
+| U16 | 新建会话弹窗引擎描述硬编码英文，与中文 UI 混排；未填名时 toast 报 `Session "Unnamed" created` 而侧栏显示 tmux id（`lt_1e699741`），两处名字不一致 | `frontend/src/components/Sidebar/CreateSessionModal.tsx`、toast 文案 | 描述走 i18n；toast 用实际落库名或统一显示规则 | ✅ 2026-12-13（见 §11） |
+| U17 | 终端会话状态图标是灰色小方块，视觉上像未勾选的 checkbox（ACP 为黑底 `A`） | `frontend/src/components/Sidebar/SessionRow.tsx`（引擎徽标 + 状态点；走查记的 PixelSprites 路径不存在） | 终端会话换 `>_` 迷你图标，与 ACP 徽标区分 | ✅ 2026-12-13（见 §11） |
+| U18 | Markdown 预览行内代码底色偏重（像被选中的文本）；句号「。」在 reader 字体栈下垂直居中渲染成 `◦` | `frontend/src/index.css`（`--bg-code-inline` / `--reader-font`）、`utils/fonts.ts` | 减轻行内代码底色；`--reader-font` 栈补 CJK 等宽字体 | ✅ 2026-12-13（见 §11） |
+| U19 | GIT 工作区干净时仍占着提交区（输入框 + AMEND + 两个 disabled 按钮 ≈ 面板 1/4 高），空态只有一行字 | `frontend/src/components/GitPanel/GitPanel.tsx` | 无变更时折叠提交区 | ✅ 2026-12-13（见 §11） |
+| U20 | 三个重名会话 `Pi ACP_0829-0027` 无法区分 | 会话名回填链路（见 `docs/dev/plans/2026-10-16-session-title-backfill.md`） | 非纯 UI 问题，但直接影响侧栏扫视；按该计划的口径处理 | ✅ 2026-12-13（见 §11） | ✅ 2026-12-13（见 §11） |
 
 ## 5. 环境备注（非 UI 问题）
 
@@ -184,3 +184,15 @@
 - **文档收尾**：`--danger-text` 进 token 表；焦点框措辞改 `--accent-text`；CHANGELOG 硬角计数 26/17；移动端内容区 padding 对齐代码 14px。
 
 **验证（第二轮复查后）**：`tsc -b --force` 无错；实机复核导航 178（1440 内容区 288 无溢出、`?` 叠层与 tab 方向键生效、移动端内容区可横向滚动）。
+
+## 11. P2 实施记录（U16–U20，2026-12-13）
+
+| 项 | 实装 | 依据/边界 |
+|---|---|---|
+| U16 | 新建会话弹窗四处用户可见中文改 i18n（`sidebar.sessionTypeTerminalLabel/TerminalHint/AcpHint/EngineLabel`）；toast 改 `sessionDisplayName(newSession, agents, unnamed)` | 原 toast 报「未命名」而侧栏显示 tmux 名，用户按 toast 找不到会话；现在两处同一真源。英文界面实测显示 `Terminal` / `Command-line terminal · tmux` / `ACP protocol AI session` / `Engine`，不再中英混排 |
+| U17 | 终端会话（tmux/pty）加 `>_` 引擎徽标（与 ACP 的 `A` 同槽同底色）；静止会话的状态点改为 `visibility: hidden` 占位 | 走查记的 `PixelSprites.status-stopped` 未被任何组件引用，实际「灰色小方块」是会话行 6px 状态点：未运行时 `--text-faint` 灰点形似未勾选 checkbox。现在只有 attention/waiting/running 才显形；补 3 例单测（A / >_ / pty、静止隐藏、运行显示） |
+| U18 | `--bg-code-inline` 亮色 `#E4D199`→`#EADFC4`（只比 surface 略深）；`--reader-font` 与 `READER_FONT` 同步补 `Noto Sans Mono CJK SC` / `Sarasa Mono SC` / `Source Han Mono SC` | 句号「。」在 JetBrains Mono 缺字形时回退到通用 monospace，渲染成居中小圆点；CJK 等宽字体排在 `monospace` 之前后由中文字体提供正确字形。实测行内代码底色 `rgb(234,223,196)`、computed fontFamily 含 CJK 字体 |
+| U19 | `entries.length === 0 && !commitBoxOpen` 时提交区折叠为一行 `.git-clean-bar`（「✓ 工作区干净」+「提交…」按钮）；有变更自动展开，手动展开后保持 | 干净时原提交区仍占面板约 1/4 高（textarea rows=3 + AMEND + 两个 disabled 按钮）。补 2 例单测：干净态只有 clean bar、点「提交…」展开提交区 |
+| U20 | `defaultSessionName` 精度 `MMdd-HHmm` → `MMdd-HHmmss`（秒级） | 同分钟创建的同 agent 会话会得到完全相同的显示名（实测三个 `Pi ACP_0829-0027`）。加秒后重名概率降到「同一秒批量创建」；不改 schema 判据（`name` 非空即手写）、不改优先级、仍展示期现算不落库。历史会话也会显示秒级后缀（名字来自 `created_at`，不是落库字符串）。勘误见 `docs/dev/plans/2026-10-16-session-title-backfill.md` §1.1；补 1 例「同分钟不同秒不重名」单测 |
+
+**验证**：`tsc -b --force` 无错；`pnpm test` 全量通过（新增 SessionRow 2 例、GitPanel.commit 2 例、sessionDisplayName 1 例；CreateSessionModal 的「终端」断言随文案 i18n 改为按 `i18n.t` 取值）。实机 1440×900：侧栏 ACP 行徽标 `A`、静止状态点隐藏、行内代码底色与 CJK 字体栈生效、新建会话弹窗英文文案完整。

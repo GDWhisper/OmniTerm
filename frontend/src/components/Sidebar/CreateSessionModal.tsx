@@ -4,6 +4,7 @@ import { api } from '../../api/client'
 import { useAppStore } from '../../stores/appStore'
 import { useToastStore } from '../../stores/toastStore'
 import { useAgentStore } from '../../stores/agentStore'
+import { sessionDisplayName } from '../../utils/sessionDisplayName'
 import { Modal } from '../Modal/Modal'
 import { PixelButton } from '../PixelUI/PixelButton'
 import { AgentPicker } from '../AgentPicker/AgentPicker'
@@ -148,7 +149,11 @@ export function CreateSessionModal(props: {
       if (category === 'acp') setLastAcpAgentId(acpAgentId!)
       else if (engineChoice) setDefaultTerminalEngine(engineChoice)
       activateSession(newSession.id, { switchTab: true })
-      addToast('success', t('sidebar.sessionCreated', { name: sessName.trim() || t('sidebar.unnamed') }) ?? 'Session created')
+      // toast 用与侧栏一致的显示名：用户没填名时，会话的真实名是 tmux/pty 名或
+      // `agent_title`，不是「未命名」——两处不一致会让用户找不到刚建的会话。
+      addToast('success', t('sidebar.sessionCreated', {
+        name: sessionDisplayName(newSession, agents, t('sidebar.unnamed')),
+      }))
       handleClose()
     } catch {
       // api client already shows error toast
@@ -229,13 +234,15 @@ export function CreateSessionModal(props: {
                     className="block text-xs font-medium truncate"
                     style={{ color: 'var(--text-primary)' }}
                   >
-                    终端
+                    {t('sidebar.sessionTypeTerminalLabel')}
                   </span>
                   <span
                     className="block text-[10px] truncate"
                     style={{ color: 'var(--text-secondary)', fontFamily: READER_FONT }}
                   >
-                    命令行终端 · {terminalEngineLabel(terminalEngine, t)}
+                    {t('sidebar.sessionTypeTerminalHint', {
+                      engine: terminalEngineLabel(terminalEngine, t),
+                    })}
                   </span>
                 </div>
               </div>
@@ -256,7 +263,7 @@ export function CreateSessionModal(props: {
                     className="block text-[10px] truncate"
                     style={{ color: 'var(--text-secondary)', fontFamily: READER_FONT }}
                   >
-                    ACP 协议 AI 会话
+                    {t('sidebar.sessionTypeAcpHint')}
                   </span>
                 </div>
               </div>
@@ -268,7 +275,7 @@ export function CreateSessionModal(props: {
         {category === 'terminal' && (
           <div>
                 <label className="block text-xs font-medium mb-2" style={{ color: 'var(--text-muted)' }}>
-                  引擎
+                  {t('sidebar.sessionTypeEngineLabel')}
                 </label>
                 <div className="flex gap-2">
                   {/* Tmux 引擎卡 —— 稳定实现放首位；PTY 仍在 beta，排后 */}

@@ -76,7 +76,7 @@ describe('CreateSessionModal', () => {
 
   it('renders both session type options (Terminal and ACP) on initial load', () => {
     renderModal()
-    expect(document.body.textContent).toContain('终端')
+    expect(document.body.textContent).toContain(i18n.t('sidebar.sessionTypeTerminalLabel'))
     expect(document.body.textContent).toContain('ACP')
   })
 
@@ -99,7 +99,9 @@ describe('CreateSessionModal', () => {
   it('shows pty and tmux engine options and the BETA badge on pty after expanding', () => {
     renderModal()
     const terminalCard = Array.from(document.body.querySelectorAll('button')).find(
-      (b) => b.textContent?.includes('终端') && !b.textContent!.includes('ACP'),
+      (b) =>
+        b.textContent?.includes(i18n.t('sidebar.sessionTypeTerminalLabel')) &&
+        !b.textContent!.includes('ACP'),
     )
     expect(terminalCard).toBeTruthy()
     act(() => terminalCard!.click())

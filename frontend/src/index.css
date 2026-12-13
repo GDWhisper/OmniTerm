@@ -124,7 +124,9 @@
   /* ── Font stack (single source of truth for CSS, mirrors READER_FONT in
      utils/fonts.ts). JS uses the READER_FONT constant; CSS uses this var
      (directly or via the .font-reader class). Keep in sync with fonts.ts. */
-  --reader-font: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', ui-monospace, monospace;
+  /* CJK 等宽字体排在 monospace 之前：JetBrains Mono 没有「。」等全角标点的
+     正确字形，回退到通用 monospace 时会渲染成居中小圆点（走查 U18）。 */
+  --reader-font: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'Noto Sans Mono CJK SC', 'Sarasa Mono SC', 'Source Han Mono SC', ui-monospace, monospace;
   --logo-font: 'Press Start 2P', 'VT323', monospace;
   /* Pixel font is a BETA opt-in (Settings → Appearance). --pixel-font-static
      is always pixel (top bar row: logo version + panel title bars); everything
@@ -147,7 +149,7 @@
   --bg-base: #F5ECD8;
   --bg-elevated: #EBE0C4;
   --bg-surface: #F0E1B0;
-  --bg-code-inline: #E4D199; /* 行内代码底：比气泡 surface 更暗一档，避免撞色泛白 */
+  --bg-code-inline: #EADFC4; /* 行内代码底：只比 surface 略深，避免看起来像被选中 */
   --border-subtle: #D4C4A0;
   --border-strong: #3A2E1F;
   --text-primary: #3A2E1F;
@@ -4032,6 +4034,23 @@ select optgroup option {
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-base);
   flex-shrink: 0;
+}
+/* 工作区干净时的折叠条（U19）：只占一行，不吞掉面板 1/4 高度 */
+.git-clean-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+  flex-shrink: 0;
+}
+.git-clean-label {
+  font-family: var(--reader-font);
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
 }
 .git-commit-input {
   resize: none;

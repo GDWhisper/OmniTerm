@@ -78,15 +78,22 @@ describe('sessionDisplayName', () => {
 })
 
 describe('defaultSessionName', () => {
-  it('形态是 ${agent}_${MMdd-HHmm}（本地时间，与历史 CreateSessionModal 逐字一致）', () => {
-    // 2026-10-14T11:45:32Z 在 UTC+8 下是 19:45；在 UTC 下是 11:45。这里只断言
-    // 形态与自洽性（月份补零、分隔符），具体数值随时区而变是预期行为。
+  it('形态是 ${agent}_${MMdd-HHmmss}（本地时间，秒级避免同分钟重名）', () => {
+    // 2026-10-14T11:45:32Z：具体数值随时区而变，这里只断言形态与自洽性。
     const d = new Date(CREATED_AT)
     const expected = `${agents[0].display_name}_${String(d.getMonth() + 1).padStart(2, '0')}${String(
       d.getDate(),
-    ).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`
+    ).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}${String(
+      d.getSeconds(),
+    ).padStart(2, '0')}`
     expect(defaultSessionName(agents[0], CREATED_AT)).toBe(expected)
-    expect(defaultSessionName(agents[0], CREATED_AT)).toMatch(/^CodeBuddy_\d{4}-\d{4}$/)
+    expect(defaultSessionName(agents[0], CREATED_AT)).toMatch(/^CodeBuddy_\d{4}-\d{6}$/)
+  })
+
+  it('distinguishes two sessions created in the same minute', () => {
+    const a = defaultSessionName(agents[0], '2026-08-29T00:27:10.000Z')
+    const b = defaultSessionName(agents[0], '2026-08-29T00:27:50.000Z')
+    expect(a).not.toBe(b)
   })
 
   it('缺 agent 或 created_at 时返回空串（让调用方走下一级兜底）', () => {

@@ -13,4 +13,5 @@
  *  locally with no remote dependency. Kept as a JS constant because consumers
  *  like xterm.js need a resolved font string, not a CSS var. Keep in sync with
  *  the `--reader-font` CSS variable and the `.font-reader` rule in index.css. */
-export const READER_FONT = "'JetBrains Mono', 'Fira Code', 'Cascadia Code', ui-monospace, monospace"
+export const READER_FONT =
+  "'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'Noto Sans Mono CJK SC', 'Sarasa Mono SC', 'Source Han Mono SC', ui-monospace, monospace"

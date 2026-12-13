@@ -81,6 +81,9 @@ export function GitPanel({ visible }: GitPanelProps) {
   const [view, setView] = useState<'changes' | 'history'>('changes')
   const [message, setMessage] = useState('')
   const [amend, setAmend] = useState(false)
+  // 工作区干净时把提交区折叠成一行（U19）：无变更时那 1/4 面板高的输入框
+  // 只有一行「干净」可读。手动展开后保持打开（amend 等场景需要空提交区）。
+  const [commitBoxOpen, setCommitBoxOpen] = useState(false)
   const [branchMenuOpen, setBranchMenuOpen] = useState(false)
   const [newBranchName, setNewBranchName] = useState('')
   const [renameTarget, setRenameTarget] = useState<GitBranch | null>(null)
@@ -354,6 +357,8 @@ export function GitPanel({ visible }: GitPanelProps) {
   // Amend may rewrite only the message (no staged files required); a plain
   // commit still needs both a message and something staged.
   const canCommit = !mutating && (amend || (message.trim().length > 0 && stagedEntries.length > 0))
+  const hasWorkingTreeChanges = stagedEntries.length > 0 || unstagedEntries.length > 0
+  const showCommitBox = hasWorkingTreeChanges || commitBoxOpen
 
   const canGenerate = !mutating && !generating && aiCommitReady && stagedEntries.length > 0
 
@@ -827,7 +832,8 @@ export function GitPanel({ visible }: GitPanelProps) {
             )}
           </OverlayScroll>
 
-          {/* ── Bottom-fixed commit box ── */}
+          {/* ── Bottom-fixed commit box（干净时折叠为一行） ── */}
+          {showCommitBox ? (
           <div className="git-commit-box">
             <textarea
               className="git-commit-input overlay-scroll-content"
@@ -888,6 +894,14 @@ export function GitPanel({ visible }: GitPanelProps) {
               </button>
             </div>
           </div>
+          ) : (
+            <div className="git-clean-bar">
+              <span className="git-clean-label">✓ {t('git.treeClean')}</span>
+              <button className="git-btn" onClick={() => setCommitBoxOpen(true)}>
+                {t('git.showCommitBox')}
+              </button>
+            </div>
+          )}
         </>
         )
       ) : (

@@ -811,7 +811,7 @@ agent 不支持）不依赖活连接即可单测；第二段端点的前置错�
 
 ### agent 侧会话标题回填（`agent_title`）
 
-会话显示名的三级优先级：**`name`（用户手写）→ `agent_title`（agent 侧标题快照）→ `${agent}_${MMdd-HHmm}`（宿主默认名，前端展示期派生）**。设计与多实现实测见 `docs/dev/plans/2026-10-16-session-title-backfill.md`。
+会话显示名的三级优先级：**`name`（用户手写）→ `agent_title`（agent 侧标题快照）→ `${agent}_${MMdd-HHmmss}`（宿主默认名，前端展示期派生）**。设计与多实现实测见 `docs/dev/plans/2026-10-16-session-title-backfill.md`。
 
 **为什么 `name` 非空即「用户手写过」**：create 路径不再生成默认名落库（默认名改由前端 `utils/sessionDisplayName.ts` 用 `agent_id` + `created_at` 现算），`PATCH /sessions/{id}` 写非空值即命名。故「用户命名不被 agent 自动标题覆盖」是 **schema 级不变式**，不依赖任何可能与现实漂移的 provenance 标记列。**不要**改成「后端重算默认名再比对」——前端用本地时间生成默认名、后端 `created_at` 是 UTC，重算永不相等，回填会永不触发且不报错。
 

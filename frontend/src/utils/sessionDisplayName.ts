@@ -5,7 +5,7 @@
  *
  *   ① `name`        用户手写名。非空即「用户命名过」，**永不被 agent 侧标题覆盖**
  *   ② `agent_title` agent 侧标题快照（live `session_info_update` / `session/list`）
- *   ③ 宿主默认名    `${agent 显示名}_${MMdd-HHmm}`，由 agent_id + created_at 现算
+ *   ③ 宿主默认名    `${agent 显示名}_${MMdd-HHmmss}`，由 agent_id + created_at 现算
  *   ④ `未命名`      tmux/pty 等无 agent 的会话
  *
  * ③ 为什么不在库里而在这里现算：默认名的生成口径是**浏览器本地时间**
@@ -36,10 +36,13 @@ export interface SessionAgentInfo {
 }
 
 /**
- * 宿主默认名：`${agent 显示名}_${MMdd-HHmm}`（本地时间）。
+ * 宿主默认名：`${agent 显示名}_${MMdd-HHmmss}`（本地时间，精确到秒）。
  *
- * 与历史 `CreateSessionModal` 的生成逻辑逐字一致（月/日/时/分各补零到 2 位），
- * 只是把输入从「创建那一刻」换成「行的 created_at」——两者是同一個时刻。
+ * 2026-12-13 由 `MMdd-HHmm` 加秒（U20）：同一分钟内创建多个同 agent 会话时，
+ * 分钟级默认名会得到完全相同的字符串（实测三个 `Pi ACP_0829-0027`），侧栏
+ * 无法区分。秒级精度把重名概率降到「同一秒批量创建」，且不改变任何 schema
+ * 判据（`name` 非空即手写）——默认名仍只在展示期现算、不落库。
+ * 格式来源（月/日/时/分/秒各补零到 2 位）沿用旧 `CreateSessionModal` 生成器。
  * `created_at` 解析失败时退化为空串，由调用方走最后的兜底。
  */
 export function defaultSessionName(
@@ -53,7 +56,8 @@ export function defaultSessionName(
   const dd = String(d.getDate()).padStart(2, '0')
   const hh = String(d.getHours()).padStart(2, '0')
   const mi = String(d.getMinutes()).padStart(2, '0')
-  return `${agent.display_name}_${mm}${dd}-${hh}${mi}`
+  const ss = String(d.getSeconds()).padStart(2, '0')
+  return `${agent.display_name}_${mm}${dd}-${hh}${mi}${ss}`
 }
 
 /**

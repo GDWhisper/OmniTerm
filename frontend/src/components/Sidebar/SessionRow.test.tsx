@@ -318,4 +318,30 @@ describe('SessionRow 交互', () => {
     expect(row.style.getPropertyValue('--session-action-count')).toBe('1')
     expect(row.querySelectorAll('.session-actions .row-action')).toHaveLength(1)
   })
+
+  it('ACP 会话徽标是 A，终端会话是 >_（U17）', () => {
+    const acp = renderRow(baseProps({ session: makeSession({ runtime_kind: 'acp' }) }))
+    expect(acp.querySelector('.status-badge-3d')?.textContent).toBe('A')
+
+    const tmux = renderRow(baseProps({ session: makeSession({ runtime_kind: 'tmux' }) }))
+    expect(tmux.querySelector('.status-badge-3d')?.textContent).toBe('>_')
+
+    const pty = renderRow(baseProps({ session: makeSession({ runtime_kind: 'pty' }) }))
+    expect(pty.querySelector('.status-badge-3d')?.textContent).toBe('>_')
+  })
+
+  it('静止会话不画灰色状态点（只留占位，避免像未勾选的 checkbox）', () => {
+    const row = renderRow(baseProps({ activity: undefined, attnReason: undefined }))
+    const dot = Array.from(row.children).find(
+      (c): c is HTMLDivElement => c instanceof HTMLDivElement && c.style.width === '6px',
+    )
+    expect(dot).toBeTruthy()
+    expect(dot!.style.visibility).toBe('hidden')
+
+    const running = renderRow(baseProps({ activity: 'running' }))
+    const runningDot = Array.from(running.children).find(
+      (c): c is HTMLDivElement => c instanceof HTMLDivElement && c.style.width === '6px',
+    )
+    expect(runningDot!.style.visibility).toBe('visible')
+  })
 })
