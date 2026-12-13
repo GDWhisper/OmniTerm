@@ -323,7 +323,17 @@
 - **长按后补发 click 必须抑制**：浏览器在 touchend 后向 touchstart 目标补发一次
   click，带 onClick 的行会因此误触发（ChatMessage 的长按先例没有 onClick，未覆盖
   此坑）。用时间戳抑制（`Date.now() - longPressAtRef < 700`），不要用布尔标志——
-  未补发的分支会把下一次正常点击吞掉。
+  未补发的分支会把下一次正常点击吞掉。**记的必须是「长按触发时刻」而不是
+  touchstart 时刻**：按住超过抑制窗口再松手很常见，从 touchstart 起算会漏判。
+  - 第二实例 `FileManager`（文件表行）因 `react-hooks/purity` 判 `Date.now()` 为
+    渲染期副作用，改用事件时间戳换算触发时刻：`touchstart.timeStamp + longPressMs`
+    （`useLongPress` 的定时器自 touchstart 起算），与后续 click 的 `timeStamp`
+    同一时间轴。`click` 与 `dblclick` 都要过这道闸。
+  - 文件表的长按还必须与 `useFileDrag` 的**触摸长按起拖（300ms）互斥**：
+    `useLongPress({ disabled: isFileDragActive })` + 回调里再判一次，否则按在文件
+    图标上会「拖拽预览 + 菜单」同屏，松手可能把文件拖进目录。
+  - 菜单条目闭包持有打开时的路径：列表刷新（SSE / 手动）后要 `setRowMenu(null)`；
+    行内编辑进行中不弹菜单（菜单的「重命名」会重入编辑态）。
 - **菜单状态提升到列表容器**（Sidebar），菜单是**单实例 portal**（`.pixel-float` +
   全屏遮罩 + Esc + 视口 clamp）；行组件只上报 `(session, point)`。理由：菜单里的
   一级动作（进入批量选择并预选当前行）要改容器级状态，行内状态表达不了。
@@ -880,3 +890,33 @@ Section 拆分原则同构（2026-08-03 `Sidebar.tsx` 拆分确立，实施计�
 （`FilePreview.lightbox.test.tsx`：缩略图与浮层同一 URL、点击真的打开、✕/Esc
 真的关闭）。缩放行为靠真实浏览器手验（Playwright 实测：192px 图标 fit→`scale(4)`，
 3828px 截图封顶按 native×4，滚轮不滚动下层抽屉）。
+
+## 表格行内动作的零宽 sticky 悬浮（row-actions overlay）
+
+**适用场景**：表格每行有一组动作图标，但常驻一列会挤掉正文列；而「hover 才显示」
+又不肯让出列宽，于是不 hover 时整列空白。文件表（`FileManager`）是首个实例。
+
+**约定**：
+
+- **桌面 / 触屏二选一，判据只有一处**：`useHoverCapable()`
+  （`(hover: hover) and (pointer: fine)`）同时决定 `.fm-actions-overlay` 类与列宽
+  算式的 `actionsW`（桌面 0 / 触屏 `FM_COL.actions`）。**禁止**再用 `@media` 各判
+  一次——两处判据漂移会让「算式按 132 预算、渲染按 0 布局」错位。
+- **零宽 sticky 单元格**：桌面把该列 `<col>` 宽度设为 0、单元格 `width:0; min-width:0;
+  padding:0; overflow:visible`，保留 `position: sticky; right: 0`——不占布局宽度，
+  但横向滚动时仍钉在可视区右缘（X17 的「sticky 操作列兜住操作性」不丢）。图标组
+  `position: absolute; right: 0; top: 50%` 浮在行右缘，`tr:hover` /
+  `tr:focus-within` 显形。
+- **行高不变式必须同步**：图标组脱离文档流后行高不再由 24px 图标撑起，而虚拟滚动
+  的 spacer 按 `FM_ROW_HEIGHT`（`fileListWindow.ts`）算——必须显式锁行高
+  （`.fm-actions-overlay tbody tr { height: 24px }`），否则大目录会错位 / 露白。
+  改任一处都要同步另一处（index.css 行高注释 ↔ `FM_ROW_HEIGHT`）。
+- **触屏保持常驻列**：触屏没有 hover，悬浮等于不可达；文件行也没有长按菜单可兜底
+  （只有单击选中、双击进目录）。混合设备按主指针判定。
+- **悬浮底色跟行走**：hover 行是 `--accent-10`、选中行是 `--accent-14`（都半透明），
+  悬浮块用 `color-mix(in srgb, var(--accent) N%, var(--bg-base))` 换成等价不透明色，
+  否则既盖不住被遮住的列，又会在行上形成异色补丁。触屏 sticky 操作列在选中行上同理
+  要不透明（否则横向溢出时相邻列会从底下透出来）。
+- **入口必须是 `<button>`**：键盘可聚焦，`tr:focus-within` 才真的有意义；不可用入口
+  用 `span` + `role="img"` + `aria-label`（span 上的 `aria-label` 需要 role 才被读屏
+  采纳）。

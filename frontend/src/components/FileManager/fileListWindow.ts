@@ -9,6 +9,10 @@
 /**
  * 行高（px）：由 24px 动作图标决定（preflight 已清掉 td 默认 padding）。
  * 与 index.css 的文件表格行高同步，改动任一处都需同步另一处。
+ *
+ * 桌面悬浮模式（`.fm-actions-overlay`）下图标组是绝对定位、不再撑行高，
+ * 行高由 index.css 的 `tbody tr { height: 24px }` 显式锁住——两处必须一起改，
+ * 否则 >200 条目录的 spacer 高度会与真实行高错位。
  */
 export const FM_ROW_HEIGHT = 24
 

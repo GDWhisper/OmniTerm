@@ -940,13 +940,22 @@ body.fm-dragging * {
 
 /* ── Table rows ──
    行高 = 24px 动作图标（preflight 已清掉 td 默认 padding）；虚拟滚动常量
-   FM_ROW_HEIGHT（fileListWindow.ts）与此同步，改任一处须同步另一处。 */
+   FM_ROW_HEIGHT（fileListWindow.ts）与此同步，改任一处须同步另一处。
+   悬浮模式（.fm-actions-overlay）下图标组脱离文档流，行高改由
+   `.fm-table.fm-actions-overlay tbody tr { height: 24px }` 显式锁住。 */
 .fm-table tr:not(.fm-spacer-row):hover td {
   background: var(--accent-10);
 }
 
 .fm-tr-selected td {
   background: var(--accent-14) !important;
+}
+
+/* 选中行底色是半透明 --accent-14：sticky 操作列若同色，横向溢出时 mtime/size
+   会从操作列底下透出来——给操作列单独的不透明底色（悬浮模式零宽透明，不套用）。 */
+.fm-table:not(.fm-actions-overlay) .fm-tr-selected .fm-td-actions-cell {
+  background: var(--accent-14) !important;
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-base)) !important;
 }
 
 /* 目录浏览弹窗的截断提示（服务端过滤目录后套 MAX_LIST_ENTRIES） */
@@ -1121,6 +1130,11 @@ body.fm-dragging * {
    操作列变成**零宽 sticky** 单元格——不占布局宽度（名称列拿回全部），但仍钉在
    可视区右缘，横向滚动时动作不跑出屏幕；组内图标 hover / 键盘焦点进入该行时
    浮在行右缘。触屏不套用：没有 hover，隐藏即不可达。 */
+/* 图标组脱离文档流后行高不再由 24px 图标撑起——虚拟滚动常量 FM_ROW_HEIGHT=24
+   （fileListWindow.ts）按行高算 spacer，必须显式锁住，否则大目录会错位/露白。 */
+.fm-table.fm-actions-overlay tbody tr {
+  height: 24px;
+}
 .fm-table.fm-actions-overlay .fm-td-actions-cell {
   width: 0;
   min-width: 0;
@@ -1129,7 +1143,6 @@ body.fm-dragging * {
   background: transparent;
   overflow: visible;
 }
-.fm-table.fm-actions-overlay .fm-table-fit-th-actions,
 .fm-table.fm-actions-overlay .fm-th-actions {
   width: 0;
   min-width: 0;
@@ -1137,6 +1150,10 @@ body.fm-dragging * {
   overflow: hidden;
   border: none;
   color: transparent;
+}
+/* 悬浮层底色是 --bg-base（比 --text-faint 的 2.25:1 更需要提一档） */
+.fm-table.fm-actions-overlay .fm-act-icon {
+  color: var(--text-secondary);
 }
 .fm-table.fm-actions-overlay .fm-act-group {
   position: absolute;
@@ -1154,10 +1171,15 @@ body.fm-dragging * {
 .fm-table.fm-actions-overlay tbody tr:focus-within .fm-act-group {
   opacity: 1;
   pointer-events: auto;
+  /* 底色跟行走：hover 行是 --accent-10，选中行是 --accent-14（都半透明，
+     这里用 color-mix 换成等价的不透明色，遮住被盖住的 SIZE 列） */
+  background: var(--accent-10);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-base));
 }
-/* 选中行的悬浮底色跟行走（.fm-tr-selected td 用 --accent-14） */
-.fm-table.fm-actions-overlay .fm-tr-selected .fm-act-group {
-  background: var(--bg-surface);
+.fm-table.fm-actions-overlay .fm-tr-selected .fm-act-group,
+.fm-table.fm-actions-overlay .fm-tr-selected:hover .fm-act-group {
+  background: var(--accent-14);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-base));
 }
 
 /* 不可用入口（如超过 MAX_INLINE_EDIT_BYTES 的文件）：视觉退让 + 不吃点击，

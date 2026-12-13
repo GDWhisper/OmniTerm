@@ -179,6 +179,28 @@ describe('FileManager 行内动作与菜单', () => {
     expect(menuItems()).toEqual([])
   })
 
+  it('右键未选中的行先收敛选中（高亮与菜单作用对象一致）', async () => {
+    stubHoverCapable(false)
+    await mount(root)
+    expect(rows()[1].classList.contains('fm-tr-selected')).toBe(false)
+    await rightClick(rows()[1])
+    expect(rows()[1].classList.contains('fm-tr-selected')).toBe(true)
+    expect(rows()[0].classList.contains('fm-tr-selected')).toBe(false)
+  })
+
+  it('行内改名进行中时右键不弹菜单', async () => {
+    stubHoverCapable(false)
+    await mount(root)
+    await rightClick(rows()[0])
+    const rename = Array.from(document.body.querySelectorAll('.context-menu-item')).find((i) =>
+      i.textContent?.includes(i18n.t('fm.rename')),
+    ) as HTMLButtonElement
+    act(() => rename.click())
+    expect(document.body.querySelector('.fm-edit-input')).toBeTruthy()
+    await rightClick(rows()[1])
+    expect(menuItems()).toEqual([])
+  })
+
   it('删除项带 danger 样式', async () => {
     stubHoverCapable(false)
     await mount(root)

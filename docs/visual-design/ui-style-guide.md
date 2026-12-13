@@ -462,9 +462,11 @@ Rules:
 | 触屏（无 hover） | 常驻列 `132px` | 常驻——触屏没有 hover，隐藏即不可达 |
 
 - 判据只有一处：`useHoverCapable()` 决定 `.fm-actions-overlay` 类与列宽算式的 `actionsW`，**禁止**再用 `@media` 各判一次（漂移会让算式与渲染错位）。
-- 可点入口必须是 `<button>`（键盘可聚焦，`focus-within` 才有意义），focus-visible 外框用 `--accent-text`；不可用入口用 `span` + `aria-disabled`。
-- 右键（桌面）/ 长按 500ms（触屏）弹 `ContextMenu`（§6.3），条目与图标列同源；目录与超限文件不出「编辑」项。
-- 悬浮层 hover 色用 `--accent-text` / `--danger-text`，不要用 `--accent` / `--danger`（羊皮纸上 1.9–3.2:1，不过 AA）。
+- **行高必须显式锁住**：图标组脱离文档流后行高不再由 24px 图标撑起，而虚拟滚动 spacer 按 `FM_ROW_HEIGHT=24` 算 → `.fm-actions-overlay tbody tr { height: 24px }`，改行高须同步 `fileListWindow.ts`。
+- 可点入口必须是 `<button>`（键盘可聚焦，`focus-within` 才有意义），focus-visible 外框用 `--accent-text`；不可用入口用 `span` + `role="img"` + `aria-label`（span 上的 `aria-label` 需要 role 才被读屏采纳）。
+- 悬浮层静止态图标色用 `--text-secondary`（`--text-faint` 在 `--bg-base` 上仅 2.25:1），hover 色用 `--accent-text` / `--danger-text`，不要用 `--accent` / `--danger`（羊皮纸上 1.9–3.2:1，不过 AA）。
+- 悬浮块底色跟行走：hover 行 `--accent-10`、选中行 `--accent-14` 都是半透明，悬浮块用 `color-mix(in srgb, var(--accent) N%, var(--bg-base))` 换成等价不透明色；触屏 sticky 操作列在选中行上同理要不透明。
+- 右键（桌面）/ 长按 500ms（触屏）弹 `ContextMenu`（§6.3），条目与图标列同源；目录与超限文件不出「编辑」项；右键未选中的行先收敛选中，行内改名进行中不弹菜单。
 
 ### 6.3.1 锚定确认气泡（PopoverConfirm）
 

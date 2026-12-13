@@ -26,7 +26,7 @@ export const FM_COL = { mtime: 140, size: 100, actions: 132, minName: 140 } as c
  * 105.6 + 8 左内边距 + 1 左边框 = 114.6；表头 `Last Modified` + 排序箭头
  * （92.3 + 4 + 10 + 16 内边距 + 1 边框 ≈ 123.3）更宽，故取 124。
  * 下限之和（124+60+90=274）+ actions 132 + 边框 2 + 滚动条 8 = 416px
- * 为最小无溢出容器。
+ * 为最小无溢出容器；桌面悬浮模式（actionsW=0）下为 284px。
  */
 export const FM_COL_MIN = { mtime: 124, size: 60, name: 90 } as const
 

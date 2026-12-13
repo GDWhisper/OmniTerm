@@ -250,7 +250,7 @@
 | 面 | 行为 |
 |---|---|
 | 桌面（`hover: hover` + `pointer: fine`） | 操作列变成**零宽 sticky** 单元格：宽度全部让给名称列（实测 name 90→169px），图标组绝对定位浮在行右缘，`tr:hover` / `tr:focus-within` 显形；横向滚动时仍钉在可视区右缘（259px 面板下 scrollLeft 0 与 25 两端 grpRight 均为 1430） |
-| 触屏（无 hover） | 保持常驻操作列（132px、图标常驻）——触屏没有 hover，悬浮等于不可达；文件行也没有长按/右键菜单可兜底（只有单击选中、双击进目录）。混合设备（Surface / iPad 接触控板）按主指针判定，落到触屏分支，方向安全 |
+| 触屏（无 hover） | 保持常驻操作列（132px、图标常驻）——触屏没有 hover，悬浮等于不可达；文件行也没有长按/右键菜单可兜底（只有单击选中、双击进目录）。混合设备按**主指针**判定：主指针是鼠标 → 桌面分支（触屏仍有长按菜单兜底），主指针是触摸 → 触屏分支 |
 | 两端 | 右键（桌面）/ 长按 500ms（触屏）弹同一菜单：复制绝对路径 / 编辑内容 / 重命名 / 删除；目录与超限文件不出「编辑」项 |
 
 **实现要点**：
@@ -269,3 +269,24 @@
 - 长按手势未做单测（jsdom 无 `TouchEvent` 构造器），已实机验证（合成 touchstart + 900ms → 菜单出现）。
 
 **验证**：`tsc -b --force` 无错、`pnpm lint` 0 error；新增 `FileManager.rowActions.test.tsx` 6 例（button 化、触屏/桌面分流与 colgroup 宽度、右键文件行 4 项、目录行 3 项、菜单重命名进入编辑态、删除项 danger）+ `fileTableLayout` 2 例（`actionsW=0`）。实机 1440×900：静止无操作列、hover 悬浮、键盘焦点、右键菜单、259px 面板横向滚动两端贴右缘；390×844：常驻列 + 长按菜单。
+
+## 15. U14 修订的审核修正（2026-12-13，独立子代理首轮审查后）
+
+审查结论 **request changes**：3 条 major + 5 条 minor + 2 条 nit。逐条处理：
+
+| 级别 | 问题 | 处理 |
+|---|---|---|
+| major | 悬浮模式**行高塌陷**：图标组绝对定位后行高不再由 24px 图标撑起（实机量到 20px），而虚拟滚动 spacer 按 `FM_ROW_HEIGHT=24` 算 → 大目录错位 / 露白 | `.fm-actions-overlay tbody tr { height: 24px }` 显式锁行高；实机复测悬浮与触屏均为 24。同步 `fileListWindow.ts` 与 `index.css` 的行高注释（两处互指） |
+| major | 长按点击抑制窗口**从 touchstart 起算**：按住超过 ~700ms 再松手不再抑制，补发的 click 会误开抽屉 / 误进目录 | 改记「触发时刻」。本组件里 `Date.now()` 会被 `react-hooks/purity` 判为渲染期副作用，故用 `touchstart.timeStamp + ROW_LONG_PRESS_MS`（hook 定时器自 touchstart 起算）换算，与 click 的 `timeStamp` 同一时间轴；`click` 与 `dblclick` 都过闸。实机验证：长按弹菜单后补发的 click 不再导航（面包屑未变） |
+| major | 触屏长按与 `useFileDrag` 的 **300ms 触摸长按起拖**竞争：按在文件图标上会「拖拽预览 + 菜单」同屏，松手可能把文件拖进目录 | `useLongPress({ disabled: isFileDragActive })` + 回调内再判一次 |
+| minor | `startRename` 回退分支成死代码、键盘 `r` 分支复制粘贴 | 参数改必填；键盘分支改调 `startRename(path)` |
+| minor | 死选择器 `.fm-table-fit-th-actions` | 删除 |
+| minor | 悬浮块底色与行底色不一致；悬浮层 / 选中行上 `--text-faint` 对比度不足 | 底色改 `color-mix` 跟行走（hover 10% / 选中 14%，等价不透明色）；悬浮层静止图标色改 `--text-secondary`；触屏 sticky 操作列在选中行上补不透明底色 |
+| minor | 禁用入口的 `aria-label` / `aria-disabled` 在无 role 的 `span` 上无效 | 改 `role="img"` + `aria-label`（去掉无效的 `aria-disabled`） |
+| minor | 右键不改变选中态，菜单目标与高亮可能不一致 | 右键未选中的行先收敛选中；菜单条目不再各自 `setSelected` |
+| nit | 复制按钮 `title`（路径）与 `aria-label`（动作名）不一致 | `title` 改「动作名 + 换行 + 路径」 |
+| nit | 混合设备描述与判据语义不符 | 注释与文档改为「按主指针判定」 |
+
+另外采纳的建议：菜单在列表刷新后关闭（条目闭包持有旧路径）、行内改名进行中不弹菜单、`frontend-patterns` 补「菜单第二实例 + 零宽 sticky 悬浮」pattern、`ui-style-guide` §6.3.2 补行高锁与配色。
+
+**验证（修正后）**：`tsc -b --force` 无错、`pnpm lint` 0 error；`FileManager.rowActions` 扩到 8 例（新增「右键收敛选中」「编辑态不弹菜单」）。实机 1440×900：悬浮模式行高 24（修正前 20）、cols=[169,140,100,0]、hover 组底色 `color(srgb 0.899 0.898 0.862)`（不透明、跟行走）、图标色 `rgb(107,93,69)`、右键收敛选中且菜单 4 项；390×844：行高 24、常驻列、长按弹菜单后补发的 click 不再导航。
