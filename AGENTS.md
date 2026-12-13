@@ -39,6 +39,13 @@ cargo fmt --all && cargo clippy --quiet --workspace --all-targets -- -D warnings
 2. **CHANGELOG.md 只写实质性功能改动**：开发文档改动不写；反复修改未解决的 bug、中间调试状态、已回退的改动不写。
 3. **启动开发服务只走 `./dev.sh`**：开发构建（debug / `target/` 产物）默认连 `~/.omniterm/omniterm-dev.db`，release 正式安装默认连 `~/.omniterm/omniterm.db`。手动运行 release 二进制或跨 worktree 必须显式传 `--db`（路径见 `.env.local` 的 `BRANCH_BINARY_NAME`）。
 4. **查源码**：先 `codegraph sync`；不知道代码在哪用 `codegraph_explore`，已知符号/路径用 `rg -n` + `Read`，要影响面用 `codegraph_impact`；配置/文档等非索引文件直接 Read/Grep。
+5. **提交前独立审核 diff**（默认动作，不是可选加分项）：除下方「简单改动」豁免项外，每次提交前必须由**独立只读子代理**审核本次改动，并逐条处置审查结论——派发与回收口径见 `docs/workflows/subagent-code-review.md`（照该文的模板派发，不得裸派）。审查者不得是实现者本人，也不得复用实现者的会话/上下文（自评等于无审查）。
+   - **审查对象**：本次改动全量——`git diff HEAD` 加 `git status --porcelain -uall` 中 `^??` 行的未跟踪新文件（只审 `git diff` 会漏掉新增文件）。**默认逐提交审核**；仅当同一逻辑改动无法拆成独立成篇的提交（拆开后单个提交自检或测试必败）时，允许改为推送前对区间（`@{upstream}..HEAD`，未设 upstream 时用 `origin/dev..HEAD`）整体审核，并在区间**最后一个提交**的提交信息写「区间审核: <基点 SHA..HEAD>」，此时审查对象自然是区间 diff（不是空的 `git diff HEAD`）——除这两种情形外不得省略审核。amend / rebase / squash 改写了提交内容后，须对改写后的改动重新确认（不得只沿用改写前的结论）。merge / pull 带入的上游或他人改动不在本人审核范围。
+   - **可豁免（简单改动；判据：不改行为，且不必读其他文件即可判断对错）**：纯文案 / 翻译字符串（含中英双语 locale 同步）、注释与文档措辞、前端样式微调（单点 token 改色 / 间距 / 字号）、提交信息与格式化修正、`cargo fmt` / lint 自动修复、把同一规则的措辞同步到多个文档。走豁免的提交须在提交信息末尾的 trailer 段留**英文键**的 `Review-Exempt: <理由>`（`git interpret-trailers` 不识别中文键，实测 `--parse` 为空），否则按漏审处理。
+   - **不可豁免（即使看着小；与豁免清单冲突时以本清单为准）**：跨 ≥2 个模块的代码改动；新增或修改持久化写入 / 迁移 / schema；协议 / 帧 / 枚举变体；鉴权与外部输入处理；并发与进程生命周期；任何上限 / 容量 / 截断；同一问题修过两次仍未收敛的改动。
+   - **门槛**：blocker / major 未修复、或未获用户明示接受前不得提交；汇报保留 severity 与影响面，不得软化成「基本没问题」。豁免只免除「派发审查」，不免除文档索引的「命中即读」与 pre-commit 检查。
+   - **留痕**：逐提交审核的提交建议在 trailer 段留 `Reviewed-By: <审查者>`；没有留痕时，不得把「已经审过」当作合规依据（自述不算审查）。
+   - 当前无机器强制：pre-commit 只跑 fmt / clippy / tsc / lint / 测试，`scripts/hooks/commit-msg` 尚未校验审核留痕——漏审按违规处理，不因「CI 绿」免责。
 
 ## 工程准则
 
@@ -93,7 +100,7 @@ cargo fmt --all && cargo clippy --quiet --workspace --all-targets -- -D warnings
 | `docs/architecture/frontend-patterns.md` | 决定组件结构、复用已有前端架构模式时；**新加状态栏按钮 / sidebar 弹出面板前必读** | 新增前端架构模式 entry、记录已有约定 |
 | `docs/workflows/agent-edit-manual.md` | 接具体修改任务（加命令/改配置/修 bug/加翻译）时，搜目标组件列文件 | 新增「有特殊维护约定的组件」entry、记录修改路径 |
 | `docs/workflows/integration-checklist.md` | 集成新的 spawn 抽象（subprocess / container / FFI）**或**给已有枚举新增变体（`runtime_kind` / `agent_kind` / `project_type`）前**必读** | 新增踩坑案例 / 补检查项 |
-| `docs/workflows/subagent-code-review.md` | 用户要求「用子代理 / 子 agent 审查代码」「review 一下」「复查这段改动」，或实现完成后要一次独立于实现者的评审时**必读**——含可粘贴的审查提示词模板与项目专用审查清单（裸派子代理 = 漏检全部项目红线） | 新增审查维度、调整提示词模板或输出格式 |
+| `docs/workflows/subagent-code-review.md` | **提交前默认对本次改动做一次独立审核**（判据、豁免范围与门槛见 AGENTS.md「核心规则」中的「提交前独立审核 diff」条）、用户要求「用子代理 / 子 agent 审查代码」「review 一下」「复查这段改动」，或实现完成后要一次独立于实现者的评审时**必读**——含可粘贴的审查提示词模板与项目专用审查清单（裸派子代理 = 漏检全部项目红线） | 新增审查维度、调整提示词模板或输出格式 |
 | `docs/workflows/branch-workflows.md` | 执行 git 分支操作（merge、rebase、cherry-pick）、操作多 worktree、执行 sync-main.sh 同步 | 分支策略变更、新增分支类型、安全守则调整 |
 | `docs/workflows/worktree-setup.md` | 初始化开发环境、添加新 worktree、配置 remote | worktree 目录/用途变更、remote 地址变更、排除文件列表调整 |
 | `docs/workflows/release-guide.md` | 执行正式发布（同步 main、打 tag、推送公共仓、npm 发布） | 发布流程变更、CI 配置调整、sync-main.sh 黑名单调整 |
