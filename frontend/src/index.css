@@ -166,6 +166,8 @@
   --accent-10: rgba(88, 166, 255, 0.10);
   --accent-14: rgba(88, 166, 255, 0.14);
   --danger: #C85A3A;
+  /* 羊皮纸上的危险态文字：--danger 仅 3.2:1，文字用更深一档 */
+  --danger-text: #A0452B;
   --danger-12: rgba(200, 90, 58, 0.12);
   --success: #5A8F3A;
   --warning: #D4A05A;
@@ -215,6 +217,7 @@
   --accent-pink: #F778BA;
   /* danger — soft coral red */
   --danger: #FF7B72;
+  --danger-text: #FF7B72;
   --danger-12: rgba(255, 123, 114, 0.12);
   /* success — soft neon green */
   --success: #7EE787;
@@ -824,33 +827,13 @@ body.fm-dragging * {
 }
 
 .fm-th-sort:hover {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
-.fm-th-name {
-  min-width: 180px;
-  position: relative;
-}
-.fm-th-mtime {
-  width: 140px;
-  min-width: 80px;
-  position: relative;
-}
-.fm-th-size {
-  width: 100px;
-  min-width: 60px;
-  text-align: right !important;
-  position: relative;
-}
-/* 自适应模式（.fm-table-fit，见 fileTableLayout.ts）：列宽由 JS 精确分配，
-   th 的 min-width 下限须禁用，否则窄面板下会把列撑破、压缩失效（X17）。
-   列被压窄后内容可能超界（如窄 name 列里的长文件名），裁剪兜底，
-   防止压到相邻列（size 单元格同理——它没有 td 级 overflow 规则）。 */
-.fm-table-fit .fm-th-name,
-.fm-table-fit .fm-th-mtime,
-.fm-table-fit .fm-th-size {
-  min-width: 0;
-}
+/* 自适应模式（.fm-table-fit，见 fileTableLayout.ts）：列宽由 JS 精确分配。
+   列被压窄后内容可能超界（如窄 mtime 列里的时间戳、size 单元格），裁剪兜底，
+   防止压到相邻列。注意 `<th>` 本身不带 fm-th-* 类（列宽只由 colgroup 分配），
+   过去那套 `.fm-th-name/.fm-th-mtime/.fm-th-size` 选择器从未命中，已删除。 */
 .fm-table-fit th,
 .fm-table-fit .fm-td-size {
   overflow: hidden;
@@ -1071,12 +1054,6 @@ body.fm-dragging * {
 }
 
 /* ── Time cell ── */
-.fm-td-mtime {
-  color: var(--text-faint);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
 .fm-table td.fm-td-time {
   color: var(--text-faint);
   font-size: 11px;
@@ -1122,6 +1099,11 @@ body.fm-dragging * {
   .fm-act-icon {
     opacity: 0;
     pointer-events: none;
+  }
+  /* 不可用入口的基础规则在媒体块之后定义（同特异性会把 opacity 拉回 0.5），
+     这里用双类提高特异性，让它在未 hover 时也彻底隐藏。 */
+  .fm-act-icon.fm-act-icon-disabled {
+    opacity: 0;
   }
   .fm-table tbody tr:hover .fm-act-icon,
   .fm-table tbody tr:focus-within .fm-act-icon {
@@ -1566,7 +1548,7 @@ body.fm-dragging * {
 /* 新建会话弹窗的类型 / 引擎选项：全局硬角，键盘焦点必须有可见回执
    （旧实现 inline outline:none，键盘用户看不到焦点）。 */
 .session-kind-option:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-text);
   outline-offset: 2px;
 }
 
@@ -1933,7 +1915,8 @@ body.parchment-texture {
 
 /* 标题栏里的当前会话名（终端 / 聊天）：次要信息，reader 字体 + 单行省略。
    侧栏收起或滚走时，这里是确认「现在操作的是哪个会话」的唯一线索。
-   固定奶白色 + 透明度：标题栏底色是固定 wood，不随主题翻转。 */
+   奶白色 + 0.92 透明度：亮色标题栏底色是 wood-dark #8B5A2B（0.72 时仅
+   3.55:1，不过 AA；0.92 时约 5:1），暗色底 #2A2520 下更高。 */
 .panel-title-bar .title-bar-session-name {
   min-width: 0;
   max-width: 42%;
@@ -1944,7 +1927,7 @@ body.parchment-texture {
   font-size: 12px;
   letter-spacing: 0;
   text-transform: none;
-  color: rgba(250, 242, 222, 0.72);
+  color: rgba(250, 242, 222, 0.92);
 }
 
 /* ────────────────────────────────────────────────────────────────────
@@ -2001,7 +1984,12 @@ body.parchment-texture {
   font-family: var(--reader-font);
 }
 .settings-tabs {
-  width: 162px;
+  /* 176px = 162（最宽标签 + 内边距）+ 8（细滚动条）+ 余量。
+     经典滚动条（约 15px）在 150% 缩放 + 矮窗口下列高会溢出、出现纵向滚动，
+     若不留出滚动条宽度，NOTIFICATIONS 会被重新省略。scrollbar-width: thin
+     把占宽压到约 8px；scrollbar-gutter: stable 让是否出现滚动条都不改变内宽
+     （避免标签在滚动条出现时二次收缩）。 */
+  width: 176px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -2010,6 +1998,8 @@ body.parchment-texture {
   background: var(--bg-surface);
   border-right: 2px solid var(--wood-shadow, #3A2E1F);
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
 }
 .settings-tab {
   background: transparent;
@@ -2046,6 +2036,9 @@ body.parchment-texture {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  /* 极窄窗口 + 高缩放（如 800px 宽 @200%）时三段式按钮组可能比内容区宽；
+     允许横向滚动，至少保证内容可达，而不是被弹窗的 overflow:hidden 裁掉。 */
+  overflow-x: auto;
 }
 /* 语义分组 = 一张悬浮卡片。CATEGORIES 的 `groups` 决定哪些 section 同卡
    （见 Settings.tsx），渲染成 `.settings-card` 包裹层。视觉规格见
@@ -2547,6 +2540,16 @@ input[type="range"]:active::-webkit-slider-thumb {
    淡入淡出是模拟光线变化，离散步进会读成闪烁。与「回到底部」按钮共用淡出 token。 */
 .chat-last-prompt-card.is-scrolling {
   opacity: var(--chat-scroll-dim-opacity);
+}
+/* 移动端卡片为减少遮挡已压到 ~25px 高，低于 44px 触控目标；用伪元素把
+   命中区上下各扩 10px（视觉高度不变，命中区约 45px）。仅触屏启用——桌面
+   不扩，避免浮层拦掉正文的鼠标选区。 */
+@media (pointer: coarse) {
+  .chat-last-prompt-card::before {
+    content: '';
+    position: absolute;
+    inset: -10px 0;
+  }
 }
 
 /* 「回到底部」提示条（ChatView 消息区底部居中；其余视觉为 inline，本类只补与
@@ -3513,15 +3516,6 @@ select optgroup option {
   background: var(--accent-10);
   color: var(--accent-text-hover);
 }
-.git-branch-btn:active:not(:disabled) {
-  transform: translate(2px, 2px);
-  box-shadow: none;
-}
-.git-branch-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-  box-shadow: none;
-}
 .git-branch-glyph {
   flex-shrink: 0;
 }
@@ -3560,7 +3554,7 @@ select optgroup option {
 }
 .git-branch-item:hover:not(:disabled) {
   background: var(--accent-10);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .git-branch-item:disabled {
   opacity: 0.55;
@@ -3641,11 +3635,14 @@ select optgroup option {
   color: var(--accent-text);
   background: var(--accent-10);
 }
-.git-btn:active:not(:disabled) {
+/* 同一套像素按压语言：两个按钮只差边框粗细与配色，交互反馈共用一份实现。 */
+.git-btn:active:not(:disabled),
+.git-branch-btn:active:not(:disabled) {
   transform: translate(2px, 2px);
   box-shadow: none;
 }
-.git-btn:disabled {
+.git-btn:disabled,
+.git-branch-btn:disabled {
   opacity: 0.5;
   cursor: default;
   box-shadow: none;
@@ -3736,7 +3733,7 @@ select optgroup option {
 }
 .git-range-select:focus {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
   outline: none;
 }
 .git-range-select:disabled {
@@ -4098,7 +4095,7 @@ select optgroup option {
   background: transparent;
   border: 2px solid var(--accent);
   border-radius: 0;
-  color: var(--accent);
+  color: var(--accent-text);
   font-family: var(--pixel-font);
   font-size: 14px;
   letter-spacing: var(--pixel-tracking-md);
@@ -4108,7 +4105,7 @@ select optgroup option {
 }
 .git-commit-btn:hover:not(:disabled) {
   background: var(--accent-10);
-  color: var(--accent-bright);
+  color: var(--accent-text-hover);
   box-shadow: 3px 3px 0 var(--pixel-shadow);
 }
 .git-commit-btn:active:not(:disabled) {
@@ -4561,4 +4558,72 @@ select optgroup option {
   color: var(--accent);
   border-color: var(--accent);
   background: var(--accent-14);
+}
+
+/* ── 抽屉图片预览的居中大图浮层（FilePreview → ImageLightbox）─────────────
+   浮层本体与缩放交互来自 yet-another-react-lightbox，这里只做两件事：
+   把它的主题变量接到本应用的像素风上、把默认 ✕ 换成方框按钮。
+   变量清单见 node_modules/yet-another-react-lightbox/dist/styles.css。 */
+.fm-lightbox {
+  /* 高于 Modal（z-50），低于 Toast（z-60）：大图打开时提示仍可见 */
+  --yarl__portal_zindex: 55;
+  /* 底色由主题推导而非写死黑/白：深色主题近黑、浅色主题近白，
+     与 Modal 的 --modal-backdrop 同一语义但更不透明（图片对比度优先） */
+  --yarl__container_background_color: color-mix(in srgb, var(--bg-base) 94%, transparent);
+  --yarl__color_button: var(--text-primary);
+  --yarl__color_button_active: var(--accent);
+  --yarl__fade_animation_duration: 150ms;
+}
+
+.fm-lightbox__close {
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--reader-font);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.fm-lightbox__close:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-10);
+}
+
+.fm-lightbox__close:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 抽屉里可点开的缩略图：按钮只作点击靶，不引入任何盒子样式。
+   必须给按钮**确定尺寸**（100%/100%），否则 img 的 max-height:100% 会
+   因为父盒高度不定而按 none 处理，高图会撑出抽屉（CSS 百分比 max-height
+   在不定高包含块上不生效）。 */
+.fm-preview-image-btn {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  min-width: 0;
+  min-height: 0;
+  line-height: 0;
+  cursor: zoom-in;
+}
+
+.fm-preview-image-btn:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
 }

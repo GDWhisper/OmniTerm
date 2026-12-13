@@ -5,8 +5,8 @@ import { useGlobalShortcuts, isInputSurface } from './useGlobalShortcuts'
 import { useAppStore } from '../stores/appStore'
 
 /** 无 @testing-library/react（项目惯例），手动挂一个小 harness 让 hook 生效。 */
-function Harness({ onToggleHelp, blocked = false }: { onToggleHelp: () => void; blocked?: boolean }) {
-  useGlobalShortcuts({ onToggleHelp, blocked })
+function Harness({ onToggleHelp, helpOpen = false }: { onToggleHelp: () => void; helpOpen?: boolean }) {
+  useGlobalShortcuts({ onToggleHelp, helpOpen })
   return null
 }
 
@@ -109,15 +109,36 @@ describe('useGlobalShortcuts', () => {
     xterm.remove()
   })
 
-  it('toggles the help overlay on ? and skips it when another overlay is open', () => {
+  it('toggles the help overlay on ? and lets a second ? close it', () => {
     const onToggleHelp = vi.fn()
-    act(() => root.render(<Harness onToggleHelp={onToggleHelp} blocked />))
-    press({ key: '?' })
-    expect(onToggleHelp).not.toHaveBeenCalled()
-
     act(() => root.render(<Harness onToggleHelp={onToggleHelp} />))
     press({ key: '?' })
     expect(onToggleHelp).toHaveBeenCalledTimes(1)
+
+    // 帮助自身开着（helpOpen=true）时仍要能按 ? 关闭
+    act(() => root.render(<Harness onToggleHelp={onToggleHelp} helpOpen />))
+    press({ key: '?' })
+    expect(onToggleHelp).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not stack the help overlay on top of another modal', () => {
+    const onToggleHelp = vi.fn()
+    act(() => root.render(<Harness onToggleHelp={onToggleHelp} />))
+    const modal = document.createElement('div')
+    modal.className = 'fixed inset-0 z-50 flex'
+    document.body.appendChild(modal)
+    press({ key: '?' })
+    expect(onToggleHelp).not.toHaveBeenCalled()
+    modal.remove()
+  })
+
+  it('ignores auto-repeat and IME-composing keydowns', () => {
+    const toggle = vi.fn()
+    useAppStore.setState({ toggleSidebarCollapsed: toggle })
+    act(() => root.render(<Harness onToggleHelp={() => {}} />))
+    press({ key: 'b', ctrlKey: true, repeat: true })
+    press({ key: 'b', ctrlKey: true, isComposing: true })
+    expect(toggle).not.toHaveBeenCalled()
   })
 })
 

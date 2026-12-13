@@ -187,7 +187,7 @@ export function AgentHistory() {
           return (
             <div
               key={r.session_id}
-              onClick={() => local && activateSession(local.id)}
+              onClick={() => local && activateSession(local.id, { switchTab: true })}
               title={local ? t('agentHistory.managedHint') : r.cwd}
               className="px-3 py-2 transition-all"
               style={{

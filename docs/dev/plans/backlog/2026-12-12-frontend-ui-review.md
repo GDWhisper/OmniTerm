@@ -73,13 +73,16 @@
 |---|---|---|
 | U01 | en `sidebar.ageNow` `just now`→`now`；zh 已是「刚刚」不动；槽宽保留 44px | 实测 `now` 21.6px、`刚刚` 24px、最宽的 `11个月` 38.4px 均 < 44px，无需加宽槽（加宽会挤占标题宽度） |
 | U02 | `.logo-wordmark` 17→15px | 实测 `scrollWidth 139 = clientWidth 139`，1px 溢出消失；默认侧栏宽 256px 不动（272px 会让所有用户少 16px 主区） |
-| U03 | `.settings-tabs` 92→**162px**；弹窗高度 `33vh`→`min(560px, 60vh)`；弹窗宽度 `25vw`→`max(25vw, 480px)` | ① 162px 而非走查估的 ~150px：默认字体下 NOTIFICATIONS 只需 149.7px，但「外观 → PIXEL FONT BETA」开启后 Silkscreen 需 159.5px，152px 实测仍截断 5px；② 导航列加宽必然挤窄内容区（1440 下弹窗 25vw=360px，导航 162px 后内容区只剩 ~194px，而三段式按钮组需 234px，横向溢出从 5px 恶化到 65px），故同时给弹窗宽度加 480px 下限，使 1440 内容区回到 314px、1920 行为不变；宽度下限是**本地 px**（不除 uiZoom），否则高缩放时导航列照样吃光内容区 |
-| U04 | `FM_COL_MIN.mtime` 80→**116px**；收缩顺序 `size→mtime→name` 改为 `size→name→mtime` | 实测 td 文字 105.6px + 左内边距 8px + 左边框 1px = 114.6px，走查记的 114px 差 1px，取 116px；让 name 承担缺口后 1440 默认面板下 mtime=127px（不省略）、name=90px（触底）。**走查列出的 `.fm-th-mtime { min-width }` 是死规则**——`<th>` 实际不带 `fm-th-*` 类，列宽只由 `colgroup` 决定，故未改 CSS |
+| U03 | `.settings-tabs` 92→**176px**（2026-12-13 审核由 162 上调）；弹窗高度 `33vh`→`min(560px, 60vh)`；弹窗宽度 `25vw`→**`min(max(25vw, 480px), calc((100vw - 16px)/zoom))`** | ① 162px 只够无滚动条时的 Silkscreen `NOTIFICATIONS`（实测内容宽 139px vs 需 138.5px，仅 0.5px 余量）；150% 缩放 + 矮窗口下列高溢出会出现纵向滚动条，162px 会重新省略标签。176px = 162 + 细滚动条（`scrollbar-width: thin`）+ `scrollbar-gutter: stable` + 余量，实测 150%/像素字体下无截断；② 导航列加宽必然挤窄内容区（1440 下弹窗 25vw=360px，导航 176px 后内容区只剩 ~194px，而三段式按钮组需 234px），故同时给弹窗宽度加 480px 下限，1440 实测内容区 290px、无横向溢出，1920 行为不变；宽度下限是**本地 px**（不除 uiZoom）；③ 审核发现 480 本地 px 在 uiZoom 200% 下是 960 视觉 px，769–975px 桌面窗口会被推出视口，故加 `min(..., 视口宽 - 2×GAP)` 上限（800×600 @200% 实测弹窗 784px、right=792<800） |
+| U04 | `FM_COL_MIN.mtime` 80→**124px**（2026-12-13 审核由 116 上调）；收缩顺序 `size→mtime→name` 改为 `size→name→mtime` | td 文字 105.6px + 左内边距 8px + 左边框 1px = 114.6px；审核补测表头 `Last Modified` + 排序箭头 ≈ 123.3px，116px 下窄面板按 mtime 排序时表头仍裁 7px，故取 124px。让 name 承担缺口后 1440 默认面板下 mtime=127px（不省略）、name=90px（触底）。**走查列出的 `.fm-th-mtime { min-width }` 是死规则**——`<th>` 实际不带 `fm-th-*` 类，列宽只由 `colgroup` 决定，该规则已在审核修正中删除 |
 
-副作用（已接受，未纳入本轮）：
-- 1440×900 下弹窗由 360×297 变为 480×540，遮挡主区面积变大（占屏 25%→33%），换取内容区不横向滚动。
-- 150% 界面缩放下设置弹窗的横向定位仍按旧逻辑乘了一次 zoom（`left: pos.left` 在 zoom 容器内被二次放大），属既有偏差、本轮未改。
-- 移动端 popup 宽度沿用 `width: isMobile ? undefined` 的写法，实测宽度由内容撑开（390 视口下 460px），改动前后一致，本轮未触及。
+副作用与审核修正（2026-12-13 子代理复查后处理）：
+- 1440×900 下弹窗由 360×297 变为 480×540，占屏宽度 25%→33%（面积 8.25%→20%），换取内容区不横向滚动。
+- **已修**：150% 缩放下 `left/top/bottom/maxHeight` 都是视觉 px，写进 zoom 容器时必须除 `zoomRatio`，此前只有 `maxHeight` 除了、位置被二次放大。
+- **已修**：移动端 `width: isMobile ? undefined` 覆盖了分支内的 `calc(100vw / zoom)`，弹窗按内容撑开（390 视口下 460px）。现在移动端实测宽度=390，贴合视口。
+- **已修**：480px 下限在高缩放下会超出视口，宽度加 `min(..., 视口宽 - 2×GAP)` 上限；极窄窗口（800×600 @200%）内容区改为横向可滚动（`.settings-content { overflow-x: auto }`），宁可滚动也不裁内容。
+- `SettingsPopup` 宽度算式抽到 `Settings/settingsPopupGeometry.ts` 并有单测（1440/1920×100/150/200、800×200）。
+- 死 CSS 清理：`.fm-th-name/.fm-th-mtime/.fm-th-size/.fm-td-mtime` 从未命中（`<th>` 不带类、时间单元格是 `fm-td-time`），已删除并改写注释。
 
 ## 8. P1 审美实施记录（U05–U07，2026-12-13）
 
@@ -91,14 +94,14 @@
 
 **偏差与依据**：走查建议的 `#1F6FEB` 实测在 `--bg-elevated` 上仅 3.53:1，仍不过 AA，故取更深的 `#1355B8`（4.9:1 以上）。`--accent` 仍用于描边 / 填充 / 图标（如面包屑根按钮边框、GIT tab 下边线），只把**文字色**切到新 token；未做全局 `--accent` 语义替换，避免改变非文字元素的视觉重量。
 
-**边界**：U06 只覆盖走查证据点名的四处文字入口，聊天检索高亮（`.chat-search-mark`）、文件表排序表头 hover（`.fm-th-sort:hover`）等其它 accent 文字用法未在本轮统一；它们同属「羊皮纸上的强调文字」，后续触碰对应文件时按同一 token 处理。
+**边界**：U06 只覆盖走查证据点名的四处文字入口。2026-12-13 审核复查后，把同文件同面板剩余的文字色也一并收口：`.fm-th-sort:hover`、`.git-branch-item:hover`、`.git-commit-btn`（含 hover）、`.git-range-select:focus` 全部改用 `--accent-text` / `--accent-text-hover`（描边/背景仍为 `--accent`）。同批新增 `--danger-text`（亮色 `#A0452B`）用于项目卡路径「无效」态（原 `--danger` 仅 3.23:1），`.session-kind-option:focus-visible` 外框也改用 `--accent-text`（原 `--accent` 在羊皮纸上 1.92:1，低于非文本 3:1 审计阈值）。
 
 ## 9. P1 审美实施记录（U08–U10，2026-12-13）
 
 ### U08 硬角体系
 
-- **类名**：24 处 `rounded` / `rounded-md` / `rounded-lg` 改为 `rounded-none`（RightPanel、OpenTerminalDialog/ConfirmDialog、ArchivedSessionsSection、DuplicateProjectsDialog、DeleteWorktreeDialog、Sidebar、RepairPathDialog、CreateProjectModal、ExternalSessionsSection、AgentSettings）。
-- **inline 半径**：CreateSessionModal 4→0、MobileNav 20/8→0、AgentSettings 6→0、Terminal 重连按钮 6→0、MobileKeyBar 5→0、RepairPathDialog 5/4→0、CreateProjectModal 5/4→0、UpdateBadge 行内代码 2→0、AgentHistory 输入框 / 徽标 2→0、ExternalSessions 徽标 4→0、GitDrawer 关闭按钮 5→0。
+- **类名**：26 处 `rounded` / `rounded-md` / `rounded-lg` 改为 `rounded-none`（RightPanel、OpenTerminalDialog/ConfirmDialog、ArchivedSessionsSection、DuplicateProjectsDialog、DeleteWorktreeDialog、Sidebar、RepairPathDialog、CreateProjectModal、ExternalSessionsSection、AgentSettings）。
+- **inline 半径**（十余处，按文件重列）：CreateSessionModal 4→0、MobileNav 20/8→0、AgentSettings 6→0、Terminal 重连按钮 6→0、MobileKeyBar 5→0、RepairPathDialog 5/4→0、CreateProjectModal 5/4→0、UpdateBadge 行内代码 2→0、AgentHistory 输入框 / 徽标 2→0、ExternalSessions 徽标 4→0、GitDrawer 关闭按钮 5→0。
 - **保留的例外**：浮层外壳 2px（`Modal` / `SettingsPopup` / `AgentHistoryPopup` / `ChatAttachDrawer` / `UpdateBadge` 弹层 / `TmuxCheatsheetPopup`）、FileEditor 滚动条拇指 2px、状态圆点 `50%`（`Settings` / `ExternalSessionsSection` 的活动点）。
 - **focus-visible**：`CreateSessionModal` 的类型 / 引擎选项原有 inline `outline: none`，键盘用户无焦点回执；改为 `.session-kind-option` 类 + `:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }`（实测 Tab 到选项时 `outline: solid 2px rgb(88,166,255)`）。
 
@@ -108,9 +111,9 @@
 
 ### U10 标题栏会话名
 
-- `.title-bar-session-name`：reader 12px、奶白 72%、`max-width: 42%`、单行 ellipsis、`text-transform: none`，完整名放 `title` 属性。
-- Terminal 从 `activeExternalSession` / `findSessionById` / archived 兜底取名，选择器只返回字符串（轮询不触发重渲染）；ChatView 用已有 `activeSession.name`。
-- 新增 `ChatView.titlebar.test.tsx`（`ChatView.testUtils` 的夹具补 `name: 'demo-session'`）钉住名称与 `title` 属性。
+- `.title-bar-session-name`：reader 12px、奶白 **0.92**（审核修正，0.72 仅 3.55:1；实测 4.72:1 / AA）、`max-width: 42%`、单行 ellipsis、`text-transform: none`，完整名放 `title` 属性。
+- 名称走 `utils/sessionDisplayName` **单一真源**（`name → agent_title → 宿主默认名 → 未命名`）：Terminal 从 `activeExternalSession` / `findSessionById` / archived 兜底取会话记录后调 `sessionDisplayName`，选择器返回字符串（轮询不触发重渲染）；ChatView 复用已有 `activeSession` + `agents` + `sessionDisplayNameOf`。审核发现原实现直接读 `.name`，未手写名的会话（新建 ACP、FileManager 开终端）标题栏会空白。
+- `ChatView.titlebar.test.tsx` 由 1 例扩到 3 例：有 `name`、仅 `agent_title`、两者都缺（显示「未命名」兜底），钉住名称与 `title` 属性。
 
 **验证**：`tsc -b` 无错、`pnpm lint` 0 error、前端 1566 个测试通过；实机 1440×900 与 390×844 抽查：GIT 按钮硬投影 / 半径 0、移动底栏 nav 与按钮半径 0、新建会话弹窗无任何非零圆角、Tab 焦点框可见、聊天标题栏显示会话名。
 
@@ -155,3 +158,17 @@
 ### 验证
 
 `tsc -b --force` 无错、`pnpm lint` 0 error、前端全量测试通过（新增 `useGlobalShortcuts.test.tsx` 7 例、`MobileNav.test.tsx` 3 例、`appStore.test.ts` 补 3 例）。
+
+### 审核修正（2026-12-13 子代理复查后）
+
+- **会话顺序口径**：`orderedSessionIds` 原先按 `projects.flatMap(sessions)`，与侧栏「项目 → worktree → 会话」的实际渲染顺序不同（多 worktree 项目会跳过视觉相邻行）。改为按 `worktrees` 分组并复用 `sessionsForWorktree`（主 worktree 的孤儿会话追加末尾），签名变为 `(projects, worktrees, sessions)`；补 3 例单测（多 worktree + 孤儿、worktree 未加载回退、跨项目拼接）。
+- **U11 范围收窄**：`activateSession` 新增 `{ switchTab?: boolean }`，只有点击入口（会话行 / 归档 / Agent 历史 / 新建会话 / 文件面板开终端）显式传 `true`；状态栏滑动不传，保持当前面板（在 files 面板对比两个会话文件时不会被拉走）。移动端归档会话仍只写内存 + tab 偏好，不写 `omniterm_active_session` / `workspaceSessionMemory`。
+- **U15 补齐归档路径**：`MobileNav` 的 ACP 判定与 `SessionView` 同口径，`findSessionById(sessions) ?? archivedSessions.find(...)`；查看归档 ACP 会话时中间 tab 不再退回 Terminal。补归档用例。
+- **U15 无障碍完整化**：三个面板加 `role="tabpanel"` + `id` + `aria-labelledby`，tab 加 `id` + `aria-controls`（原先只有 `role=tab` + `aria-selected`，没有对应 tabpanel）。
+- **U13 叠层与按键健壮性**：`blocked`（只覆盖三个已知浮层）改为检测任意 `Modal` 根节点（`.fixed.inset-0.z-50`）——确认框/编辑框打开时不再叠帮助层；`helpOpen` 单独传入以允许再按 `?` 关闭。入口忽略 `e.repeat` 与 `e.isComposing`；反引号增加 `e.key` 兜底（AZERTY 等布局）。
+- **U13 数据/渲染分离**：键位清单抽到 `ShortcutsHelp/data.ts`，组件只 map（新增快捷键改 data.ts + hook + 两份 locale）。
+- **U14 级联修复**：`.fm-act-icon-disabled` 的基础规则在媒体块之后、同特异性会把 `opacity` 拉回 0.5，导致超限文件的禁用编辑图标在桌面常驻。媒体块内改用 `.fm-act-icon.fm-act-icon-disabled`（双类）压回 0，hover 行时仍按既有规则恢复 0.5。
+- **U12 触控目标**：卡片视觉高度 25px 低于 44px 触控目标。`@media (pointer: coarse)` 下用 `::before` 把命中区上下各扩 10px（视觉不变、命中区约 45px），桌面不扩以免拦掉正文选区。
+- **文档**：本文件 §7/§8/§9 的数据与计数修正见各节；`frontend-patterns` 的快捷键条目补 `select`、worktree 顺序、Modal 探测、平台差异；弹窗模板补 `480 * zoomRatio`、deps `[zoomRatio]`、`left/top/bottom` 除 zoom、移动端不要用 `undefined` 覆盖宽度；`frontend.md` 目录树补 `useGlobalShortcuts` 与 `ShortcutsHelp/`；`ui-style-guide` 更新 176px / 0.92 / 0.5px 字距 / 硬角例外。
+
+**验证（复查后）**：`tsc -b --force` 无错；前端全量 1597 个测试通过（新增 `settingsPopupGeometry.test.ts`、`sessionNav` 补 3 例、`MobileNav` 补 3 例、`useGlobalShortcuts` 补 2 例、`ChatView.titlebar` 补 2 例）。实机 1440×900 @100%（弹窗 480×540、导航 176 无截断、内容区 290 无溢出）、1440×900 @150% + 像素字体（导航 176 无截断、无纵向滚动）、800×600 @200%（弹窗 784、right 792 < 800）、390×844（弹窗宽 390）、标题栏名称 0.92 / 4.72:1。

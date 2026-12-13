@@ -52,7 +52,7 @@ Prefix each entry with the area it affects:
 ### Added
 
 - [frontend] 会话右键 / 长按菜单新增「复制会话 ID」：复制 `sessions.id`（落库主键），便于按会话定位聊天记录与 `chat_messages.session_id`，以及排查问题 / 上报 bug；复制成功 / 失败各一条 toast（`frontend/src/components/Sidebar/SessionContextMenu.tsx`、`frontend/src/components/Sidebar/Sidebar.tsx`） (2026-12-12 18:46)
-- [frontend] 应用级快捷键：Ctrl/Cmd+B 开关侧栏、Ctrl/Cmd+` 开关右侧面板、Alt+↑/↓ 切换上/下一个会话、「?」打开快捷键帮助浮层；在输入框与终端内一律让位（Ctrl+B 属 tmux prefix，不能被抢）（`frontend/src/hooks/useGlobalShortcuts.ts`、`frontend/src/components/ShortcutsHelp/ShortcutsHelpPopup.tsx`） (2026-12-12 20:10)
+- [frontend] 应用级快捷键：Ctrl/Cmd+B 开关侧栏、Ctrl/Cmd+` 开关右侧面板、Alt+↑/↓ 按侧栏顺序切换会话、「?」打开快捷键帮助浮层（其它 Modal 打开时不叠层）；在输入框/终端内一律让位（Ctrl+B 属 tmux prefix），长按与 IME 合成不重复触发（`frontend/src/hooks/useGlobalShortcuts.ts`、`frontend/src/components/ShortcutsHelp/ShortcutsHelpPopup.tsx`） (2026-12-12 20:10)
 
 ### Refactored
 
@@ -61,11 +61,11 @@ Prefix each entry with the area it affects:
 
 ### Changed
 
-- [frontend] 移动端点会话行即切到内容面板（ACP 显示聊天、tmux 显示终端），不再需要再点一次底部 tab；归档会话查看同样生效，桌面无 tab 条不受影响 (`frontend/src/stores/appStore.ts`) (2026-12-12 20:10)
+- [frontend] 移动端点会话行即切到内容面板（ACP 显示聊天、tmux 显示终端），不再需要再点一次底部 tab；归档会话查看同样生效。只有点击入口切换面板，状态栏滑动仍保持当前面板 (`frontend/src/stores/appStore.ts`) (2026-12-12 20:10)
 - [frontend] 移动端「上次输入」悬浮卡收成紧凑单行标签（贴顶 6px、内边距与字号降一档），高度 34→25px，减少对正文首行的遮挡；跳转定位用同一组常量 (`frontend/src/components/Chat/ChatView.tsx`) (2026-12-12 20:10)
-- [frontend] 文件表行内动作（复制路径 / 编辑 / 重命名 / 删除）在桌面默认隐藏，hover 或键盘焦点进入该行才显示，触屏保持常驻；隐藏时同步禁用点击，避免误触隐形按钮 (`frontend/src/index.css`) (2026-12-12 20:10)
-- [frontend] 移动端底部中间 tab 在 ACP 会话下改为聊天（对话气泡图标 + `Chat` 名称），tmux 会话仍为终端；tab 条补 `role="tablist"` / `aria-selected` 无障碍语义 (`frontend/src/components/Layout/MobileNav.tsx`、`frontend/src/components/Icons/MobileIcons.tsx`) (2026-12-12 20:10)
-- [frontend] 设置面板从「25vw × 33vh」改为「`max(25vw, 480px)` × `min(560px, 60vh)`」，导航列 92→162px：1440 宽下导航标签（含像素字体开启时的 `NOTIFICATIONS`）不再被截断，宽度下限让内容区三段式按钮组不再触发横向滚动（`frontend/src/index.css`、`frontend/src/components/Settings/SettingsPopup.tsx`） (2026-12-12 18:32)
+- [frontend] 文件表行内动作（复制路径 / 编辑 / 重命名 / 删除，含超限文件的禁用编辑入口）在桌面默认隐藏，hover 或键盘焦点进入该行才显示，触屏保持常驻；隐藏时同步禁用点击，避免误触隐形按钮 (`frontend/src/index.css`) (2026-12-12 20:10)
+- [frontend] 移动端底部中间 tab 在 ACP 会话下改为聊天（对话气泡图标 + `Chat` 名称，归档 ACP 会话同样识别），tmux 会话仍为终端；tab 条补 `role="tablist"` / `aria-selected` / `aria-controls` 与对应 `tabpanel` (`frontend/src/components/Layout/MobileNav.tsx`、`frontend/src/components/Icons/MobileIcons.tsx`) (2026-12-12 20:10)
+- [frontend] 设置面板从「25vw × 33vh」改为「`min(max(25vw, 480px), 视口-16px)` × `min(560px, 60vh)`」，导航列 92→176px 并预留细滚动条：1440 宽下导航标签（含像素字体开启时的 `NOTIFICATIONS`、150% 缩放出现滚动条时）不再被截断，宽度下限让内容区三段式按钮组不再触发横向滚动，上限避免高缩放时弹窗超出视口（`frontend/src/index.css`、`frontend/src/components/Settings/SettingsPopup.tsx`） (2026-12-12 18:32)
 
 ### Fixed
 
@@ -74,13 +74,13 @@ Prefix each entry with the area it affects:
 - [backend] ACP 会话的模型不再随 agent CLI 的全局默认模型变更漂移：会话创建/恢复完成后把 agent 当前模型锚定为会话级偏好（`INSERT ... DO NOTHING`，用户已选值不被覆盖），恢复时只写会话级、不再把会话值提升为 agent 全局默认（避免多会话互相覆盖默认值） (`src/acp/client.rs`、`src/acp/config_prefs.rs`、`src/api/sessions.rs`、`src/ws/acp.rs`) (2026-12-12 18:54)
 - [frontend] 侧栏会话时间「just now」被裁成「just n」：英文文案改为 `now`（槽宽 44px 不变，中文「刚刚」与最宽档位本就在槽内） (`frontend/src/locales/en/translation.json`) (2026-12-12 18:32)
 - [frontend] 默认侧栏宽度下 logo 字标被截断成 `OMNITE…`：`.logo-wordmark` 字号 17→15px（实测溢出 1px） (`frontend/src/index.css`) (2026-12-12 18:32)
-- [frontend] 文件表「最后修改」列每行被省略、表头被裁成 `Last Modif`：自适应列宽把 mtime 下限由 80px 提到 116px，缺口改由文件名列承担（收缩顺序 `size→name→mtime`） (`frontend/src/components/FileManager/fileTableLayout.ts`、`frontend/src/index.css`) (2026-12-12 18:32)
+- [frontend] 文件表「最后修改」列每行被省略、表头被裁成 `Last Modif`：自适应列宽把 mtime 下限由 80px 提到 124px（同时容纳时间戳与带排序箭头的表头），缺口改由文件名列承担（收缩顺序 `size→name→mtime`） (`frontend/src/components/FileManager/fileTableLayout.ts`、`frontend/src/index.css`) (2026-12-12 18:32)
 - [frontend] 侧栏项目卡路径几乎不可读（10px `--text-faint`，亮色底 2.25:1）：字号提到 11px、颜色改 `--text-secondary`（亮色 4.91:1 / 暗色 4.79:1，过 WCAG AA） (`frontend/src/index.css`) (2026-12-12 19:26)
 - [frontend] 亮色主题下羊皮纸底上的强调文字对比度不足（`--accent` `#58A6FF` 仅 1.9–2.2:1）：新增 `--accent-text` / `--accent-text-hover`（亮色 `#1355B8` / `#0C418F`，暗色沿用 accent），应用到路径面包屑、「展开更多」、GIT 激活 tab 与计数徽标（亮色 5.3–5.9:1）；后续 GIT 按钮文字与 AgentHistory 徽标同口径 (`frontend/src/index.css`、`docs/visual-design/ui-style-guide.md`) (2026-12-12 19:26)
 - [frontend] 终端空态第二行提示基本不可见（`--text-dim` 亮色底 1.67:1）：改用 `--text-secondary`（亮色 5.45:1 / 暗色 6.0:1） (`frontend/src/components/Terminal/Terminal.tsx`) (2026-12-12 19:26)
 - [frontend] 像素硬角体系归位：24 处 `rounded` / `rounded-md` / `rounded-lg` 与 15 处非零 inline 半径统一改为 0（移动端底栏胶囊 / 按钮、新建会话弹窗选项、设置输入框、目录浏览行、GIT / 文件按钮等）；浮层外壳 2px 与状态圆点 `50%` 保留为例外。新建会话选项补 `:focus-visible` 焦点框（原先 `outline: none` 导致键盘无焦点回执） (`frontend/src/index.css` 及 Sidebar / Settings / Layout / FileManager / GitPanel 相关组件) (2026-12-12 19:52)
 - [frontend] GIT 工具栏两种按钮语言统一：`.git-btn`（FETCH / PULL / PUSH / STASH 等）补 `2px 2px 0` 硬投影与 `:active` 位移，和分支按钮同一按压口径；hover 文字改用 `--accent-text` 保证羊皮纸可读性 (`frontend/src/index.css`) (2026-12-12 19:52)
-- [frontend] 终端 / 聊天标题栏新增当前会话名（reader 12px、单行省略、hover 显示完整名），侧栏收起或滚走后仍能确认正在操作哪个会话；聊天侧补标题栏单测 (`frontend/src/components/Terminal/Terminal.tsx`、`Chat/ChatView.tsx`、`ChatView.titlebar.test.tsx`、`frontend/src/index.css`) (2026-12-12 19:52)
+- [frontend] 终端 / 聊天标题栏新增当前会话名（reader 12px、单行省略、hover 显示完整名），侧栏收起或滚走后仍能确认正在操作哪个会话；名称走 `sessionDisplayName` 单一真源，未手写名的会话回退 `agent_title`/默认名而不是空白；文字透明度提到 0.92（亮色木条 4.72:1，过 AA） (`frontend/src/components/Terminal/Terminal.tsx`、`Chat/ChatView.tsx`、`ChatView.titlebar.test.tsx`、`frontend/src/index.css`) (2026-12-12 19:52)
 - [frontend] 修复 ACP 聊天气泡内长 URL（GitHub Release 链接等）溢出气泡、画到消息列外被裁掉：宽度链（ChatView 根 → 消息列包装层 → `OverlayScroll` 外层/内容面 → `.chat-msg-row`）改为逐级显式 `width: 100%`，气泡/过程容器的 `max-width: 85%` 不再依赖 flex stretch 继承的偶然 definite；`.chat-markdown` 同时补 `word-break: break-word` 作为旧引擎的换行兜底（`frontend/src/components/Chat/ChatView.tsx`、`ChatMessage.tsx`、`frontend/src/index.css`） (2026-12-12 09:59)
 - [frontend] 修复界面缩放 ≠ 100% 时聊天气泡动作条 tooltip 与读数说明浮层横向漂移（150% 缩放下实测偏移 100+px）：运行时夹取统一改用 `getBoundingClientRect()` 物理坐标，写回 `left` 时除回缩放因子，公共几何逻辑收敛到 `frontend/src/utils/floatAnchor.ts` (2026-11-03 01:42)
 

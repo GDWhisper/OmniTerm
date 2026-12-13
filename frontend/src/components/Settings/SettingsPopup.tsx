@@ -4,25 +4,7 @@ import { useAppStore } from '../../stores/appStore'
 import { Settings } from './Settings'
 import { MOBILE_NAV_HEIGHT, SIDEBAR_BOTTOM_BAR_HEIGHT, MOBILE_STATUS_BAR_RESERVE } from '../constants/popup'
 import { useAnchorPopup } from '../../hooks/useAnchorPopup'
-
-/**
- * Desktop popup width: 1/4 of the viewport, floored at `MIN_POPUP_WIDTH_PX`.
- * The floor keeps the content pane wide enough for its widest rows after the
- * tab rail widened to 162px (the three-option button groups need ~234px, and
- * a 25vw popup at 1440px would leave the pane only ~194px).
- *
- * The floor is a *local* px value (not divided by uiZoom): the rail and the
- * content are unzoomed lengths, so a visual-width floor would let the rail eat
- * the pane at high zoom. Mirrors the `max(25vw / zoom, MIN px)` style below —
- * change together.
- */
-const POPUP_WIDTH_RATIO = 0.25
-const MIN_POPUP_WIDTH_PX = 480
-
-/** Rendered (post-zoom) width, for useAnchorPopup's horizontal clamping. */
-function desktopPopupWidth(vw: number, zoomRatio: number): number {
-  return Math.round(Math.max(vw * POPUP_WIDTH_RATIO, MIN_POPUP_WIDTH_PX * zoomRatio))
-}
+import { desktopPopupWidth, desktopPopupWidthCss } from './settingsPopupGeometry'
 
 export function SettingsPopup() {
   const { t } = useTranslation()
@@ -32,7 +14,8 @@ export function SettingsPopup() {
   const zoomRatio = localZoom / 100
 
   // Track viewport width so useAnchorPopup can clamp horizontally to match the
-  // popup's actual rendered width (the `max(25vw, MIN_POPUP_WIDTH_PX)` style).
+  // popup's actual rendered width. The geometry module owns both the visual
+  // width and its CSS twin — see desktopPopupWidthCss.
   const [popupWidthPx, setPopupWidthPx] = useState(() =>
     desktopPopupWidth(window.innerWidth, zoomRatio),
   )
@@ -63,7 +46,11 @@ export function SettingsPopup() {
         display: 'flex',
         flexDirection: 'column',
         zoom: zoomRatio,
-        // Mobile: bottom sheet above MobileNav; Desktop: positioned popup
+        // Mobile: bottom sheet above MobileNav; Desktop: positioned popup.
+        // `pos` is in *visual* pixels (getBoundingClientRect / innerWidth), but
+        // the element lives inside a `zoom` container, so every offset is
+        // divided by zoomRatio to keep the visual position. Widths are local
+        // px lengths (see settingsPopupGeometry), hence not divided.
         ...(isMobile
           ? {
               left: 0,
@@ -75,22 +62,18 @@ export function SettingsPopup() {
               overflow: 'hidden',
             }
           : {
-              left: pos.left,
+              left: pos.left / zoomRatio,
               // Fixed-height desktop popup. Right pane (.settings-content)
               // scrolls if its sections don't fit, so the popup itself stays
-              // a stable size across tab switches.
-              // maxHeight from useAnchorPopup is a safety cap when the viewport
-              // is too short. Dimensions are divided by zoomRatio so the
-              // visual (post-zoom) size matches the original intent.
+              // a stable size across tab switches. maxHeight from
+              // useAnchorPopup is a safety cap when the viewport is too short.
               height: `calc(min(560px, 60vh) / ${zoomRatio})`,
               maxHeight: pos.maxHeight / zoomRatio,
-              top: pos.top,
-              bottom: pos.bottom,
+              top: pos.top === undefined ? undefined : pos.top / zoomRatio,
+              bottom: pos.bottom === undefined ? undefined : pos.bottom / zoomRatio,
+              width: desktopPopupWidthCss(zoomRatio),
               overflow: 'hidden',
             }),
-        width: isMobile
-          ? undefined
-          : `max(${(POPUP_WIDTH_RATIO * 100) / zoomRatio}vw, ${MIN_POPUP_WIDTH_PX}px)`,
         zIndex: 50,
         background: 'var(--bg-elevated)',
         borderRadius: 2,

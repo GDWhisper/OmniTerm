@@ -117,19 +117,27 @@
 
 **契约**（实现见 `frontend/src/hooks/useGlobalShortcuts.ts`，在 `Layout` 挂载一次）：
 
-- **输入面一律让位**：`isInputSurface()` 判定 → 文本框 / `contenteditable` /
-  `.xterm` 内不接管任何全局键。`.xterm` 是硬性要求而非保守：Ctrl+B 是 tmux
-  的 prefix、Alt+方向在 readline 里有语义，抢走会直接破坏终端输入。新增
-  快捷键前先确认它不会与 tmux / readline 的常用键冲突。
-- **会话顺序单一真源**：`utils/sessionNav.ts` 的 `orderedSessionIds(projects,
-  sessions)` 供 Alt+↑/↓、移动端状态栏滑动与任何未来的「上一个/下一个会话」
-  共用；不要再在组件里手写 `projects.flatMap(...)`（两处各算一遍必然错位一截）。
+- **输入面一律让位**：`isInputSurface()` 判定 → `input` / `textarea` /
+  `select` / `contenteditable` / `.xterm` 内不接管任何全局键。`.xterm` 是硬性
+  要求而非保守：Ctrl+B 是 tmux 的 prefix、Alt+方向在 readline 里有语义，
+  抢走会直接破坏终端输入。新增快捷键前先确认它不会与 tmux / readline 的
+  常用键冲突。`repeat` 与 `isComposing` 在入口一并忽略（长按不连续 toggle）。
+- **会话顺序单一真源**：`utils/sessionNav.ts` 的
+  `orderedSessionIds(projects, worktrees, sessions)` 供 Alt+↑/↓、移动端状态栏
+  滑动共用。顺序**按 worktree 分组**（与 `ProjectCard` → `sessionsForWorktree`
+  同源，主 worktree 的孤儿会话追加在末尾），不能用手写
+  `projects.flatMap(sessions)` ——多 worktree 项目下会跳过视觉相邻行。
 - **事件里读 `useAppStore.getState()`**，不在 effect 依赖里铺 projects /
   sessions —— 监听器只注册一次，避免每次会话列表变化都重挂。
-- **帮助浮层「?」**：状态在 `Layout` 本地（`shortcutsHelpOpen`）；其它浮层
-  （设置 / tmux 帮助 / Agent 历史）打开时传 `blocked` 阻止叠层。列表内容在
-  `components/ShortcutsHelp/ShortcutsHelpPopup.tsx`，新增快捷键要同步补一行
-  （含 locale 的 `shortcuts.*`），否则「?」清单会骗人。
+- **帮助浮层「?」**：状态在 `Layout` 本地（`shortcutsHelpOpen`），再通过
+  `helpOpen` 传回 hook；`?` 只在没有其它 `Modal`（`.fixed.inset-0.z-50`）时
+  打开，避免一次 Esc 连关两层。键位清单在 `components/ShortcutsHelp/data.ts`，
+  新增快捷键要同步改 data.ts + hook + 两份 locale，否则「?」清单会骗人。
+- **平台差异**（不要当成「各平台都一样」）：macOS 的 Cmd+反引号 被系统
+  「循环窗口」占用，通常到不了页面；AZERTY 的反引号是 AltGr 组合
+  （`e.altKey` 会提前返回）；Firefox 的 Ctrl+B 是书签侧栏，靠
+  `preventDefault` 才能拦住。代码已用物理键码 `Backquote` 或 `e.key`
+  等于反引号字符 做布局兜底，其余差异在帮助浮层与文档中如实呈现。
 
 **已有案例**：U13（2026-12-13）。
 
@@ -723,19 +731,26 @@ function <Feature>() {
 
 ### 注意事项
 
-- **CSS 宽度与 hook 宽度必须同步**：如果 popup 用
-  `width: max(25vw, 480px)`，则 `useAnchorPopup` 的 `width` 参数也必须传
-  `Math.round(Math.max(window.innerWidth * 0.25, 480 * zoomRatio))`
-  并加 `resize` 监听同步更新，否则按钮靠右时 popup 会溢出右边界。模板代码：
+- **CSS 宽度与 hook 宽度必须同步**：popup 的视觉宽度受 `max(25vw, 480px)`
+  下限约束，但 `480 本地 px` 在高缩放下会变成 `480×zoom` 视觉 px，必须再夹到
+  `视口宽 - 2×GAP`。两处口径写在 `Settings/settingsPopupGeometry.ts`
+  （`desktopPopupWidth` 给 hook、`desktopPopupWidthCss` 给 style），并加
+  `resize` 监听同步更新；否则按钮靠右时会溢出右边界、或高缩放下超视口。
+  `zoomRatio` 必须在依赖数组里。模板：
   ```tsx
-  const [w, setW] = useState(() => Math.round(Math.max(window.innerWidth * 0.25, 480)))
+  const [w, setW] = useState(() => desktopPopupWidth(window.innerWidth, zoomRatio))
   useEffect(() => {
-    const onResize = () => setW(Math.round(Math.max(window.innerWidth * 0.25, 480)))
+    const onResize = () => setW(desktopPopupWidth(window.innerWidth, zoomRatio))
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
-  }, [])
+  }, [zoomRatio])
   useAnchorPopup({ ..., width: w })
   ```
+- **zoom 容器内的偏移一律除去 zoomRatio**：`useAnchorPopup` 返回的
+  `left/top/bottom/maxHeight` 都是 `getBoundingClientRect` 的视觉 px，写进
+  `zoom` 元素时必须 `/ zoomRatio`（宽度是本地长度，不除）。移动端分支不要再
+  用 `width: isMobile ? undefined` 覆盖分支内的 `calc(100vw / zoom)`——
+  `undefined` 会让弹窗按内容撑开、在 390 视口溢出。
 
 ### Section 拆分原则
 

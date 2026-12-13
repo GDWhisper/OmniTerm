@@ -1223,7 +1223,7 @@ export function Sidebar() {
         {/* Archived ACP sessions — global collapsible list, read-only history */}
         <ArchivedSessionsSection
           sessions={archivedSessions}
-          onOpen={(s) => activateSession(s.id)}
+          onOpen={(s) => activateSession(s.id, { switchTab: true })}
           onUnarchive={(s) => void unarchiveSessionNow(s.id)}
           onDelete={(s, anchor) =>
             setConfirmDelete({

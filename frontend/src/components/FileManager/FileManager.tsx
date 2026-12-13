@@ -321,7 +321,7 @@ export function FileManager() {
 
   const finishOpenTerminal = (session: Session, projectId: string) => {
     if (projectId !== activeProjectId) setActiveProject(projectId)
-    activateSession(session.id)
+    activateSession(session.id, { switchTab: true })
     addToast('success', t('fm.terminalOpened'))
   }
 

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Modal } from '../Modal/Modal'
+import { SHORTCUT_ROWS } from './data'
 
 interface ShortcutsHelpPopupProps {
   open: boolean
@@ -58,12 +59,9 @@ export function ShortcutsHelpPopup({ open, onClose }: ShortcutsHelpPopupProps) {
   return (
     <Modal open={open} onClose={onClose} title={t('shortcuts.title')} maxWidth="max-w-sm">
       <div>
-        <Row label={t('shortcuts.prevSession')} keys={['Alt', '↑']} />
-        <Row label={t('shortcuts.nextSession')} keys={['Alt', '↓']} />
-        <Row label={t('shortcuts.toggleSidebar')} keys={['Ctrl/Cmd', 'B']} />
-        <Row label={t('shortcuts.toggleRightPanel')} keys={['Ctrl/Cmd', '`']} />
-        <Row label={t('shortcuts.chatSearch')} keys={['Ctrl/Cmd', 'F']} />
-        <Row label={t('shortcuts.closeOverlay')} keys={['Esc']} />
+        {SHORTCUT_ROWS.map((row) => (
+          <Row key={row.labelKey} label={t(row.labelKey)} keys={row.keys} />
+        ))}
       </div>
       <div style={{ marginTop: 10, fontSize: 12, color: 'var(--text-faint)' }}>
         {t('shortcuts.hint')}

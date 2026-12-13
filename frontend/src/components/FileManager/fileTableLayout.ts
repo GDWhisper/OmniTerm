@@ -4,8 +4,8 @@
  * 自适应模式（`nameColAuto`，用户尚未手动拖列）下表格总宽 = 容器宽 - 滚动条宽：
  * - 宽容器（≥ 522px）与历史 D5 算式完全一致（name 吃剩余，mtime/size 取目标值）；
  * - 窄容器按优先级收缩：先 size（信息最次要）、再 name、最后 mtime，各自到
- *   下限为止。mtime 排最后且下限抬到「时间戳不省略」所需宽度（`FM_COL_MIN.mtime`，
- *   实测 `2026-06-24 05:40` 需 105.6px 文字 + 8px 左内边距 + 1px 左边框）：
+ *   下限为止。mtime 排最后且下限抬到「时间戳与表头都不省略」所需宽度
+ *   （`FM_COL_MIN.mtime`，取时间戳 114.6 与表头含排序箭头的 ~123.3 较大者）：
  *   窄面板下宁可让文件名先收窄，也不再把每行时间戳裁成省略号。
  *   下限之和尚装不下时保持下限、表格横向滚动，由 sticky 操作列兜住操作性
  *   （X17：修复此前窄容器下 name 被 `minName` 锁死、表格溢出而 sticky 操作列
@@ -19,10 +19,13 @@ export const FM_COL = { mtime: 140, size: 100, actions: 132, minName: 140 } as c
 
 /**
  * 窄容器收缩下限（px）——到达后不再继续压，宁愿横向滚动。
- * 这里是列宽下限的唯一真源：`index.css` 里的 `.fm-th-mtime { min-width }`
- * 等规则因 `<th>` 不带该类而未生效（死规则，勿据此推算列宽）。
+ * mtime 下限由「时间戳不省略」与「排序箭头不裁切」两者取大：td 文字
+ * 105.6 + 8 左内边距 + 1 左边框 = 114.6；表头 `Last Modified` + 排序箭头
+ * （92.3 + 4 + 10 + 16 内边距 + 1 边框 ≈ 123.3）更宽，故取 124。
+ * 下限之和（124+60+90=274）+ actions 132 + 边框 2 + 滚动条 8 = 416px
+ * 为最小无溢出容器。
  */
-export const FM_COL_MIN = { mtime: 116, size: 60, name: 90 } as const
+export const FM_COL_MIN = { mtime: 124, size: 60, name: 90 } as const
 
 /** 下载模式的复选框列宽（px），参与容器预算扣减 */
 export const FM_COL_CHECKBOX = 32

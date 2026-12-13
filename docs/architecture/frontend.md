@@ -29,7 +29,8 @@ src/
 │   ├── useConfirmCheckbox.ts # 确认层复选框的类型与勾选状态单一真源（ConfirmDialog 与 PopoverConfirm 共用；「记住上次选择」只由 defaultChecked 驱动）
 │   ├── useStickScroll.ts # 流式内容滚动锚定（stick-to-bottom）：默认钉底、上翻解除、滚回恢复（ChatMessage thinking/工具块）
 │   ├── useOverflowDistance.ts # 溢出宽度测量（内容宽 - 视口宽，**不用 scrollWidth**：transform 平移后的溢出会被算进去导致距离自激）：侧栏会话标题渐隐+hover 滚动（§7.4.1）与移动端配置栏当前值渐隐+慢速轮播（§7.13）共用同一实现；±1px 抖动不重渲染
-│   └── useTerminalEngine.ts # 默认终端引擎× 宿主复用器可用性 → 实际引擎（「在此打开终端」等无点选环节的入口共用，勿各自读 multiplexerAvailable）
+│   ├── useTerminalEngine.ts # 默认终端引擎× 宿主复用器可用性 → 实际引擎（「在此打开终端」等无点选环节的入口共用，勿各自读 multiplexerAvailable）
+│   └── useGlobalShortcuts.ts # 应用级快捷键（Ctrl/Cmd+B 侧栏、Ctrl/Cmd+` 右面板、Alt+↑/↓ 切会话、「?」帮助）：输入面（含 .xterm，Ctrl+B 是 tmux prefix）一律让位；会话顺序走 utils/sessionNav 的 orderedSessionIds；见 frontend-patterns「应用级键盘快捷键」
 ├── locales/
 │   ├── en/translation.json
 │   └── zh/translation.json
@@ -47,6 +48,7 @@ src/
     ├── GitPanel/ — GitPanel.tsx（分支/远端操作 + CHANGES|HISTORY + 底部提交框；分支行内合并/变基/重命名/删除、HISTORY 提交行右键/长按菜单、提交框 AMEND/「提交并推送」/AI GENERATE；中断态横幅与 BASE 对比选择器见下）, OperationBanner.tsx（merge/rebase/cherry-pick/revert/am 中断态常驻横幅：冲突计数 + CONTINUE（有冲突时禁用）+ ABORT 二次确认；数据来自 `/git/status.in_progress`）, FileSections.tsx（STAGED/CHANGES 文件行与只读 RangeFileSection 列表，range 不渲染 stage/discard 操作）, BranchDialogs.tsx（分支重命名/删除确认：未合并时需显式勾选强制删除，可同时删远端）, StashPanel.tsx（stash 列表 + 暂存/Apply/Pop/Drop）, GeneratedMessageDialog.tsx（已有提交信息时二选一替换/追加）, GitDrawer.tsx（diff/commit/range 抽屉：tracked 文件走 `/git/hunks` 并支持 hunk stage/unstage/revert 与 U3↔U10 上下文切换；untracked/commit 保持 raw diff；range 走 `/git/range` 只读）, DiffView.tsx（hunk header 操作按钮，解析 header 与后端 patch 按序精确匹配、失配即隐藏全部按钮）, diffParser.ts（unified diff 展示解析）。BASE 选择器列出本地分支（排除当前分支；中断态禁用），选中后 CHANGES 切换为只读 `base...HEAD` 文件列表并隐藏提交框，点击文件打开 range 抽屉；数据只在选择/手动刷新/ACP 编辑提示时拉取，不参与 5s 轮询。文件行时钟按钮进入该文件的 HISTORY（路径过滤 chip），HISTORY 顶栏 ALL 切换全分支；commit 抽屉在元信息下展示变更文件列表（含 rename 原路径、截断提示）
     ├── Settings/ — Settings.tsx, SettingsPopup.tsx, AgentSettings.tsx（PermissionTimeoutSection 权限超时三态 + SessionsSection 四个分钟滑块，共用 DisconnectSlider 组件）, AiCommitSection.tsx（Settings → GIT：AI 提交 provider/Base URL/model/key 配置；/v1/models 拉取；key 只写不回显，支持 `$VAR` 环境变量引用并提示是否已设置）, AuthSection.tsx（密码验证总开关 / 本地访问校验开关 / 用户名与改密 / 登出）, AuditLogSection.tsx（审计日志只读区块）, DesktopNotificationSection.tsx（Settings → 通知：桌面通知开关 + 能力/权限态行 + 权限被拒时的「重新请求」；**开关=用户意图**、**状态行=现实**两件事分开陈述，不让用户「以为开了其实没生效」）
     ├── TmuxCheatsheet/ — TmuxCheatsheet.tsx (render), TmuxCheatsheetPopup.tsx (popup), data.ts (command list, single source of truth — 增/删/改命令改本文件 + 两个 translation.json；维护指引见 data.ts 顶部 JSDoc)
+    ├── ShortcutsHelp/ — ShortcutsHelpPopup.tsx（「?」打开的快捷键一览，复用 Modal）, data.ts（键位清单单一真源；新增快捷键改本文件 + useGlobalShortcuts + 两份 locale）
     ├── TmuxHealthAlert/ — TmuxHealthAlert.tsx（tmux server 聋 server 全局告警横幅 + 「重建 tmux server」按钮 + 孤儿控制客户端堆积提示；自持 10s `GET /tmux/health` 轮询（inFlight 防重入 + cleanup 清定时器），App 级浮层学 `ToastContainer` 挂载先例，桌面/移动/侧栏折叠均可见；四态消费见组件头注释——deaf 且连续确认 ≥3 才告警，重建 409 两分支文案与防双击见 `TmuxHealthAlert.test.tsx`）、TmuxHealthAlert.test.tsx
     ├── Icons/ — GitBranchIcon.tsx, KeyboardIcon.tsx
     ├── Common/ — ContextMenu.tsx（右键/长按菜单）、contextMenuGeometry.ts（菜单视口 clamp 纯函数 + 尺寸常量单一真源，ContextMenu 与测试共用——jsdom 无布局，溢出只能靠纯函数单测守）、PopoverConfirm.tsx（锚定确认气泡）、ConfirmCheckbox.tsx（ConfirmDialog 与 PopoverConfirm 共用的复选框行）、OverlayScroll.tsx、MarkdownCore.tsx、DrawerShell.tsx 等（跨页共享的浮层/滚动/渲染件）

@@ -4,8 +4,8 @@ import { fitFileTableColumns } from './fileTableLayout'
 /**
  * 自适应列宽算式（X17）。关键事实：容器 ≥ 522px 时与 D5 原算式一致（差异
  * 仅为扣除滚动条占宽）；窄容器按 size → name → mtime 顺序收缩到各自下限
- * （mtime 排最后且下限为「时间戳不省略」所需宽度）；下限之和（266）加
- * actions（132）、边框余量（2）与滚动条（8）即最小无溢出容器 408px，更窄时
+ * （mtime 排最后且下限为「时间戳与表头都不省略」所需宽度）；下限之和（274）
+ * 加 actions（132）、边框余量（2）与滚动条（8）即最小无溢出容器 416px，更窄时
  * 保持下限让表格横向滚动。
  */
 describe('fitFileTableColumns', () => {
@@ -22,14 +22,14 @@ describe('fitFileTableColumns', () => {
     expect(fitFileTableColumns(450)).toEqual({ name: 108, mtime: 140, size: 60 })
     // 默认 1440 宽右面板（容器 419px）：mtime 127px 不省略，name 压到下限
     expect(fitFileTableColumns(419)).toEqual({ name: 90, mtime: 127, size: 60 })
-    // 三列同触底（总宽 90+116+60+132+2=400 > 372-8，横向滚动兜底）
-    expect(fitFileTableColumns(372)).toEqual({ name: 90, mtime: 116, size: 60 })
+    // 三列同触底（总宽 90+124+60+132+2=408 > 372-8，横向滚动兜底）
+    expect(fitFileTableColumns(372)).toEqual({ name: 90, mtime: 124, size: 60 })
   })
 
   it('下限之和不满足时保持下限（横向滚动兜底），不为负也不越下限', () => {
-    expect(fitFileTableColumns(364)).toEqual({ name: 90, mtime: 116, size: 60 })
-    expect(fitFileTableColumns(300)).toEqual({ name: 90, mtime: 116, size: 60 })
-    expect(fitFileTableColumns(0)).toEqual({ name: 90, mtime: 116, size: 60 })
+    expect(fitFileTableColumns(364)).toEqual({ name: 90, mtime: 124, size: 60 })
+    expect(fitFileTableColumns(300)).toEqual({ name: 90, mtime: 124, size: 60 })
+    expect(fitFileTableColumns(0)).toEqual({ name: 90, mtime: 124, size: 60 })
   })
 
   it('下载模式的复选框列参与预算扣减', () => {

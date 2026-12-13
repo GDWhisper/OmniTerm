@@ -29,6 +29,7 @@ describe('MobileNav', () => {
       activeTab: 'terminal',
       activeSessionId: null,
       sessions: {},
+      archivedSessions: [],
     })
   })
 
@@ -55,6 +56,26 @@ describe('MobileNav', () => {
     renderNav()
     const tabs = container.querySelectorAll('[role="tab"]')
     expect(tabs[1].getAttribute('aria-label')).toBe(i18n.t('mobile.chat'))
+  })
+
+  it('labels the middle tab as chat for an archived ACP session', () => {
+    // 归档会话不在 sessions 切片里，必须与 SessionView 同口径兜底。
+    useAppStore.setState({
+      activeSessionId: 'a1',
+      sessions: {},
+      archivedSessions: [{ id: 'a1', runtime_kind: 'acp' }] as never,
+    })
+    renderNav()
+    const tabs = container.querySelectorAll('[role="tab"]')
+    expect(tabs[1].getAttribute('aria-label')).toBe(i18n.t('mobile.chat'))
+  })
+
+  it('connects tabs and panels with aria-controls / tabpanel ids', () => {
+    renderNav()
+    const tabs = container.querySelectorAll('[role="tab"]')
+    expect(tabs[0].getAttribute('aria-controls')).toBe('pane-sessions')
+    expect(tabs[1].getAttribute('aria-controls')).toBe('pane-terminal')
+    expect(tabs[2].getAttribute('aria-controls')).toBe('pane-files')
   })
 
   it('keeps the terminal label for tmux sessions', () => {

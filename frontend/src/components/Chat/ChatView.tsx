@@ -17,6 +17,7 @@ import { ThinkingIndicator } from './ThinkingIndicator'
 import { OverlayScroll } from '../Common/OverlayScroll'
 import { IconArrowDown } from '../FileManager/icons'
 import { READER_FONT } from '../../utils/fonts'
+import { sessionDisplayNameOf } from '../../utils/sessionDisplayName'
 import { copyWithToast } from '../../utils/clipboard'
 import { decodeStoredBlocks, parseConfigOptions } from '../../hooks/useAcpChat'
 import { postSyncPayload } from '../../utils/syncMessages'
@@ -122,6 +123,11 @@ export function ChatView() {
   const agents = useAgentStore((s) => s.agents)
   const loaded = useAgentStore((s) => s.loaded)
   const loadAgents = useAgentStore((s) => s.loadAgents)
+  // 标题栏名称走会话显示名单一真源（name → agent_title → 默认名 → 未命名）：
+  // 未手写名的会话没有 `name`，直接读它会让标题栏空白（2026-12-13 审核）。
+  const activeSessionName = activeSession
+    ? sessionDisplayNameOf(activeSession, agents, t('sidebar.unnamed'))
+    : ''
   const fallbackAgentName = agents.find((a) => a.id === activeSession?.agent_id)?.display_name
 
   const conn = useAcpConnectionStore((s) =>
@@ -1079,9 +1085,9 @@ export function ChatView() {
       <div className="panel-title-bar">
         <span>◆</span>
         <span>chat</span>
-        {activeSession?.name && (
-          <span className="title-bar-session-name" title={activeSession.name}>
-            {activeSession.name}
+        {activeSession && (
+          <span className="title-bar-session-name" title={activeSessionName}>
+            {activeSessionName}
           </span>
         )}
         {chatState.mode && (

@@ -2,6 +2,7 @@ import { useRef, useEffect, useState, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { useAppStore } from '../../stores/appStore'
+import { useAgentStore } from '../../stores/agentStore'
 import { useToastStore } from '../../stores/toastStore'
 import { useTerminal } from '../../hooks/useTerminal'
 import { useLongPress } from '../../hooks/useLongPress'
@@ -9,6 +10,7 @@ import { KeyboardIcon } from '../Icons/KeyboardIcon'
 import { MobileKeyBar } from './MobileKeyBar'
 import { READER_FONT } from '../../utils/fonts'
 import { findSessionById } from '../../utils/sessionLookup'
+import { sessionDisplayName } from '../../utils/sessionDisplayName'
 import { hapticTap } from '../../utils/haptics'
 import { useKeyboardHeight, useIsLandscape } from '../../hooks/useMediaQuery'
 
@@ -22,12 +24,17 @@ export function Terminal() {
   const activeSessionId = useAppStore((s) => s.activeSessionId)
   const activeExternalSession = useAppStore((s) => s.activeExternalSession)
   // 标题栏展示的会话名：侧栏收起 / 滚走后仍能确认当前操作的是哪个会话。
-  // 选择器只返回字符串（原始值），sessions 轮询整体替换不会引发重渲染。
+  // 走 `sessionDisplayName` 单一真源（name → agent_title → 默认名 → 未命名）：
+  // 未手写名的会话没有 `name`，直接读它会让标题栏空白（2026-12-13 审核）。
+  // 选择器返回字符串（原始值），sessions 轮询整体替换不会引发重渲染。
+  const agents = useAgentStore((s) => s.agents)
   const activeSessionName = useAppStore((s) => {
     if (s.activeExternalSession) return s.activeExternalSession
-    const found = findSessionById(s.sessions, s.activeSessionId)
-    if (found) return found.name
-    return s.archivedSessions.find((x) => x.id === s.activeSessionId)?.name ?? null
+    const found =
+      findSessionById(s.sessions, s.activeSessionId) ??
+      s.archivedSessions.find((x) => x.id === s.activeSessionId)
+    if (!found) return null
+    return sessionDisplayName(found, agents, t('sidebar.unnamed'))
   })
   const terminalDisconnected = useAppStore((s) => s.terminalDisconnected)
   const isMobile = useAppStore((s) => s.isMobile)

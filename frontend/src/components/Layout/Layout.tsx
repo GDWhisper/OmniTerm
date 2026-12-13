@@ -97,7 +97,7 @@ export function Layout() {
   const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false)
   useGlobalShortcuts({
     onToggleHelp: () => setShortcutsHelpOpen((v) => !v),
-    blocked: settingsOpen || tmuxCheatsheetOpen || agentHistoryOpen,
+    helpOpen: shortcutsHelpOpen,
   })
 
   // Shared drag-teardown: remove all mouse+touch listeners and reset body styles
@@ -371,6 +371,7 @@ function MobileLayout() {
     activeTab,
     activeSessionId,
     sessions,
+    worktrees,
     connected,
     mobileGestureEnabled,
     settingsOpen,
@@ -468,11 +469,13 @@ function MobileLayout() {
 
   const handleSwipeSession = useCallback((dir: 'prev' | 'next') => {
     if (activeExternalSession) return // external tmux sessions have no DB ordering
-    const nextId = nextSessionId(orderedSessionIds(projects, sessions), activeSessionId, dir)
+    const nextId = nextSessionId(orderedSessionIds(projects, worktrees, sessions), activeSessionId, dir)
     if (!nextId) return
     hapticTap()
+    // 状态栏滑动只换会话、不换面板：用户可能正在 files 面板对比两个会话
+    // 的文件（面板状态按会话独立存储）。切面板只属于「点击会话行」（U11）。
     activateSession(nextId)
-  }, [projects, sessions, activeSessionId, activeExternalSession, activateSession])
+  }, [projects, worktrees, sessions, activeSessionId, activeExternalSession, activateSession])
 
   const activeSession = findSessionById(sessions, activeSessionId)
   const agents = useAgentStore((s) => s.agents)
@@ -519,9 +522,9 @@ function MobileLayout() {
           onTouchCancel={mobileGestureEnabled ? onSwipeEnd : undefined}
         >
           <div ref={stripRef} style={{ display: 'flex', width: '300%', height: '100%', willChange: 'transform' }}>
-            <div style={PANE_STYLE}><Sidebar /></div>
-            <div style={PANE_STYLE}><SessionView key={sessionViewKey(sessions, activeSessionId, activeExternalSession)} /></div>
-            <div style={PANE_STYLE}><RightPanel /></div>
+            <div id="pane-sessions" role="tabpanel" aria-labelledby="mobile-tab-sessions" style={PANE_STYLE}><Sidebar /></div>
+            <div id="pane-terminal" role="tabpanel" aria-labelledby="mobile-tab-terminal" style={PANE_STYLE}><SessionView key={sessionViewKey(sessions, activeSessionId, activeExternalSession)} /></div>
+            <div id="pane-files" role="tabpanel" aria-labelledby="mobile-tab-files" style={PANE_STYLE}><RightPanel /></div>
           </div>
         </div>
         <MobileNav />

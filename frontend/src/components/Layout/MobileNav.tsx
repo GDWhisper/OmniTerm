@@ -7,12 +7,15 @@ import { hapticTap } from '../../utils/haptics'
 
 export function MobileNav() {
   const { t } = useTranslation()
-  const { activeTab, setActiveTab, activeSessionId, sessions } = useAppStore()
+  const { activeTab, setActiveTab, activeSessionId, sessions, archivedSessions } = useAppStore()
   const [pulseTab, setPulseTab] = useState<string | null>(null)
 
   // 中间 tab 承载「会话内容」：ACP 会话里显示的是聊天而不是终端，图标与
   // 无障碍名都要跟着换，否则读屏与视觉都在说错话（U15）。
-  const activeSession = findSessionById(sessions, activeSessionId)
+  // 归档会话不在项目切片里，必须与 SessionView 同口径从 archivedSessions 兜底。
+  const activeSession =
+    findSessionById(sessions, activeSessionId) ??
+    archivedSessions.find((s) => s.id === activeSessionId)
   const centerIsChat = activeSession?.runtime_kind === 'acp'
 
   const tabs = [
@@ -23,7 +26,7 @@ export function MobileNav() {
       label: t(centerIsChat ? 'mobile.chat' : 'mobile.terminal'),
     },
     { id: 'files' as const, Icon: IconFiles, label: t('mobile.files') },
-  ]
+  ].map((tab) => ({ ...tab, tabId: `mobile-tab-${tab.id}`, panelId: `pane-${tab.id}` }))
 
   useEffect(() => {
     setPulseTab(activeTab)
@@ -64,8 +67,10 @@ export function MobileNav() {
           return (
             <button
               key={tab.id}
+              id={tab.tabId}
               role="tab"
               aria-selected={isActive}
+              aria-controls={tab.panelId}
               onClick={() => { hapticTap(); setActiveTab(tab.id) }}
               style={{
                 display: 'flex',

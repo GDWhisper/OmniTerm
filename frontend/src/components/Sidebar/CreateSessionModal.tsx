@@ -147,7 +147,7 @@ export function CreateSessionModal(props: {
       // （宿主缺复用器）不是用户意图，不该把设置里的 tmux 偏好静默改掉。
       if (category === 'acp') setLastAcpAgentId(acpAgentId!)
       else if (engineChoice) setDefaultTerminalEngine(engineChoice)
-      activateSession(newSession.id)
+      activateSession(newSession.id, { switchTab: true })
       addToast('success', t('sidebar.sessionCreated', { name: sessName.trim() || t('sidebar.unnamed') }) ?? 'Session created')
       handleClose()
     } catch {

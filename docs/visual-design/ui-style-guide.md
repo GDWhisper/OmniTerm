@@ -114,7 +114,7 @@ Three CSS classes. `.font-pixel`（及所有 `var(--pixel-font)` 用点）受**�
 
 | Context | Class | Size | Letter-spacing |
 |---|---|---|---|
-| Logo wordmark | `.font-logo` | 15px | 1px |
+| Logo wordmark | `.font-logo` | 15px | 0.5px（`--pixel-tracking-sm`） |
 | Splash screen title | `.font-logo` | 32px | 2px |
 | Panel title bar | `.font-pixel` | 13px | 3px |
 | Button text | `.font-pixel` | 13-14px | 2px |
@@ -261,7 +261,7 @@ flex 行内的长文本（如复选框 label 里的分支名）额外需两件�
 
 - `.title-bar-spacer` — `margin-left: auto`, pushes right-side items to the end
 - `.title-bar-badge` — small status pill (e.g. `LIVE`), dark background + green text
-- `.title-bar-session-name` — 当前会话名（终端 / 聊天标题栏）：reader 字体 12px、`rgba(250,242,222,0.72)`、`max-width: 42%`、单行 ellipsis，完整名放 `title` 属性；**不做 uppercase**（会话名区分大小写）。侧栏收起或滚走时，这是确认「正在操作哪个会话」的线索；装饰性标题与名称之间不额外加分隔符
+- `.title-bar-session-name` — 当前会话名（终端 / 聊天标题栏）：reader 字体 12px、`rgba(250,242,222,0.92)`（亮色木条上 0.72 仅 3.55:1，不过 AA）、`max-width: 42%`、单行 ellipsis，完整名放 `title` 属性；**不做 uppercase**（会话名区分大小写）。侧栏收起或滚走时，这是确认「正在操作哪个会话」的线索；装饰性标题与名称之间不额外加分隔符
 
 The sidebar logo uses a separate `.logo-title-bar` with larger padding (`14px 10px`) and the `.font-logo` wordmark.
 
@@ -922,9 +922,9 @@ All pixel animations use `steps()` for discrete 8-bit feel. Modals and standard 
 | 元素 | 桌面端 | 移动端 |
 |------|--------|--------|
 | Popup 高度 | 固定 `min(560px, 60vh)`（切 tab 高度不变） | bottom sheet，`calc(100dvh - mobileTotal)` |
-| Popup 宽度 | `max(25vw, 480px)`（480px 下限保证内容区容得下三段式按钮组） | `100%` |
+| Popup 宽度 | `min(max(25vw, 480px), calc((100vw - 16px) / zoom))`（480px 下限保证内容区容得下三段式按钮组；`min` 夹取防止高缩放下推出视口） | `100%` |
 | `maxHeight` 安全上限 | `useAnchorPopup` 算出 logo 底→按钮顶距离 | 同桌面 |
-| Tab 列宽 | 162px（固定，覆盖像素字体开启时最长的 `NOTIFICATIONS`） | 隐去 tab，全宽 |
+| Tab 列宽 | 176px（固定，覆盖像素字体开启时最长的 `NOTIFICATIONS`，并预留细滚动条 + `scrollbar-gutter: stable`；150% 缩放下列高溢出出现滚动条时标签不再被省略） | 保留 tab 列（与桌面同一布局），bottom sheet 全宽 |
 | 内容区 padding | 12px 14px | 12px 16px |
 | Border radius | 2px（挂 `.pixel-float`，见 §6.1） | 2px |
 
@@ -990,7 +990,7 @@ All pixel animations use `steps()` for discrete 8-bit feel. Modals and standard 
 | 元素 | 值 |
 |------|-----|
 | 拇指宽度 | 6px |
-| 拇指圆角 | `border-radius: 0`（pixel 直角） |
+| 拇指圆角 | OverlayScroll：`0`（pixel 直角）；FileEditor 走原生滚动条，2px |
 | 拇指颜色 | `var(--scrollbar-thumb)` |
 | 拇指 hover | `var(--scrollbar-thumb-hover)` |
 | 轨道颜色 | `var(--scrollbar-track)` |
@@ -1061,8 +1061,8 @@ Before adding any new UI element, verify:
 - [ ] Uses CSS variables (`var(--token)`) not hardcoded hex
 - [ ] **背景色遵守 §1.2 「禁止纯白」规则** — R > G > B 且 R-B ≥ 25，明显黄调羊皮纸
 - [ ] **不可按的状态指示器遵守 §4.1 Status Badge 规范** — 深棕黑底 + 亮色文字，**无 border / 无 box-shadow**（避免看起来像 button）
-- [ ] Hard shadow uses `3px 3px 0` (not `4px` blur, not glow)
-- [ ] `border-radius: 0` everywhere (modals: `2px` max)；禁止 `rounded-md/lg/xl` / 非零 inline 半径（唯一例外：浮层外壳 2px、状态圆点 `50%`）
+- [ ] Hard shadow uses `2px 2px 0` for pressable buttons (`.pixel-press`; not `4px` blur, not glow). Larger offsets (3–4px) are reserved for floating panels/cards
+- [ ] `border-radius: 0` everywhere (modals: `2px` max)；禁止 `rounded-md/lg/xl` / 非零 inline 半径（例外：浮层外壳 2px、状态圆点 `50%`、FileEditor 原生滚动条拇指 2px）
 - [ ] 任何 `outline: none` 必须有 `:focus-visible` 替代回执（既有实现：`.session-kind-option` 的 2px accent 外框；输入框可用 `focus:ring-*`）
 - [ ] 聊天气泡复用 `.chat-bubble`（§7.8）——圆角只来自 class，不在组件里 inline；气泡内 markdown 代码块/行内代码同样 radius 0，勿引入半径 props
 - [ ] Modal/弹窗标题一律 `.panel-title-bar` 木条（`Modal.tsx` 已内建），遮罩一律 `var(--modal-backdrop)`（§6.2），禁止 `backdrop-blur`

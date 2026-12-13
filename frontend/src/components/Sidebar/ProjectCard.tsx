@@ -66,7 +66,7 @@ export function ProjectCard(props: {
   const setAttentionActive = attention.setActive
   const handleActivateSession = useCallback(
     (sessionId: string) => {
-      activateSession(sessionId)
+      activateSession(sessionId, { switchTab: true })
       setAttentionActive(sessionId)
     },
     [activateSession, setAttentionActive],
@@ -125,7 +125,7 @@ export function ProjectCard(props: {
           {/* 容器 direction:rtl 只为左侧省略号；bdi 隔离避免尾部 / 被 bidi 挪到开头 */}
           <span
             className="proj-path"
-            style={!props.project.path_valid ? { color: 'var(--danger)' } : undefined}
+            style={!props.project.path_valid ? { color: 'var(--danger-text)' } : undefined}
             title={
               !props.project.path_valid
                 ? (t('sidebar.projectPathMissing') ?? 'Project path missing — click to repair')
