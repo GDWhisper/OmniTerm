@@ -1441,7 +1441,7 @@ export function FileManager() {
                         <span
                           className="fm-act-icon"
                           title={fullPath}
-                          onClick={(e) => { e.stopPropagation(); handleCopyPath(fullPath) }}
+                          onClick={(e) => { e.stopPropagation(); void handleCopyPath(fullPath) }}
                         >
                           <IconCopy />
                         </span>

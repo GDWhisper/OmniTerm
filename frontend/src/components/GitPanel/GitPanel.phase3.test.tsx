@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { GitPanel } from './GitPanel'
 import { useGitStore } from '../../stores/gitStore'
+import type { GitLogEntry } from '../../api/client'
 
 const mocks = vi.hoisted(() => ({
   addToast: vi.fn(),
@@ -15,7 +16,10 @@ const mocks = vi.hoisted(() => ({
   gitOperationContinue: vi.fn(async () => ({ ok: true })),
   gitOperationAbort: vi.fn(async () => ({ ok: true })),
   getAiCommitConfig: vi.fn(),
-  gitLog: vi.fn(async () => ({ entries: [], has_more: false })),
+  gitLog: vi.fn(async (): Promise<{ entries: GitLogEntry[]; has_more: boolean }> => ({
+    entries: [],
+    has_more: false,
+  })),
 }))
 
 vi.mock('react-i18next', () => ({
@@ -392,5 +396,54 @@ describe('GitPanel in-progress banner', () => {
 
     expect(mocks.gitOperationContinue).toHaveBeenCalledWith({ session: 's1' })
     expect(mocks.addToast).toHaveBeenCalledWith('success', 'git.continued')
+  })
+
+  it('HISTORY 行右键「复制 SHA」失败时报错（该路径原本静默无反馈）', async () => {
+    mocks.gitLog.mockResolvedValue({
+      entries: [
+        {
+          sha: 'abc1234def',
+          short_sha: 'abc1234',
+          author: 'tester',
+          date: '2026-01-01T00:00:00Z',
+          subject: 'first commit',
+        },
+      ],
+      has_more: false,
+    })
+    // 两条复制路径都失败：writeText 被拒 + jsdom 未实现 execCommand
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+    })
+
+    try {
+      await renderPanel()
+      await act(async () => {
+        button('git.historyTab').click()
+      })
+      await flush()
+
+      const row = document.body.querySelector('.git-log-row') as HTMLElement
+      expect(row, 'HISTORY 行未渲染').toBeTruthy()
+      act(() => {
+        row.dispatchEvent(
+          new MouseEvent('contextmenu', {
+            bubbles: true,
+            cancelable: true,
+            clientX: 20,
+            clientY: 20,
+          }),
+        )
+      })
+      await act(async () => {
+        button('git.copySha').click()
+      })
+      await flush()
+
+      expect(mocks.addToast).toHaveBeenCalledWith('error', 'git.shaCopyFailed')
+    } finally {
+      Reflect.deleteProperty(navigator, 'clipboard')
+    }
   })
 })

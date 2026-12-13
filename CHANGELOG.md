@@ -55,8 +55,8 @@ Prefix each entry with the area it affects:
 
 ### Refactored
 
-- [frontend] 全部复制入口收敛到 `copyWithToast`（`frontend/src/utils/clipboard.ts`）：文件管理器路径、Markdown 代码块、聊天正文与块级复制、终端选区、Git SHA 共 5 处重复的「成败三元判断」删除 (2026-12-12 19:24)
-- [frontend] 上下文菜单视口 clamp 抽为纯函数 `clampMenuPosition` + 导出尺寸常量（`frontend/src/components/Common/contextMenuGeometry.ts`），供组件与测试共用——原先两处测试各自抄一份 160/168 魔数且断言不可证伪 (2026-12-12 19:24)
+- [frontend] 全部复制入口收敛到 `copyWithToast`（`frontend/src/utils/clipboard.ts`）：文件管理器路径、Markdown 代码块、聊天正文与块级复制、终端选区、Git SHA 共 6 处重复的「成败判断」删除 (2026-12-12 19:24)
+- [frontend] 上下文菜单视口 clamp 抽为纯函数 `clampMenuPosition` + 导出尺寸常量（`frontend/src/components/Common/contextMenuGeometry.ts`），供组件与测试共用——原先两处测试各自抄一份 160/168 魔数且断言不可证伪 (2026-12-12 18:57)
 
 ### Changed
 

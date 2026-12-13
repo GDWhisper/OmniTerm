@@ -98,5 +98,7 @@ describe('copyWithToast', () => {
     expect(useToastStore.getState().toasts.map((x) => [x.type, x.message])).toEqual([
       ['error', 'Copy failed'],
     ])
+    // 兜底路径抛错（jsdom 无 execCommand）也不得在 DOM 里留隐藏 textarea
+    expect(document.body.querySelector('textarea')).toBeNull()
   })
 })

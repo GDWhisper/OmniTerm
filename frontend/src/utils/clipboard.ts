@@ -25,8 +25,9 @@ export async function copyText(text: string): Promise<boolean> {
     }
   }
 
+  let ta: HTMLTextAreaElement | null = null
   try {
-    const ta = document.createElement('textarea')
+    ta = document.createElement('textarea')
     ta.value = text
     ta.style.position = 'fixed'
     ta.style.opacity = '0'
@@ -37,11 +38,13 @@ export async function copyText(text: string): Promise<boolean> {
     document.body.appendChild(ta)
     ta.select()
     ta.setSelectionRange(0, text.length)
-    const ok = document.execCommand('copy')
-    document.body.removeChild(ta)
-    return ok
+    return document.execCommand('copy')
   } catch {
     return false
+  } finally {
+    // execCommand 本身抛错（jsdom / 老浏览器禁用）时也必须摘掉节点，否则每次
+    // 失败都在 body 里留一个隐藏 textarea。
+    ta?.remove()
   }
 }
 
