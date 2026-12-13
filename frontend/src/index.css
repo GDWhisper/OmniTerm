@@ -4584,7 +4584,7 @@ select optgroup option {
 
 /* ── 抽屉图片预览的居中大图浮层（FilePreview → ImageLightbox）─────────────
    浮层本体与缩放交互来自 yet-another-react-lightbox，这里只做两件事：
-   把它的主题变量接到本应用的像素风上、把默认 ✕ 换成方框按钮。
+   把它的主题变量接到本应用的像素风上、把工具栏按钮换成方框按钮。
    变量清单见 node_modules/yet-another-react-lightbox/dist/styles.css。 */
 .fm-lightbox {
   /* 高于 Modal（z-50），低于 Toast（z-60）：大图打开时提示仍可见 */
@@ -4597,33 +4597,46 @@ select optgroup option {
   --yarl__fade_animation_duration: 150ms;
 }
 
-.fm-lightbox__close {
-  width: 28px;
+/* 工具栏按钮（FIT 复位 + ✕ 关闭）：库默认是 32px 圆润 svg + 投影，
+   与像素硬角不一致，故两个都自绘（render.buttonClose / toolbar.buttons） */
+.fm-lightbox__btn {
   height: 28px;
+  min-width: 28px;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0;
+  padding: 0 6px;
   border: 1px solid var(--border-strong);
   border-radius: 0;
   background: transparent;
   color: var(--text-primary);
   font-family: var(--reader-font);
-  font-size: 13px;
+  font-size: 12px;
   line-height: 1;
   cursor: pointer;
   transition: all 0.15s ease;
 }
 
-.fm-lightbox__close:hover {
+/* 两个按钮相邻时的间距（工具栏是 flex，节点按 buttons 数组顺序排列） */
+.fm-lightbox__btn + .fm-lightbox__btn {
+  margin-left: 8px;
+}
+
+.fm-lightbox__btn:hover:not(:disabled) {
   border-color: var(--accent);
   color: var(--accent);
   background: var(--accent-10);
 }
 
-.fm-lightbox__close:focus-visible {
+.fm-lightbox__btn:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* 已在 fit 且无平移时复位无意义，按钮显式禁用（不是隐藏：位置稳定不跳动） */
+.fm-lightbox__btn:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 /* 抽屉里可点开的缩略图：按钮只作点击靶，不引入任何盒子样式。

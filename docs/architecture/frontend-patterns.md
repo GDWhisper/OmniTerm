@@ -864,8 +864,11 @@ Section 拆分原则同构（2026-08-03 `Sidebar.tsx` 拆分确立，实施计�
   组件里不写字面量。**图片 slide 的上限由 pixelRatio × 自然像素 / 适配尺寸
   决定，`zoom.maxZoom` 只对非图片 slide 生效**——库默认 pixelRatio=1 会让
   64px 图标的上限算成 1×（滚轮毫无反应），故显式取 4。
-- 视觉只用 CSS 变量覆盖（`index.css` 的 `.fm-lightbox` / `.fm-lightbox__close`），
-  **不改库的 styles.css**；关闭按钮走 `render.buttonClose` 自绘，与像素硬角一致。
+- 视觉只用 CSS 变量覆盖（`index.css` 的 `.fm-lightbox` / `.fm-lightbox__btn`），
+  **不改库的 styles.css**；工具栏按钮全部自绘（关闭走 `render.buttonClose`，
+  复位走 `toolbar.buttons` 的 ReactNode 槽位），与像素硬角一致。复位按钮读
+  `zoom={{ ref }}` 暴露的 `changeZoom(1)`，并用 `on.zoom` 驱动禁用态（已在
+  fit 时无可复位，按钮置灰而不是隐藏，避免工具栏位置跳动）。
 - **按需加载**：`ImageLightbox` 由 `FilePreview` 用 `React.lazy` 引入，库与其
   CSS 进独立 chunk，不进首屏。
 - 抽屉缩略图必须包在**确定尺寸**的按钮里（`.fm-preview-image-btn` 的

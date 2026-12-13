@@ -701,6 +701,7 @@
   "preview.download": "Download file",
   "preview.openFullSize": "View full size",
   "preview.closeFullSize": "Close",
+  "preview.resetZoom": "Reset to fit",
   "mobile.terminal": "Terminal",
   "mobile.chat": "Chat",
   "mobile.navLabel": "Main panels",

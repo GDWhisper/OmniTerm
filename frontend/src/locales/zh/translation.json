@@ -701,6 +701,7 @@
   "preview.download": "下载文件",
   "preview.openFullSize": "查看大图",
   "preview.closeFullSize": "关闭",
+  "preview.resetZoom": "复位为适配尺寸",
   "mobile.terminal": "终端",
   "mobile.chat": "聊天",
   "mobile.navLabel": "主要面板",

@@ -82,6 +82,13 @@ describe('FilePreview image lightbox', () => {
     expect(lightboxImg?.getAttribute('src')).toBe(thumbSrc)
     expect(lightboxImg?.getAttribute('alt')).toBe('shot.png')
     expect(document.querySelector('.yarl__portal[role="dialog"]')).not.toBeNull()
+
+    // 复位按钮：刚打开即处于 fit，无平移可复位 → 禁用；
+    // 缩放后的启用态靠真实浏览器验证（jsdom 没有布局，缩放无从断言）
+    const reset = document.querySelector<HTMLButtonElement>('.fm-lightbox__reset')
+    expect(reset).not.toBeNull()
+    expect(reset?.getAttribute('aria-label')).toBe(i18n.t('preview.resetZoom'))
+    expect(reset?.disabled).toBe(true)
   })
 
   it('点 ✕ 关闭浮层', async () => {
