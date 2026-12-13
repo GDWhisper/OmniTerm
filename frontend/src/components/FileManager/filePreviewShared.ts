@@ -44,6 +44,16 @@ export const LIGHTBOX_MAX_PIXEL_RATIO = 4
 /** 大图浮层淡入时长（库默认 250ms 拖沓，收短对齐本应用的轻量过渡） */
 export const LIGHTBOX_FADE_MS = 150
 
+/**
+ * 滚轮一格（鼠标一格 Δy ≈ 100）的缩放倍率因子。库的公式是
+ * `zoom × (1 + |Δy| / factor) ^ sign(Δy)`，故 factor 越大步进越细：
+ * - 库默认 100 → 一格 ×2（1→2→4→8），粗糙到无法微调到想要的倍率；
+ * - 取 800 → 一格 ×1.125（+12.5%），1→1.13→1.27…，约 20 格到上限 10.6×，
+ *   也约 10 格缩到下限 0.25。
+ * 触控板每次事件 Δy 很小（1–5），按比例累加，天然更细。要更细/更粗只改这个值。
+ */
+export const LIGHTBOX_WHEEL_ZOOM_FACTOR = 800
+
 /** 支持预览的图片扩展名 */
 export const IMAGE_EXTS: Record<string, true> = { png: true, jpg: true, jpeg: true, gif: true, svg: true, webp: true, bmp: true, ico: true }
 

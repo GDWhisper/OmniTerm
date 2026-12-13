@@ -859,8 +859,9 @@ Section 拆分原则同构（2026-08-03 `Sidebar.tsx` 拆分确立，实施计�
 
 **约定**：
 
-- 缩放档位与 `maxZoomPixelRatio` 常量只在 `filePreviewShared.ts`
-  （`LIGHTBOX_MIN_ZOOM` / `LIGHTBOX_MAX_ZOOM` / `LIGHTBOX_MAX_PIXEL_RATIO`），
+- 缩放档位、`maxZoomPixelRatio` 与滚轮步进（`wheelZoomDistanceFactor`）常量只在
+  `filePreviewShared.ts`（`LIGHTBOX_MIN_ZOOM` / `LIGHTBOX_MAX_ZOOM` /
+  `LIGHTBOX_MAX_PIXEL_RATIO` / `LIGHTBOX_WHEEL_ZOOM_FACTOR`），
   组件里不写字面量。**图片 slide 的上限由 pixelRatio × 自然像素 / 适配尺寸
   决定，`zoom.maxZoom` 只对非图片 slide 生效**——库默认 pixelRatio=1 会让
   64px 图标的上限算成 1×（滚轮毫无反应），故显式取 4。

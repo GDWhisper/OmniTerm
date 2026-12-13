@@ -4,7 +4,13 @@ import Lightbox from 'yet-another-react-lightbox'
 import type { ZoomRef } from 'yet-another-react-lightbox'
 import Zoom from 'yet-another-react-lightbox/plugins/zoom'
 import 'yet-another-react-lightbox/styles.css'
-import { LIGHTBOX_FADE_MS, LIGHTBOX_MAX_PIXEL_RATIO, LIGHTBOX_MAX_ZOOM, LIGHTBOX_MIN_ZOOM } from './filePreviewShared'
+import {
+  LIGHTBOX_FADE_MS,
+  LIGHTBOX_MAX_PIXEL_RATIO,
+  LIGHTBOX_MAX_ZOOM,
+  LIGHTBOX_MIN_ZOOM,
+  LIGHTBOX_WHEEL_ZOOM_FACTOR,
+} from './filePreviewShared'
 
 interface ImageLightboxProps {
   /** 图片 URL（已含 cache-bust 版本号，外部变更后随 FilePreview 一起更新） */
@@ -54,6 +60,7 @@ export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
         minZoom: LIGHTBOX_MIN_ZOOM,
         maxZoom: LIGHTBOX_MAX_ZOOM,
         maxZoomPixelRatio: LIGHTBOX_MAX_PIXEL_RATIO,
+        wheelZoomDistanceFactor: LIGHTBOX_WHEEL_ZOOM_FACTOR,
       }}
       // 缩放/平移会改变 zoom 换回组件 state，只驱动复位按钮的可用性
       on={{ zoom: ({ zoom: next }) => setZoom(next) }}
