@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { copyText } from './clipboard'
+import { copyText, copyWithToast } from './clipboard'
+import { useToastStore } from '../stores/toastStore'
 
 describe('copyText', () => {
   afterEach(() => {
@@ -67,5 +68,38 @@ describe('copyText', () => {
     })
     await expect(copyText('')).resolves.toBe(true)
     expect(writeText).not.toHaveBeenCalled()
+  })
+})
+
+describe('copyWithToast', () => {
+  afterEach(() => {
+    useToastStore.setState({ toasts: [] })
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+    Reflect.deleteProperty(document, 'execCommand')
+  })
+
+  it('成功：发一条 success toast（用成功文案），返回 true', async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn().mockResolvedValue(undefined) },
+    })
+
+    await expect(copyWithToast('id-1', 'ID copied', 'Copy failed')).resolves.toBe(true)
+    expect(useToastStore.getState().toasts.map((x) => [x.type, x.message])).toEqual([
+      ['success', 'ID copied'],
+    ])
+  })
+
+  it('失败：发一条 error toast（用失败文案），返回 false，不静默', async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+    })
+    document.execCommand = vi.fn().mockReturnValue(false) as typeof document.execCommand
+
+    await expect(copyWithToast('id-1', 'ID copied', 'Copy failed')).resolves.toBe(false)
+    expect(useToastStore.getState().toasts.map((x) => [x.type, x.message])).toEqual([
+      ['error', 'Copy failed'],
+    ])
   })
 })

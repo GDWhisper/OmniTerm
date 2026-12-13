@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { MENU_MIN_WIDTH, clampMenuPosition } from './contextMenuGeometry'
 
 export interface ContextMenuPoint {
   x: number
@@ -14,15 +15,6 @@ export interface ContextMenuItem {
   danger?: boolean
   run: () => void
 }
-
-/** Menu width floor in px; also drives the horizontal viewport clamp. */
-const MENU_MIN_WIDTH = 160
-/** Per-item height estimate (padding + 13px reader font) for the vertical clamp.
- *  40px keeps the historical 2-item menu estimate at 88px (SessionContextMenu
- *  tests pin that value). */
-const ITEM_HEIGHT = 40
-const MENU_PADDING = 8
-const VIEWPORT_MARGIN = 4
 
 /**
  * Portal context menu shared by desktop right-click and touch long-press.
@@ -51,9 +43,7 @@ export function ContextMenu(props: {
 
   if (!point) return null
 
-  const x = Math.max(VIEWPORT_MARGIN, Math.min(point.x, window.innerWidth - minWidth - VIEWPORT_MARGIN))
-  const menuHeight = items.length * ITEM_HEIGHT + MENU_PADDING
-  const y = Math.max(VIEWPORT_MARGIN, Math.min(point.y, window.innerHeight - menuHeight - VIEWPORT_MARGIN))
+  const { x, y } = clampMenuPosition(point, items.length, { minWidth })
 
   return createPortal(
     <>

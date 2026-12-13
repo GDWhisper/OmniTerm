@@ -7,6 +7,11 @@ import { Sidebar } from './Sidebar'
 import { useAppStore } from '../../stores/appStore'
 import { useToastStore } from '../../stores/toastStore'
 
+// toast 是全局 store：用例间复位，避免上一用例的 toast 满足下一用例的断言。
+afterEach(() => {
+  useToastStore.setState({ toasts: [] })
+})
+
 // Mock api/client
 vi.mock('../../api/client', () => ({
   api: {
@@ -526,6 +531,16 @@ describe('Sidebar 批量操作', () => {
     ;(btn as HTMLElement).click()
   }
 
+  /** 剪贴板打桩（jsdom 无 navigator.clipboard）；配合 restoreClipboard 复原。 */
+  function stubClipboard(writeText: (text: string) => Promise<void>) {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+  }
+
+  /** jsdom 原本没有 clipboard 属性 → 直接摘掉，不残留桩。 */
+  function restoreClipboard() {
+    Reflect.deleteProperty(navigator, 'clipboard')
+  }
+
   function batchButton(label: string): HTMLButtonElement {
     const btn = [...container.querySelectorAll('button')].find((b) => b.textContent === label)
     expect(btn, `批量按钮未渲染: ${label}`).toBeTruthy()
@@ -593,8 +608,7 @@ describe('Sidebar 批量操作', () => {
 
   it('右键 → 复制会话 ID：剪贴板收到该行 sessions.id 并 toast 成功', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-    useToastStore.setState({ toasts: [] })
+    stubClipboard(writeText)
 
     try {
       await renderSidebar()
@@ -610,8 +624,27 @@ describe('Sidebar 批量操作', () => {
       // 菜单点完即关（ContextMenu 的既有契约，不是本项特有行为）
       expect(document.body.querySelector('.context-menu-item')).toBeNull()
     } finally {
-      // 恢复 navigator.clipboard 原始状态（jsdom 默认无此属性）
-      Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+      restoreClipboard()
+    }
+  })
+
+  it('右键 → 复制会话 ID：两条复制路径都失败时 toast 报错，不静默', async () => {
+    // writeText 被拒 + jsdom 未实现 execCommand → copyText 返回 false
+    const writeText = vi.fn().mockRejectedValue(new Error('denied'))
+    stubClipboard(writeText)
+
+    try {
+      await renderSidebar()
+      // 终端会话同样有 DB id，菜单项必须一致可用
+      await openContextMenu('term-session')
+      await clickMenuItem('Copy Session ID')
+
+      await vi.waitFor(() => {
+        const toasts = useToastStore.getState().toasts
+        expect(toasts.find((x) => x.message === 'Copy failed')?.type).toBe('error')
+      })
+    } finally {
+      restoreClipboard()
     }
   })
 })

@@ -2,6 +2,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { SessionContextMenu, type SessionContextMenuState } from './SessionContextMenu'
+import {
+  MENU_ITEM_HEIGHT,
+  MENU_MIN_WIDTH,
+  MENU_PADDING,
+  MENU_VIEWPORT_MARGIN,
+} from '../Common/contextMenuGeometry'
 import type { Session } from '../../api/client'
 
 vi.mock('react-i18next', () => ({
@@ -123,11 +129,12 @@ describe('SessionContextMenu', () => {
     const menuEl = document.body.querySelector('.pixel-float') as HTMLElement
     const left = parseInt(menuEl.style.left, 10)
     const top = parseInt(menuEl.style.top, 10)
-    expect(left).toBeLessThanOrEqual(window.innerWidth - 160)
-    // 菜单高 = 4 项 × 40 + 8 内边距（ACP 会话含「导出为 Markdown」与「复制会话 ID」）。
-    expect(top).toBeLessThanOrEqual(window.innerHeight - 168)
-    expect(left).toBeGreaterThanOrEqual(0)
-    expect(top).toBeGreaterThanOrEqual(0)
+    // ACP 会话共 4 项（批量操作 / 重命名 / 导出为 Markdown / 复制会话 ID）：
+    // 超出右/下缘回拉到留 4px 余量的位置——项数变了这里要改，那正是目的。
+    expect(left).toBe(window.innerWidth - MENU_MIN_WIDTH - MENU_VIEWPORT_MARGIN)
+    expect(top).toBe(
+      window.innerHeight - (4 * MENU_ITEM_HEIGHT + MENU_PADDING) - MENU_VIEWPORT_MARGIN,
+    )
   })
 
   it('ACP 会话显示「导出为 Markdown」，点击触发回调', () => {

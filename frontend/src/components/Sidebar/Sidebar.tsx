@@ -20,7 +20,7 @@ import { ProjectCard } from './ProjectCard'
 import { sessionsForWorktree } from '../../utils/worktreeSessions'
 import { computeProjectReorder } from '../../utils/projectReorder'
 import { autoScrollNearEdge } from '../../utils/edgeAutoScroll'
-import { copyText } from '../../utils/clipboard'
+import { copyWithToast } from '../../utils/clipboard'
 import { hapticTap } from '../../utils/haptics'
 import { RenameDialog, type RenameTarget } from './RenameDialog'
 import { DeleteConfirmDialog, type DeleteTarget } from './DeleteConfirmDialog'
@@ -938,17 +938,16 @@ export function Sidebar() {
 
   // 菜单「复制会话 ID」：复制 `sessions.id`（DB 主键）——聊天记录、归档行、
   // `chat_messages.session_id` 都以它为键，贴给后续排查 / 接手会话用。
-  // 菜单随即关闭，复制成败各一条 toast（剪贴板 util 不静默失败）。
+  // 菜单随即关闭，复制成败各一条 toast（走 copyWithToast，不静默失败）。
   const handleCopySessionId = useCallback(
     (session: Session) => {
-      void copyText(session.id).then((ok) => {
-        addToast(
-          ok ? 'success' : 'error',
-          ok ? t('sidebar.sessionIdCopied') : t('sidebar.sessionIdCopyFailed'),
-        )
-      })
+      void copyWithToast(
+        session.id,
+        t('sidebar.sessionIdCopied'),
+        t('sidebar.sessionIdCopyFailed'),
+      )
     },
-    [addToast, t],
+    [t],
   )
 
   // 菜单「导出为 Markdown」：导出该会话的完整历史为 .md 文件。

@@ -280,6 +280,11 @@
 - **菜单状态提升到列表容器**（Sidebar），菜单是**单实例 portal**（`.pixel-float` +
   全屏遮罩 + Esc + 视口 clamp）；行组件只上报 `(session, point)`。理由：菜单里的
   一级动作（进入批量选择并预选当前行）要改容器级状态，行内状态表达不了。
+- **视口 clamp 的唯一真源**是 `frontend/src/components/Common/contextMenuGeometry.ts`
+  （`clampMenuPosition` 纯函数 + `MENU_MIN_WIDTH` / `MENU_ITEM_HEIGHT` / `MENU_PADDING` / `MENU_VIEWPORT_MARGIN`）。
+  菜单项数按 `items.length` 动态估算（加/删项零改动）；但**改条目尺寸**（ui-style-guide
+  §6.3）必须同步 `MENU_ITEM_HEIGHT`，否则贴底的菜单会被裁切。测试直接断言纯函数
+  （jsdom 无布局，读 DOM 尺寸恒为 0，断言只能验算法）。
 - **选择模式语义切换**：`selectionMode` 为 true 时行点击从「激活」改为「切换勾选」，
   行首渲染 checkbox（复用 `.fm-checkbox`），行内 action 按钮**条件不渲染**
   （`.row-action` 在 `pointer: coarse` 下恒显，不能靠 opacity 隐藏）。
