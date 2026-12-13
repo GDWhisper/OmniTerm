@@ -8,6 +8,8 @@ import { useAppStore } from '../../stores/appStore'
 import { useAgentStore } from '../../stores/agentStore'
 import { useToastStore } from '../../stores/toastStore'
 import { api } from '../../api/client'
+import en from '../../locales/en/translation.json'
+import zh from '../../locales/zh/translation.json'
 
 vi.mock('../../api/client', () => ({
   api: { createSession: vi.fn().mockResolvedValue({ id: 'sess-new', name: 'test' }) },
@@ -366,17 +368,22 @@ describe('CreateSessionModal', () => {
     expect(lastToast()).toBe(i18n.t('sidebar.sessionCreated', { name: '排查回填缺陷' }))
   })
 
-  // 组件与断言都走 i18n.t：key 缺失时两边一起回退成 key，测试仍会通过。
-  // 这里直接验证两套 locale 都有真实译文。
-  it.each(['en', 'zh'])('四个会话类型文案在 %s 下都有真实译文', (lng) => {
-    const t = i18n.getFixedT(lng)
-    for (const key of [
-      'sidebar.sessionTypeTerminalLabel',
-      'sidebar.sessionTypeTerminalHint',
-      'sidebar.sessionTypeAcpHint',
-      'sidebar.sessionTypeEngineLabel',
-    ]) {
-      expect(t(key, { engine: 'tmux' })).not.toBe(key)
+  // 组件与断言都走 i18n.t：key 缺失时两边一起回退成 key，测试仍会通过；而
+  // i18n 的 fallbackLng='en' 又会让「只有 zh 缺」的情况静默回退到英文。
+  // 所以直接读两份 JSON，确认四个 key 各自都有非空译文。
+  const SESSION_TYPE_KEYS = [
+    'sidebar.sessionTypeTerminalLabel',
+    'sidebar.sessionTypeTerminalHint',
+    'sidebar.sessionTypeAcpHint',
+    'sidebar.sessionTypeEngineLabel',
+  ] as const
+
+  it.each([
+    ['en', en],
+    ['zh', zh],
+  ])('四个会话类型文案在 %s 的 locale 文件里都有非空译文', (_lng, bundle) => {
+    for (const key of SESSION_TYPE_KEYS) {
+      expect(bundle[key], key).toBeTruthy()
     }
   })
 })

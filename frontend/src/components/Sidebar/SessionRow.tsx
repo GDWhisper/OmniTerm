@@ -28,10 +28,17 @@ const ENGINE_BADGE_STYLE: CSSProperties = {
   color: 'var(--text-faint)',
 }
 
-/** ACP 进程驻留的徽标色（深木底上的亮绿）。终端徽标用中性奶白，
- *  不把「绿=存活」的语义套到 tmux/pty 上。 */
+/**
+ * 徽标三色。底色固定是 `--wood-shadow #3A2E1F`（两套主题同值），所以前景色
+ * 也必须主题无关——原先「已释放」用 `var(--text-faint)`，暗色下是 `#484F58`，
+ * 在木底上只有 1.59:1，几乎不可见。
+ *
+ * 亮度层级：驻留绿 8.59:1 > 终端 6.73:1 > 已释放 5.57:1（均在木底上），
+ * 「进程活着」仍然是最抢眼的一档，终端徽标不再比它更亮。
+ */
 const ENGINE_BADGE_ALIVE = '#7EE787'
-const ENGINE_BADGE_TERMINAL = '#EADFC4'
+const ENGINE_BADGE_TERMINAL = '#C9B88A'
+const ENGINE_BADGE_RELEASED = '#B8A68A'
 
 const MARQUEE_PX_PER_SECOND = 25
 const MARQUEE_MIN_SECONDS = 6
@@ -216,7 +223,7 @@ export const SessionRow = memo(function SessionRow({
           className="status-badge-3d font-pixel"
           style={{
             ...ENGINE_BADGE_STYLE,
-            color: session.acp_process_alive ? ENGINE_BADGE_ALIVE : 'var(--text-faint)',
+            color: session.acp_process_alive ? ENGINE_BADGE_ALIVE : ENGINE_BADGE_RELEASED,
           }}
           title={
             session.acp_process_alive

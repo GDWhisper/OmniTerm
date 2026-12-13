@@ -289,6 +289,16 @@ The sidebar logo uses a separate `.logo-title-bar` with larger padding (`14px 10
 | Box-shadow | **inset 4 边**（见下） | 严防 border / outer shadow 误读为可点 |
 | Border-radius | `0` | 全局硬角 |
 
+**会话行引擎徽标（`A` / `>_`，2026-12-13）**：同一 pattern 的变体，绝对定位在会话行左侧缩进槽。三档**固定**前景色（底色恒为 `--wood-shadow`，两套主题同值，故前景色也不能随主题翻转）：
+
+| 档 | 前景色 | 木底对比度 | 语义 |
+|---|---|---|---|
+| ACP 进程驻留 | `#7EE787` | 8.59:1 | agent 进程还活着 |
+| 终端（tmux / pty） | `#C9B88A` | 6.73:1 | 中性，不承载存活语义 |
+| ACP 已释放 | `#B8A68A` | 5.57:1 | 进程已回收 |
+
+亮度层级刻意做成「驻留 > 终端 > 已释放」。**不要**用 `var(--text-faint)`：暗色主题下它是 `#484F58`，在木底上只有 1.59:1，「已释放」会几乎不可见。常量集中在 `SessionRow.tsx` 顶部（`ENGINE_BADGE_*`），改色须同步核算上表。
+
 #### Inset 3D 立体感（必须）
 
 单纯的纯色黑底是「纸片」，加 inset 后变成「木板中鐵入的铁环」质感。

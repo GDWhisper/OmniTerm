@@ -13,8 +13,8 @@ vi.mock('react-i18next', () => ({
 
 /** jsdom 把内联 hex 归一化成 rgb()，这里写序列化后的值。 */
 const ALIVE_COLOR = 'rgb(126, 231, 135)'
-const RELEASED_COLOR = 'var(--text-faint)'
-const TERMINAL_COLOR = 'rgb(234, 223, 196)'
+const RELEASED_COLOR = 'rgb(184, 166, 138)'
+const TERMINAL_COLOR = 'rgb(201, 184, 138)'
 
 function makeSession(overrides: Partial<Session> = {}): Session {
   return {

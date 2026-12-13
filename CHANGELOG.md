@@ -64,7 +64,7 @@ Prefix each entry with the area it affects:
 ### Changed
 
 - [frontend] 新建会话弹窗的终端/ACP 说明与「引擎」标签改走 i18n（原先硬编码中文，英文界面中英混排）；创建成功 toast 改用会话实际显示名，不再对未填名会话报「未命名」（与侧栏的 tmux 名/agent 标题一致） (`frontend/src/components/Sidebar/CreateSessionModal.tsx`、`frontend/src/locales/{en,zh}/translation.json`) (2026-12-12 21:05)
-- [frontend] 终端会话行新增 `>_` 引擎徽标（与 ACP 的 `A` 同槽，一眼区分类型；ACP 徽标保留「绿=进程驻留 / 灰=已释放」，终端徽标用中性色）；静止会话不再画灰色状态点（保留占位），避免被误读成未勾选的 checkbox (`frontend/src/components/Sidebar/SessionRow.tsx`) (2026-12-12 21:05)
+- [frontend] 终端会话行新增 `>_` 引擎徽标（与 ACP 的 `A` 同槽，一眼区分类型；ACP 徽标保留「绿=进程驻留 / 灰=已释放」，终端徽标用中性色；已释放态改用主题无关的 `#B8A68A`，暗色主题下不再因 `--text-faint` 只有 1.59:1 而几乎不可见）；静止会话不再画灰色状态点（保留占位），避免被误读成未勾选的 checkbox (`frontend/src/components/Sidebar/SessionRow.tsx`) (2026-12-12 21:05)
 - [frontend] 行内代码底色由 `#E4D199` 调浅为 `#E8D7AE`（与气泡底 1.16:1 → 1.09:1，仍可辨但不再像被选中的文本）；`--reader-font` / `READER_FONT` 字体栈补 CJK 等宽字体，宿主装有该字体时中文句号「。」不再回退成居中小圆点 (`frontend/src/index.css`、`frontend/src/utils/fonts.ts`) (2026-12-12 21:05)
 - [frontend] GIT 工作区干净时提交区折叠为一行（「✓ 没有可提交的更改」+「提交…」展开按钮），不再无变更也占面板约 1/4 高度；有变更时自动展开，切换会话时折叠态复位 (`frontend/src/components/GitPanel/GitPanel.tsx`、`frontend/src/index.css`) (2026-12-12 21:05)
 - [frontend] 未手写名的会话默认显示名由 `agent_MMdd-HHmm` 改为秒级 `agent_MMdd-HHmmss`：同一分钟内创建多个同 agent 会话不再得到完全相同的名字（实测三个 `Pi ACP_0829-0027`）；命名优先级与「用户手写名不被覆盖」的规则不变 (`frontend/src/utils/sessionDisplayName.ts`、`docs/dev/plans/2026-10-16-session-title-backfill.md`) (2026-12-12 21:05)

@@ -1,6 +1,6 @@
 # 前端界面审查发现项（交互 + 审美）
 
-> 状态：**U01–U20 全部实施 2026-12-13**（P0 / P1 审美 / P1 交互 / P2 细节）。P0 / P1 审美 / P1 交互三阶段已完成「独立子代理审核 → 修复 → 同审查者复查」闭环；P2 已完成首轮审核与修复（见 §12），复查结论待回写
+> 状态：**U01–U20 全部实施 2026-12-13**（P0 / P1 审美 / P1 交互 / P2 细节）。四个阶段均完成「独立子代理审核 → 修复 → 同一审查者复查」闭环（P2 见 §12 / §13）
 > 来源：2026-12-12 实机走查（dev 实例，headless Chromium）
 > 触发条件：排期前端体验向改进；或修改下表所列文件时顺带处理对应项
 > 关联：`docs/visual-design/ui-style-guide.md`（视觉规格）、`docs/architecture/frontend-patterns.md`（组件结构）、`docs/dev/plans/backlog/improvement-directions-remaining.md`（其余体验向 backlog）
@@ -199,7 +199,7 @@
 
 ## 12. P2 审核修正（2026-12-13，独立子代理首轮审查后）
 
-审查结论 **request changes**：1 条 major（U17 回归）+ 5 条 minor + 2 条 nit。逐条处理：
+审查结论 **request changes**：1 条 major（U17 回归）+ 7 条 minor + 2 条 nit。逐条处理：
 
 | 级别 | 问题 | 处理 |
 |---|---|---|
@@ -208,10 +208,11 @@
 | minor | U19 干净态两条同文案，且新 key `git.treeClean` 与既有 `git.cleanWorktree` 逐字重复 | 折叠条改用独立 key `git.noChangesToCommit`（「没有可提交的更改」/「No changes to commit」），与文件区空态的「工作区干净」区分；删除重复 key |
 | minor | `commitBoxOpen` 未随 bind 变化重置（GitPanel 单实例、切换会话会残留展开态） | 在 bind 重置 effect 里补 `setCommitBoxOpen(false)`，与其余 per-repo 状态一致 |
 | minor | U20 文档仍写「与历史逐字相同」/ 旧分钟格式 | `title-backfill` D2 改为「同源，2026-12-13 起加秒，历史名会多出秒位」；`sessionDisplayName.ts` 头部注释同步；`frontend.md` / `backend.md` 已为 `MMdd-HHmmss` |
-| minor | `ui-style-guide` 字体栈未同步 | §2 `.font-reader` 与 §1.3 `--reader-font` 补三个 CJK 字体并注明「依赖宿主安装，未随包分发」 |
+| minor | `ui-style-guide` 字体栈未同步 | §2 Font Layers 的 `.font-reader` 与 §2 CSS Variables 的 `--reader-font` 补三个 CJK 字体并注明「依赖宿主安装，未随包分发」 |
 | minor | §4 表 U20 行多一个状态单元格 | 已删（现为 5 列） |
 | nit | 未知 `runtime_kind` 被标成 tmux | 改显式三分支：pty / tmux / 其它 → 中性 title `sidebar.sessionTypeLabel`；补测试 |
 | nit | 状态点 `--text-faint` 兜底成死分支、`activity-pulse` 仍挂给隐藏点 | 注释标明该档只为类型完整；`activity-pulse` 改为与 `showDot` 取交集 |
+| minor | U18 字形修复依赖宿主字体，「computed fontFamily 含 CJK 字体」不足以证明生效 | 按「实证 + 如实披露边界」处置，见下方实证段；未随包分发字体（成本另评估） |
 
 **U18 字形修复的实证（回应「computed fontFamily 不证明字体可用」）**：
 
@@ -223,3 +224,17 @@
 **补充测试**：CreateSessionModal 补 3 例 toast 名称（未填名 tmux 名 / 未填名 ACP 秒级默认名 / 手写名）+ 1 例「四个会话类型 key 在 en、zh 都有真实译文」（原断言与组件同走 `i18n.t`，key 缺失时会一起回退成 key 而假绿）；`sessionDisplayName` 补 1 例「同一秒仍会重名」的已知边界。
 
 **验证**：`tsc -b --force` 无错；`pnpm lint` 0 error；前端全量测试通过（SessionRow 20 例、CreateSessionModal 22 例、sessionDisplayName 17 例）。实机 1440×900：三档行内代码色板、句号字形、ACP 徽标颜色。
+
+## 13. P2 复查结论与收尾（2026-12-13，同一审查者 T3）
+
+**复查结论：approve with comments**——首轮 1 条 major 与 9 条 minor/nit 全部修复（其中「CJK 字体未随包分发」按「实证 + 如实披露边界」处置，`fc-list` 部分由审查者独立复核），修复未引入功能性回归。复查另提 2 条 minor + 3 条 nit，均已处理：
+
+| 级别 | 问题 | 处理 |
+|---|---|---|
+| minor | 「两套 locale 都有真实译文」断言挡不住 zh 单边缺 key（`fallbackLng: 'en'` 会让只有 zh 缺的 key 静默回退英文） | 改为直接 `import` 两份 `translation.json`，断言四个 key 各自非空——不再经过 i18n 的 fallback |
+| minor | §12 计数与章节引用不准（写 5 条 minor 实为 7 条；`--reader-font` 写成 §1.3，实为 §2 CSS Variables） | 计数改 1 major + 7 minor + 2 nit，并把第 7 条（CJK 字体验证方式）补成表行；章节引用改为 §2 Font Layers / §2 CSS Variables |
+| nit | 暗色主题下「已释放」ACP 徽标对比度仅 1.59:1（`--text-faint #484F58` on `--wood-shadow`） | **已修**：徽标三色改为主题无关常量——驻留 `#7EE787` 8.59:1、终端 `#C9B88A` 6.73:1、已释放 `#B8A68A` 5.57:1。底色恒为 `--wood-shadow`（两套主题同值），前景色本就不该随主题翻转 |
+| nit | 终端徽标 `#EADFC4`（9.97:1）比驻留 ACP 的绿（8.59:1）更亮，层级反了 | **已修**：终端改 `#C9B88A`（6.73:1），亮度层级变为「驻留 > 终端 > 已释放」 |
+| nit | 徽标 `#EADFC4` 与行内代码 `#E8D7AE` 数值接近、易漂移 | 终端色改 `#C9B88A` 后不再相近；三个常量集中在 `SessionRow.tsx` 顶部并在 `ui-style-guide` §4.1 落成带对比度的三档色表（改色须同步核算） |
+
+**验证**：`tsc -b --force` 无错；`pnpm lint` 0 error；前端全量测试通过（SessionRow 20 例、CreateSessionModal 22 例含新增 JSON 直读断言）。
