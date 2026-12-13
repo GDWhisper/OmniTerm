@@ -27,6 +27,7 @@ use crate::acp::async_tasks::{
 use crate::acp::chat_persistence;
 use crate::acp::config_prefs;
 use crate::acp::config_prefs::PinOutcome;
+use crate::acp::config_prefs::PinPolicy;
 /// 恢复结果语义在 `config_prefs` 单点定义（含 `allows_pin` 门控）。
 use crate::acp::config_prefs::RestoreOutcome;
 use crate::acp::handler::{self, SeqNotification};
@@ -1975,22 +1976,28 @@ impl AcpClient {
     /// - load 路径：`spawn_and_load` 的缓存恒为空（不发送 NewSession），必须等
     ///   `load_session` 返回（缓存被 `LoadSessionResponse.config_options` 回填）后再调用。
     ///
-    /// 过滤规则（§8 多实现兼容）：`config_id` 不在 agent 当前配置集合中，或其值不再被
-    /// 当前选项接受 → **删该会话级行**（见 `config_prefs::plan_restore`）并 warn；
+    /// 过滤规则（§8 多实现兼容，见 `config_prefs::plan_restore`）：`config_id` 已不在
+    /// agent 当前集合 → **删该会话级行**；`config_id` 仍在但值不再被接受 → **保留行只
+    /// 不下发**（`SkipInvalid`：选项集合运行期可变，删行会永久丢掉用户选择）；
     /// 缓存为空（agent 尚未上报）→ 整体跳过，不删不写。
     /// 单项目失败静默跳过 + warn；整体 10s 超时，防止拖慢会话建立/恢复。
-    /// 返回 [`RestoreOutcome`]：只有 `Completed` 才表示「agent 配置集合可信且恢复
-    /// 未超时」，调用方才可据此继续 [`Self::pin_current_model`]。注意**「没有可恢复
-    /// 偏好」不是跳过锚定的理由**（新建会话、升级前旧会话都是这种形态，它们恰恰
-    /// 是最需要补锚定的），这类情况返回 `Completed`。
+    ///
+    /// 返回 [`config_prefs::RestoreReport`]：`outcome` 只答「缓存可不可信」（只有
+    /// `Completed` 可继续 [`Self::pin_current_model`]；注意**「没有可恢复偏好」不是跳过
+    /// 锚定的理由**——新建会话、升级前旧会话恰恰最需要补锚定），`model_invalidated`
+    /// 另答「会话级模型行的旧值是否已作废」（true 时允许本次锚定覆盖它，否则会话会
+    /// 永久钉在 agent 全局默认）。
     ///
     /// 只写会话级、不改 agent 级：恢复动作表达的是「这个会话上次是什么」，不是
     /// 「这个 agent 的默认值应该改成什么」。否则多会话各自锚定不同模型时，全局
     /// 默认值会随最后恢复的会话来回跳（见 [`Self::set_config_option_restored`]）。
-    pub async fn restore_config_prefs(&self) -> RestoreOutcome {
+    pub async fn restore_config_prefs(&self) -> config_prefs::RestoreReport {
         let Some(handle) = self.config_prefs.lock().ok().and_then(|g| g.clone()) else {
             // 能力探针会话：没有句柄就没有可恢复项，也无从锚定（pin 同样 no-op）。
-            return config_prefs::restore_outcome(true, false);
+            return config_prefs::RestoreReport {
+                outcome: RestoreOutcome::NoHandle,
+                model_invalidated: false,
+            };
         };
         // 会话级覆盖 agent 级（restore 同一 session 时用户上次的会话内设置优先）。
         // 读失败不能静默当成「无偏好」：那会把锚定一并关掉且不留痕迹。
@@ -1998,7 +2005,10 @@ impl AcpClient {
             Ok(v) => v,
             Err(e) => {
                 tracing::warn!(error = %e, "read agent config prefs failed; skipping restore");
-                return RestoreOutcome::PrefsReadFailed;
+                return config_prefs::RestoreReport {
+                    outcome: RestoreOutcome::PrefsReadFailed,
+                    model_invalidated: false,
+                };
             }
         };
         let session = match config_prefs::list_session_configs(&handle.db, &handle.db_session_id)
@@ -2007,7 +2017,10 @@ impl AcpClient {
             Ok(v) => v,
             Err(e) => {
                 tracing::warn!(error = %e, "read session config prefs failed; skipping restore");
-                return RestoreOutcome::PrefsReadFailed;
+                return config_prefs::RestoreReport {
+                    outcome: RestoreOutcome::PrefsReadFailed,
+                    model_invalidated: false,
+                };
             }
         };
         let merged = config_prefs::merge_prefs(agent, session);
@@ -2018,13 +2031,19 @@ impl AcpClient {
         // 「agent 已移除该项」，把用户的会话级设置清掉。
         if opts.is_empty() {
             tracing::debug!("restore config prefs skipped: no agent config options cached yet");
-            return config_prefs::restore_outcome(false, false);
+            return config_prefs::RestoreReport {
+                outcome: config_prefs::restore_outcome(false, false),
+                model_invalidated: false,
+            };
         }
 
         // 决策（下发 / 删已移除项 / 保留下发失败的值）抽到纯函数 `plan_restore`，
         // 与 agent 交互的循环只执行。`merged` 为空（新建会话 / 旧会话尚未锚定）不是
         // 跳过理由——它恰恰是最需要补锚定的形态，故继续走到锚定门控。
         let actions = config_prefs::plan_restore(merged, &opts);
+        // 会话级模型行的旧值是否已作废：决定本次锚定能否覆盖已有行。
+        let model_id = config_prefs::find_model_option(&opts).map(|o| o.id.0.to_string());
+        let model_invalidated = config_prefs::model_row_invalidated(&actions, model_id.as_deref());
         let client = self;
         let applied = async move {
             for action in actions {
@@ -2053,7 +2072,8 @@ impl AcpClient {
                         }
                     }
                     // 值暂时不被当前选项接受（模型下线 / 配额收窄等）→ 保留行，不下发。
-                    // 删行会永久丢掉用户的选择；留着它，选项恢复后仍能还原。
+                    // 删行会永久丢掉用户的选择；留着它，选项恢复后仍能还原。若就是模型项，
+                    // `model_invalidated` 会让本次锚定改走覆盖，避免会话被钉在全局默认。
                     config_prefs::RestoreAction::SkipInvalid { config_id } => {
                         tracing::warn!(
                             config_id = %config_id,
@@ -2064,15 +2084,25 @@ impl AcpClient {
             }
         };
         match tokio::time::timeout(Duration::from_secs(10), applied).await {
-            Ok(()) => config_prefs::restore_outcome(true, false),
+            Ok(()) => config_prefs::RestoreReport {
+                outcome: config_prefs::restore_outcome(true, false),
+                model_invalidated,
+            },
             Err(_) => {
                 tracing::warn!("restore_config_prefs timed out after 10s");
-                config_prefs::restore_outcome(true, true)
+                config_prefs::RestoreReport {
+                    outcome: config_prefs::restore_outcome(true, true),
+                    model_invalidated,
+                }
             }
         }
     }
 
     /// 把 agent 当前上报的模型固定为本会话的会话级偏好（已有记录则不改）。
+    ///
+    /// `reanchor` 来自 [`Self::restore_config_prefs`] 的 `model_invalidated`：仅当会话级
+    /// `model` 行的存储值**已不被 agent 接受**时为真，此时允许覆盖——旧值已不可用，
+    /// 不覆盖等于把会话永久钉在 agent 全局默认。否则严格 `DO NOTHING`，让位于用户选择。
     ///
     /// 调用时机：会话创建完成 / 恢复完成、且 [`Self::restore_config_prefs`] 已可
     /// 信（返回 [`RestoreOutcome::Completed`]）之后。动机（2026-12-12
@@ -2084,7 +2114,7 @@ impl AcpClient {
     /// 不锚定的情形（均返回 `false` 并留日志）：无 prefs 句柄（能力探针）、agent 不
     /// 提供模型项 / 模型项歧义（见 `config_prefs::find_model_option`）、值不可序列化
     /// 或超 [`config_prefs::MAX_CONFIG_VALUE_BYTES`]、已有行（`DO NOTHING`）。
-    pub async fn pin_current_model(&self) -> bool {
+    pub async fn pin_current_model(&self, reanchor: bool) -> bool {
         let Some(handle) = self.config_prefs.lock().ok().and_then(|g| g.clone()) else {
             tracing::debug!("skip model pin: no config prefs handle (probe session?)");
             return false;
@@ -2102,11 +2132,13 @@ impl AcpClient {
             tracing::debug!(config_id = %opt.id.0, "skip model pin: empty model value");
             return false;
         }
+        let policy = if reanchor { PinPolicy::Overwrite } else { PinPolicy::OnlyIfAbsent };
         match config_prefs::pin_session_config(
             &handle.db,
             &handle.db_session_id,
             opt.id.0.as_ref(),
             &value,
+            policy,
         )
         .await
         {
@@ -2115,6 +2147,14 @@ impl AcpClient {
                     session_id = %handle.db_session_id,
                     model = %value,
                     "pinned session model (global default changes won't affect this session)"
+                );
+                true
+            }
+            Ok(PinOutcome::Replaced) => {
+                tracing::info!(
+                    session_id = %handle.db_session_id,
+                    model = %value,
+                    "re-anchored session model: stored value no longer accepted by the agent"
                 );
                 true
             }

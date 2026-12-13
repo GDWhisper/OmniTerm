@@ -83,44 +83,74 @@ pub async fn save_agent_pref(
     Ok(())
 }
 
+/// 会话级锚定的写入策略。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinPolicy {
+    /// 已有行一律保留（用户选过 / 更早锚定过）。默认策略。
+    OnlyIfAbsent,
+    /// 覆盖已有行：仅当存储值**已不被 agent 接受**（见
+    /// [`RestoreReport::model_invalidated`]）时使用——否则该会话会永远停在 agent
+    /// 全局默认（漂移固化），而旧值本身已经不可用。
+    Overwrite,
+}
+
 /// 会话级锚定的结果（三分而非 `bool`：调用方要能区分「已有行」与「值被拒」）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PinOutcome {
     /// 新写入（本会话原先没有该配置项）。
     Inserted,
-    /// 已有行（用户主动选过 / 更早锚定过），按 `DO NOTHING` 保留原值。
+    /// 已有行按 [`PinPolicy::OnlyIfAbsent`] 保留原值。
     Exists,
+    /// 已有行按 [`PinPolicy::Overwrite`] 改写。
+    Replaced,
     /// 值超 [`MAX_CONFIG_VALUE_BYTES`]，放弃写入（不截断）。
     TooLarge,
 }
 
-/// 会话级锚定：仅当该会话尚未记录此配置项时写入当前值。
+/// 会话级锚定：把 agent 当前上报的模型固定下来。
 ///
-/// 与 [`save_session_config`] 的差别是 `DO NOTHING`——用于「会话开始时把 agent
-/// 当前模型固定下来」：用户主动 set 过的行（以及更早锚定的行）永不被覆盖。
-/// 返回新写入还是命中已有行（已有行保持不变）。
+/// 与 [`save_session_config`] 的差别是默认 `DO NOTHING`——用于「会话开始时把 agent
+/// 当前模型固定下来」：用户主动 set 过的行（以及更早锚定的行）永不被覆盖。只有
+/// 存储值已失效（`PinPolicy::Overwrite`，restore 报告该值不再被 agent 接受）才改写，
+/// 因为旧值已不可用，不覆盖等于把会话永久钉在 agent 全局默认。
 pub async fn pin_session_config(
     db: &SqlitePool,
     session_id: &str,
     config_id: &str,
     value: &str,
+    policy: PinPolicy,
 ) -> Result<PinOutcome, sqlx::Error> {
     if !value_within_cap(config_id, value) {
         return Ok(PinOutcome::TooLarge);
     }
     let now = chrono::Utc::now().to_rfc3339();
-    let result = sqlx::query(
-        "INSERT INTO session_config_options (session_id, config_id, value, updated_at) \
-         VALUES (?, ?, ?, ?) \
-         ON CONFLICT(session_id, config_id) DO NOTHING",
-    )
-    .bind(session_id)
-    .bind(config_id)
-    .bind(value)
-    .bind(&now)
-    .execute(db)
-    .await?;
-    Ok(if result.rows_affected() > 0 { PinOutcome::Inserted } else { PinOutcome::Exists })
+    let sql = match policy {
+        PinPolicy::OnlyIfAbsent => {
+            "INSERT INTO session_config_options (session_id, config_id, value, updated_at) \
+             VALUES (?, ?, ?, ?) \
+             ON CONFLICT(session_id, config_id) DO NOTHING"
+        }
+        PinPolicy::Overwrite => {
+            "INSERT INTO session_config_options (session_id, config_id, value, updated_at) \
+             VALUES (?, ?, ?, ?) \
+             ON CONFLICT(session_id, config_id) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+        }
+    };
+    let result = sqlx::query(sql)
+        .bind(session_id)
+        .bind(config_id)
+        .bind(value)
+        .bind(&now)
+        .execute(db)
+        .await?;
+    Ok(if result.rows_affected() > 0 {
+        match policy {
+            PinPolicy::OnlyIfAbsent => PinOutcome::Inserted,
+            PinPolicy::Overwrite => PinOutcome::Replaced,
+        }
+    } else {
+        PinOutcome::Exists
+    })
 }
 
 pub async fn list_session_configs(
@@ -280,6 +310,8 @@ pub enum RestoreOutcome {
     Completed,
     /// agent 尚未上报 `config_options`（缓存为空）：信息缺失，不能据此锚定。
     NoAgentConfig,
+    /// 无 prefs 句柄（能力探针会话）：无偏好可恢复，也无从锚定。
+    NoHandle,
     /// 恢复整体超时：缓存可能是恢复前的（= agent 全局默认）值。
     TimedOut,
     /// 读库失败：既不能确认缓存可用，也不能当成「无偏好」静默关掉锚定。
@@ -342,6 +374,34 @@ pub fn plan_restore(
         }
     }
     actions
+}
+
+/// 恢复结果报告：门控（`outcome`）+ 锚定修正信号（`model_invalidated`）。
+///
+/// 两者必须分开：`outcome` 只回答「缓存可不可信」，`model_invalidated` 回答「会话级
+/// 模型行的旧值是否已作废」。后者不为真时锚定必须让位于已有行（用户选择/更早锚定）；
+/// 为真时允许覆盖——旧值已不可用，不覆盖等于把会话永久钉在 agent 全局默认。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RestoreReport {
+    pub outcome: RestoreOutcome,
+    pub model_invalidated: bool,
+}
+
+impl RestoreReport {
+    /// 只有缓存可信且未超时才允许继续 `pin_current_model`。
+    pub fn allows_pin(self) -> bool {
+        self.outcome.allows_pin()
+    }
+}
+
+/// `SkipInvalid` 的项里是否包含当前模型项（决定锚定是否允许覆盖已有行）。
+pub fn model_row_invalidated(actions: &[RestoreAction], model_config_id: Option<&str>) -> bool {
+    let Some(model_id) = model_config_id else {
+        return false;
+    };
+    actions
+        .iter()
+        .any(|a| matches!(a, RestoreAction::SkipInvalid { config_id } if config_id == model_id))
 }
 
 /// 选出「模型」配置项。
@@ -660,7 +720,7 @@ mod tests {
         let pool = test_pool().await;
         let huge = "m".repeat(MAX_CONFIG_VALUE_BYTES + 1);
         assert_eq!(
-            pin_session_config(&pool, "s1", "model", &huge).await.unwrap(),
+            pin_session_config(&pool, "s1", "model", &huge, PinPolicy::OnlyIfAbsent).await.unwrap(),
             PinOutcome::TooLarge
         );
         assert!(list_session_configs(&pool, "s1").await.unwrap().is_empty());
@@ -674,7 +734,9 @@ mod tests {
         // 恰好在上限内 → 正常写入（边界不误杀）。
         let at_cap = "m".repeat(MAX_CONFIG_VALUE_BYTES);
         assert_eq!(
-            pin_session_config(&pool, "s1", "model", &at_cap).await.unwrap(),
+            pin_session_config(&pool, "s1", "model", &at_cap, PinPolicy::OnlyIfAbsent)
+                .await
+                .unwrap(),
             PinOutcome::Inserted
         );
     }
@@ -684,18 +746,65 @@ mod tests {
         let pool = test_pool().await;
         save_session_config(&pool, "s1", "model", "removed-model").await.unwrap();
         assert_eq!(
-            pin_session_config(&pool, "s1", "model", "claude").await.unwrap(),
+            pin_session_config(&pool, "s1", "model", "claude", PinPolicy::OnlyIfAbsent)
+                .await
+                .unwrap(),
             PinOutcome::Exists
         );
         delete_session_config(&pool, "s1", "model").await.unwrap();
         assert_eq!(
-            pin_session_config(&pool, "s1", "model", "claude").await.unwrap(),
+            pin_session_config(&pool, "s1", "model", "claude", PinPolicy::OnlyIfAbsent)
+                .await
+                .unwrap(),
             PinOutcome::Inserted
         );
         assert_eq!(
             list_session_configs(&pool, "s1").await.unwrap(),
             vec![("model".to_string(), "claude".to_string())]
         );
+    }
+
+    #[tokio::test]
+    async fn pin_overwrite_policy_reanchors_an_invalidated_model_row() {
+        let pool = test_pool().await;
+        save_session_config(&pool, "s1", "model", "retired-model").await.unwrap();
+        // 默认策略：让位于已有行（可能是用户主动选的）。
+        assert_eq!(
+            pin_session_config(&pool, "s1", "model", "claude", PinPolicy::OnlyIfAbsent)
+                .await
+                .unwrap(),
+            PinOutcome::Exists
+        );
+        // 存储值已被 agent 作废（restore 报 model_invalidated）→ 允许覆盖，否则会话
+        // 会永久钉在 agent 全局默认。
+        assert_eq!(
+            pin_session_config(&pool, "s1", "model", "claude", PinPolicy::Overwrite).await.unwrap(),
+            PinOutcome::Replaced
+        );
+        assert_eq!(
+            list_session_configs(&pool, "s1").await.unwrap(),
+            vec![("model".to_string(), "claude".to_string())]
+        );
+    }
+
+    #[test]
+    fn model_row_invalidated_only_for_the_model_option() {
+        let model = select_option("model", "Model", "claude", &["claude"]);
+        let opts = [model];
+        let actions = plan_restore(
+            vec![
+                ("model".to_string(), "retired".to_string()),
+                ("mode".to_string(), "x".to_string()),
+            ],
+            &opts,
+        );
+        assert!(model_row_invalidated(&actions, Some("model")));
+        // 其它配置项作废不触发模型重锚（mode 本身已不在集合 → DropStale）。
+        assert!(!model_row_invalidated(&actions, Some("mode")));
+        assert!(!model_row_invalidated(&actions, None));
+        // 值仍被接受（Apply）时不算作废。
+        let valid = plan_restore(vec![("model".to_string(), "claude".to_string())], &opts);
+        assert!(!model_row_invalidated(&valid, Some("model")));
     }
 
     #[tokio::test]
@@ -724,7 +833,9 @@ mod tests {
         // 用户主动设置过 → 锚定必须让位。
         save_session_config(&pool, "s1", "model", "user-choice").await.unwrap();
         assert_eq!(
-            pin_session_config(&pool, "s1", "model", "agent-default").await.unwrap(),
+            pin_session_config(&pool, "s1", "model", "agent-default", PinPolicy::OnlyIfAbsent)
+                .await
+                .unwrap(),
             PinOutcome::Exists
         );
         assert_eq!(
@@ -734,11 +845,11 @@ mod tests {
 
         // 尚无记录 → 写入；再次锚定不重复、不改写。
         assert_eq!(
-            pin_session_config(&pool, "s1", "mode", "plan").await.unwrap(),
+            pin_session_config(&pool, "s1", "mode", "plan", PinPolicy::OnlyIfAbsent).await.unwrap(),
             PinOutcome::Inserted
         );
         assert_eq!(
-            pin_session_config(&pool, "s1", "mode", "auto").await.unwrap(),
+            pin_session_config(&pool, "s1", "mode", "auto", PinPolicy::OnlyIfAbsent).await.unwrap(),
             PinOutcome::Exists
         );
         let mut rows = list_session_configs(&pool, "s1").await.unwrap();
