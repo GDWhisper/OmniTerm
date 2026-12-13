@@ -15,7 +15,11 @@ import type { DeleteTarget } from './DeleteConfirmDialog'
 import type { ContextMenuPoint } from '../Common/ContextMenu'
 import { popoverAnchor } from '../../utils/popover'
 
-/** 左侧缩进槽里的引擎徽标（A / >_）共用视觉，只换文字色。 */
+/**
+ * 左侧缩进槽里的引擎徽标（A / >_）共用视觉。**不含 `color`**：两个分支各自
+ * 显式给色（见下方三色常量），基础样式留一个 `var(--text-faint)` 只会在
+ * 暗色主题下留下一个 1.59:1 的陷阱默认值。
+ */
 const ENGINE_BADGE_STYLE: CSSProperties = {
   position: 'absolute',
   left: -22,
@@ -25,7 +29,6 @@ const ENGINE_BADGE_STYLE: CSSProperties = {
   background: 'var(--wood-shadow, #3A2E1F)',
   fontSize: 8,
   lineHeight: '10px',
-  color: 'var(--text-faint)',
 }
 
 /**

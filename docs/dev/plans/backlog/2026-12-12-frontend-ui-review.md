@@ -203,16 +203,16 @@
 
 | 级别 | 问题 | 处理 |
 |---|---|---|
-| major | U17 重构把 ACP 徽标颜色收敛成常量，`A` 恒为灰，丢掉「绿=进程驻留 / 灰=已释放」语义（与 `docs/architecture/backend.md` 记载的 DEAD 指示相反） | ACP 分支恢复动态色 `session.acp_process_alive ? ENGINE_BADGE_ALIVE : var(--text-faint)`；终端徽标改中性奶白 `ENGINE_BADGE_TERMINAL`（不再把「绿=存活」套到 tmux/pty）。补 2 例测试钉住颜色与 title（含 alive=true/false），并修掉测试写法陷阱：同一 root 连续 `render` 会复用 DOM 节点，属性必须在下一次 render 前读出 |
+| major | U17 重构把 ACP 徽标颜色收敛成常量，`A` 恒为灰，丢掉「绿=进程驻留 / 灰=已释放」语义（与 `docs/architecture/backend.md` 记载的 DEAD 指示相反） | ACP 分支恢复动态色（`acp_process_alive` 决定绿/灰）；终端徽标改中性色（不再把「绿=存活」套到 tmux/pty）。三色的最终取值见 §13（复查后改为主题无关常量）。补 2 例测试钉住颜色与 title（含 alive=true/false），并修掉测试写法陷阱：同一 root 连续 `render` 会复用 DOM 节点，属性必须在下一次 render 前读出 |
 | minor | U18 底色改过头：`#EADFC4` 与气泡 surface 只剩 1.016:1，行内代码基本不可辨 | 取中间档 `#E8D7AE`（vs surface 1.091 / elevated 1.083 / base 1.211；旧值 1.160/1.152/1.288）。实机三档色板比对（`/tmp/u18-swatch.png`）：旧档偏重、中档可辨且不显脏、过浅档与正文同色——中档是唯一同时满足「可区分」与「不像被选中」的取值 |
 | minor | U19 干净态两条同文案，且新 key `git.treeClean` 与既有 `git.cleanWorktree` 逐字重复 | 折叠条改用独立 key `git.noChangesToCommit`（「没有可提交的更改」/「No changes to commit」），与文件区空态的「工作区干净」区分；删除重复 key |
 | minor | `commitBoxOpen` 未随 bind 变化重置（GitPanel 单实例、切换会话会残留展开态） | 在 bind 重置 effect 里补 `setCommitBoxOpen(false)`，与其余 per-repo 状态一致 |
 | minor | U20 文档仍写「与历史逐字相同」/ 旧分钟格式 | `title-backfill` D2 改为「同源，2026-12-13 起加秒，历史名会多出秒位」；`sessionDisplayName.ts` 头部注释同步；`frontend.md` / `backend.md` 已为 `MMdd-HHmmss` |
 | minor | `ui-style-guide` 字体栈未同步 | §2 Font Layers 的 `.font-reader` 与 §2 CSS Variables 的 `--reader-font` 补三个 CJK 字体并注明「依赖宿主安装，未随包分发」 |
 | minor | §4 表 U20 行多一个状态单元格 | 已删（现为 5 列） |
+| minor | U18 字形修复依赖宿主字体，「computed fontFamily 含 CJK 字体」不足以证明生效 | 按「实证 + 如实披露边界」处置，见下方实证段；未随包分发字体（成本另评估） |
 | nit | 未知 `runtime_kind` 被标成 tmux | 改显式三分支：pty / tmux / 其它 → 中性 title `sidebar.sessionTypeLabel`；补测试 |
 | nit | 状态点 `--text-faint` 兜底成死分支、`activity-pulse` 仍挂给隐藏点 | 注释标明该档只为类型完整；`activity-pulse` 改为与 `showDot` 取交集 |
-| minor | U18 字形修复依赖宿主字体，「computed fontFamily 含 CJK 字体」不足以证明生效 | 按「实证 + 如实披露边界」处置，见下方实证段；未随包分发字体（成本另评估） |
 
 **U18 字形修复的实证（回应「computed fontFamily 不证明字体可用」）**：
 
