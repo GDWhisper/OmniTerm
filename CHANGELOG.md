@@ -77,6 +77,7 @@ Prefix each entry with the area it affects:
 
 ### Fixed
 
+- [backend] 会话模型锚定后的两处自愈与边界收紧（审查 0a610864 修复）：① agent 已移除/不再接受该值的**过期**会话级配置行现在会被删除，不再被 `INSERT ... DO NOTHING` 当成「用户已选」而让会话永久停在 agent 全局默认；② 模型锚定只在恢复真正完成（`RestoreOutcome::Completed`）时执行，恢复超时不再把可能仍是全局默认的值固化成锚点；③ `category == Model` 兜底要求候选唯一且为枚举项（协议明写该字段仅用于 UX），多命中时放弃锚定而非错锚；④ 锚定值补 4KB 上限 (`src/acp/client.rs`、`src/acp/config_prefs.rs`、`src/api/sessions.rs`、`src/ws/acp.rs`) (2026-12-13 01:30)
 - [frontend] 终端 Shift 拖选自动复制在**复制失败**时仍提示「文本已复制」（错误文案掩盖失败，用户会以为已复制）；现失败提示「复制失败」，并补回归测试锁住成败两条文案 (`frontend/src/hooks/useTerminal.ts`、`frontend/src/locales/{en,zh}/translation.json`) (2026-12-12 19:24)
 - [frontend] Git HISTORY 复制 SHA 失败时原本静默无反馈，现同样如实报错 (`frontend/src/components/GitPanel/GitPanel.tsx`) (2026-12-12 19:24)
 - [backend] ACP 会话的模型不再随 agent CLI 的全局默认模型变更漂移：会话创建/恢复完成后把 agent 当前模型锚定为会话级偏好（`INSERT ... DO NOTHING`，用户已选值不被覆盖），恢复时只写会话级、不再把会话值提升为 agent 全局默认（避免多会话互相覆盖默认值） (`src/acp/client.rs`、`src/acp/config_prefs.rs`、`src/api/sessions.rs`、`src/ws/acp.rs`) (2026-12-12 18:54)

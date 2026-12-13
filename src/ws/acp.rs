@@ -1081,10 +1081,12 @@ async fn restore_acp_session(
         // ReplayEnd 的 commitReplay 时恢复值覆盖重放默认值，配置栏最终显示用户
         // 上次的设置。
         if load_err.is_none() {
-            task_client.restore_config_prefs().await;
-            // 锚定会话模型：新建时已锚定的会话此处为 no-op；升级前创建的旧会话
-            // 没有 model 记录，这里用当前上报值补一次锚定，从此不再随全局默认漂移。
-            task_client.pin_current_model().await;
+            // 锚定会话模型只在恢复真正完成时做（超时下缓存不可信，见 RestoreOutcome）。
+            if task_client.restore_config_prefs().await == crate::acp::RestoreOutcome::Completed {
+                // 锚定会话模型：新建时已锚定的会话此处为 no-op；升级前创建的旧会话
+                // 没有 model 记录，这里用当前上报值补一次锚定，从此不再随全局默认漂移。
+                task_client.pin_current_model().await;
+            }
         }
         tracing::info!(
             session_id = %restore_sid,

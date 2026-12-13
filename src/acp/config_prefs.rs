@@ -57,17 +57,32 @@ pub async fn save_agent_pref(
     Ok(())
 }
 
+/// 会话级配置值的体积上限。锚定值来自 agent 上报的 `currentValue`（外部实现决定
+/// 长度），条数有界不等于体积有界（P1 案例 2）。与 [`MAX_CONFIG_SNAPSHOT_BYTES`]
+/// 同量级取 4KiB：超限视为异常 agent 行为，放弃锚定（不截断——截断后的模型 id
+/// 会让后续 restore 下发非法值）。
+pub const MAX_CONFIG_VALUE_BYTES: usize = 4 * 1024;
+
 /// 会话级锚定：仅当该会话尚未记录此配置项时写入当前值。
 ///
 /// 与 [`save_session_config`] 的差别是 `DO NOTHING`——用于「会话开始时把 agent
 /// 当前模型固定下来」：用户主动 set 过的行（以及更早锚定的行）永不被覆盖。
-/// 返回是否真正插入了新行（已有行 → `false`）。
+/// 返回是否真正插入了新行（已有行 / 值超限 → `false`）。
 pub async fn pin_session_config(
     db: &SqlitePool,
     session_id: &str,
     config_id: &str,
     value: &str,
 ) -> Result<bool, sqlx::Error> {
+    if value.len() > MAX_CONFIG_VALUE_BYTES {
+        tracing::warn!(
+            config_id = %config_id,
+            size = value.len(),
+            cap = MAX_CONFIG_VALUE_BYTES,
+            "pinned config value exceeds cap; skipping pin"
+        );
+        return Ok(false);
+    }
     let now = chrono::Utc::now().to_rfc3339();
     let result = sqlx::query(
         "INSERT INTO session_config_options (session_id, config_id, value, updated_at) \
@@ -107,11 +122,28 @@ pub async fn list_agent_prefs(
     Ok(rows)
 }
 
-/// 删除会话时清理其会话级配置行（本项目未开 foreign_keys，手动清理，
-/// 与 chat_messages 的删除模式一致）。
+/// 删除会话时清理其会话级配置行（SQLx 默认开启 `foreign_keys`，`ON DELETE CASCADE`
+/// 本会覆盖，这里显式清理作防御性兜底，与 `chat_messages` 的删除模式一致）。
 pub async fn clear_session_configs(db: &SqlitePool, session_id: &str) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM session_config_options WHERE session_id = ?")
         .bind(session_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// 删除单个会话级配置行（`config_id` 维度）。用于清理**过期**行：agent 已移除该
+/// 配置项、或其当前选项集合已不接受该值——留着它会让 `pin_session_config` 的
+/// `DO NOTHING` 把「agent 已作废的旧值」误判成「用户已锚定」，会话模型从此永久
+/// 停在 agent 全局默认（正是锚定机制要修的漂移，却被锚定固化）。
+pub async fn delete_session_config(
+    db: &SqlitePool,
+    session_id: &str,
+    config_id: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM session_config_options WHERE session_id = ? AND config_id = ?")
+        .bind(session_id)
+        .bind(config_id)
         .execute(db)
         .await?;
     Ok(())
@@ -214,16 +246,69 @@ pub fn validate_config_value(opt: &SessionConfigOption, value: &str) -> bool {
     }
 }
 
+/// 恢复动作：由 [`plan_restore`] 根据 agent **当前**配置集合判定。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RestoreAction {
+    /// 下发该值（会话级写回，不提升为 agent 级）。
+    Apply { config_id: String, value: String },
+    /// 删除该会话级行：agent 已不提供该配置项，或不再接受该值。
+    DropStale { config_id: String },
+}
+
+/// 把「合并后的偏好 + agent 当前配置集合」翻译成恢复动作序列（纯函数，便于单测）。
+///
+/// 规则（§8）：`config_id` 不在当前集合 → 删行（残留行不该挡住后续锚定）；
+/// 值不过 [`validate_config_value`] → 删行（同上，否则 `pin_session_config` 的
+/// `DO NOTHING` 会把作废旧值当成用户已选）；其余 → 下发。
+/// 调用方必须保证 `options` 非空：缓存为空说明 agent 尚未上报配置，此时任何删行
+/// 都基于「信息缺失」而非「agent 已移除」，故本函数不做删行——空集合直接返回空。
+pub fn plan_restore(
+    merged: Vec<(String, String)>,
+    options: &[SessionConfigOption],
+) -> Vec<RestoreAction> {
+    if options.is_empty() {
+        return Vec::new();
+    }
+    let mut actions = Vec::with_capacity(merged.len());
+    for (config_id, value) in merged {
+        match options.iter().find(|o| o.id.0.as_ref() == config_id) {
+            Some(opt) if validate_config_value(opt, &value) => {
+                actions.push(RestoreAction::Apply { config_id, value });
+            }
+            Some(_) => actions.push(RestoreAction::DropStale { config_id }),
+            None => actions.push(RestoreAction::DropStale { config_id }),
+        }
+    }
+    actions
+}
+
 /// 选出「模型」配置项。
 ///
-/// 先按历史约定 `id == "model"`（当前所有内置 agent 都用这个 id），再按 ACP §12.5
-/// 的语义字段 `category == Model` 兜底——`category` 是**可选**字段，旧实现可能
-/// 不填；反过来，个别 agent 会把模型参数（如 qoder 的 `reasoning_effort`）也标成
-/// `Model`，故 id 命中优先，避免锚错项。
+/// 先按历史约定 `id == "model"`（当前所有内置 agent 都用这个 id）。其次才用 ACP
+/// §12.3 的语义字段 `category == Model` 兜底——注意协议明写「类别仅用于 UX，
+/// MUST NOT 影响正确性」，故兜底**只在候选唯一时**采用：
+/// - `category` 是可选字段，旧实现可能不填；
+/// - 个别实现会把模型参数（如 qoder 的 `reasoning_effort`）也标成 `Model`，
+///   多命中时无法判断哪个才是模型 → 放弃锚定优于错锚（验收点「不漂移」宁可
+///   退化为「跟全局默认」，也不能把错误项写成会话级永久覆盖）。
+/// - 兜底还要求 kind 为 `Select`（模型选择本身是枚举选项；Boolean/未知扩展形态
+///   即使被标成 `Model` 也不能当模型用，见 [`current_config_value`]）。
 pub fn find_model_option(options: &[SessionConfigOption]) -> Option<&SessionConfigOption> {
-    options.iter().find(|o| o.id.0.as_ref() == "model").or_else(|| {
-        options.iter().find(|o| matches!(&o.category, Some(SessionConfigOptionCategory::Model)))
-    })
+    if let Some(by_id) = options.iter().find(|o| o.id.0.as_ref() == "model") {
+        return Some(by_id);
+    }
+    let mut candidates = options.iter().filter(|o| {
+        matches!(&o.category, Some(SessionConfigOptionCategory::Model))
+            && matches!(o.kind, SessionConfigKind::Select(_))
+    });
+    let first = candidates.next()?;
+    if candidates.next().is_some() {
+        tracing::warn!(
+            "multiple config options claim category=Model; skipping model pin (ambiguous)"
+        );
+        return None;
+    }
+    Some(first)
 }
 
 /// 取配置项当前值，序列化口径与 [`crate::acp::client::AcpClient::set_config_option`]
@@ -433,7 +518,7 @@ mod tests {
     }
 
     #[test]
-    fn find_model_option_prefers_id_then_category() {
+    fn find_model_option_requires_unambiguous_candidate() {
         let mut model = select_option("model", "Model", "claude", &["claude", "gpt"]);
         model.category = Some(SessionConfigOptionCategory::Model);
         let mut reasoning =
@@ -445,16 +530,89 @@ mod tests {
         let opts = [reasoning.clone(), model, mode];
         assert_eq!(find_model_option(&opts).map(|o| o.id.0.as_ref()), Some("model"));
 
-        // 没有 id="model" 时按 category 兜底（category 是可选字段，反之亦然）。
+        // 2) 无 id 命中且 category 候选唯一 → 兜底采用。
         let mut vendor = select_option("vendor_model", "Model", "claude", &["claude"]);
         vendor.category = Some(SessionConfigOptionCategory::Model);
+        let plain_mode = select_option("mode", "Mode", "auto", &["auto"]);
         assert_eq!(
-            find_model_option(&[vendor, reasoning]).map(|o| o.id.0.as_ref()),
+            find_model_option(&[vendor, plain_mode]).map(|o| o.id.0.as_ref()),
             Some("vendor_model")
         );
 
-        // 两者都没有 → 不锚定（能力缺失即 no-op）。
+        // 3) 多个 category==Model 候选（qoder 把 reasoning_effort 也标 Model）→ 歧义，放弃
+        //    锚定：错锚比不锚更糟（会把错误项写成会话级永久覆盖）。
+        let mut alpha = select_option("alpha", "Alpha", "x", &["x"]);
+        alpha.category = Some(SessionConfigOptionCategory::Model);
+        let mut beta = select_option("beta", "Beta", "y", &["y"]);
+        beta.category = Some(SessionConfigOptionCategory::Model);
+        assert!(find_model_option(&[alpha, beta]).is_none());
+
+        // 4) Boolean 即使被标 Model 也不能当模型（模型选择是枚举）。
+        let mut flag = SessionConfigOption::boolean("big_model", "Big Model", true);
+        flag.category = Some(SessionConfigOptionCategory::Model);
+        assert!(find_model_option(&[flag]).is_none());
+
+        // 5) 两者都没有 → 不锚定（能力缺失即 no-op）。
         assert!(find_model_option(&[select_option("mode", "Mode", "auto", &["auto"])]).is_none());
+    }
+
+    #[test]
+    fn plan_restore_applies_valid_and_drops_stale_rows() {
+        let model = select_option("model", "Model", "claude", &["claude", "gpt"]);
+        let mode = select_option("mode", "Mode", "plan", &["plan", "auto"]);
+        let opts = [model, mode];
+        let merged = vec![
+            ("model".to_string(), "gpt".to_string()),
+            // 值已不在 agent 当前选项内 → 删行（否则 DO NOTHING 会把它当「用户已选」）。
+            ("mode".to_string(), "orphaned-value".to_string()),
+            // agent 已彻底移除该项 → 删行。
+            ("gone".to_string(), "x".to_string()),
+        ];
+        assert_eq!(
+            plan_restore(merged, &opts),
+            vec![
+                RestoreAction::Apply { config_id: "model".to_string(), value: "gpt".to_string() },
+                RestoreAction::DropStale { config_id: "mode".to_string() },
+                RestoreAction::DropStale { config_id: "gone".to_string() },
+            ]
+        );
+
+        // 缓存为空 = agent 尚未上报（信息缺失）→ 既不下发也不删行。
+        assert!(plan_restore(vec![("model".to_string(), "gpt".to_string())], &[]).is_empty());
+    }
+
+    #[tokio::test]
+    async fn pin_session_config_rejects_oversized_value() {
+        let pool = test_pool().await;
+        let huge = "m".repeat(MAX_CONFIG_VALUE_BYTES + 1);
+        assert!(!pin_session_config(&pool, "s1", "model", &huge).await.unwrap());
+        assert!(list_session_configs(&pool, "s1").await.unwrap().is_empty());
+
+        // 恰好在上限内 → 正常写入（边界不误杀）。
+        let at_cap = "m".repeat(MAX_CONFIG_VALUE_BYTES);
+        assert!(pin_session_config(&pool, "s1", "model", &at_cap).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn delete_session_config_frees_the_row_for_re_pinning() {
+        let pool = test_pool().await;
+        save_session_config(&pool, "s1", "model", "removed-model").await.unwrap();
+        assert!(!pin_session_config(&pool, "s1", "model", "claude").await.unwrap());
+        delete_session_config(&pool, "s1", "model").await.unwrap();
+        assert!(pin_session_config(&pool, "s1", "model", "claude").await.unwrap());
+        assert_eq!(
+            list_session_configs(&pool, "s1").await.unwrap(),
+            vec![("model".to_string(), "claude".to_string())]
+        );
+    }
+
+    #[tokio::test]
+    async fn sqlx_pool_enables_foreign_keys_pragma() {
+        // 生产与测试同用 `SqlitePoolOptions::connect`：依赖 CASCADE 的清理路径（以及
+        // config_prefs::clear_* 的「防御性兜底」注释）都以本前提为真。
+        let pool = test_pool().await;
+        let (on,): (i64,) = sqlx::query_as("PRAGMA foreign_keys").fetch_one(&pool).await.unwrap();
+        assert_eq!(on, 1, "SQLx 默认应开启 foreign_keys");
     }
 
     #[test]

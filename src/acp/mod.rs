@@ -19,5 +19,5 @@ pub mod title;
 pub mod turn_accumulator;
 pub mod usage;
 
-pub use client::{AcpClient, FileInput, ImageInput, ResourceInput, TurnEvent};
+pub use client::{AcpClient, FileInput, ImageInput, ResourceInput, RestoreOutcome, TurnEvent};
 pub use supervisor::AcpSupervisor;
