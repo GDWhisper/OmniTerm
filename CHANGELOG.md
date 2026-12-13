@@ -51,11 +51,11 @@ Prefix each entry with the area it affects:
 
 ### Added
 
-- [frontend] 会话右键 / 长按菜单新增「复制会话 ID」：复制 `sessions.id`（落库主键），便于按会话定位聊天记录与 `chat_messages.session_id`、把会话交给他人接手或上报问题；复制成功 / 失败各一条 toast（`frontend/src/components/Sidebar/SessionContextMenu.tsx`、`frontend/src/components/Sidebar/Sidebar.tsx`） (2026-12-12 18:46)
+- [frontend] 会话右键 / 长按菜单新增「复制会话 ID」：复制 `sessions.id`（落库主键），便于按会话定位聊天记录与 `chat_messages.session_id`，以及排查问题 / 上报 bug；复制成功 / 失败各一条 toast（`frontend/src/components/Sidebar/SessionContextMenu.tsx`、`frontend/src/components/Sidebar/Sidebar.tsx`） (2026-12-12 18:46)
 
 ### Refactored
 
-- [frontend] 复制入口收敛：新增 `copyWithToast`（`frontend/src/utils/clipboard.ts`）封装「复制 + 成败 toast」，并把上下文菜单的视口 clamp 抽为纯函数 `clampMenuPosition` + 导出高度常量，供组件与测试共用（原先测试各自抄一份 160/168 魔数） (2026-12-12 18:46)
+- [frontend] 复制入口收敛：新增 `copyWithToast`（`frontend/src/utils/clipboard.ts`）封装「复制 + 成败 toast」，并把上下文菜单的视口 clamp 抽为纯函数 `clampMenuPosition` + 导出高度常量，供组件与测试共用（原先测试各自抄一份 160/168 魔数） (2026-12-12 18:57)
 
 ### Changed
 

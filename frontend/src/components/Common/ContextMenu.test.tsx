@@ -75,7 +75,7 @@ describe('ContextMenu', () => {
 
 // 纯函数单测：视口显式传入，不依赖 jsdom 窗口尺寸（jsdom 无布局，只能验算法）。
 describe('clampMenuPosition', () => {
-  const viewport = { viewportWidth: 800, viewportHeight: 600 }
+  const viewport = { minWidth: MENU_MIN_WIDTH, viewportWidth: 800, viewportHeight: 600 }
 
   it('锚点在视口内时原样返回', () => {
     expect(clampMenuPosition({ x: 100, y: 120 }, 4, viewport)).toEqual({ x: 100, y: 120 })
@@ -91,7 +91,16 @@ describe('clampMenuPosition', () => {
 
   it('视口比菜单还窄/矮时停在余量边距上，不出负坐标', () => {
     expect(
-      clampMenuPosition({ x: 50, y: 50 }, 4, { viewportWidth: 100, viewportHeight: 100 }),
+      clampMenuPosition({ x: 50, y: 50 }, 4, {
+        minWidth: MENU_MIN_WIDTH,
+        viewportWidth: 100,
+        viewportHeight: 100,
+      }),
     ).toEqual({ x: MENU_VIEWPORT_MARGIN, y: MENU_VIEWPORT_MARGIN })
+  })
+
+  it('调用方覆盖 minWidth（GitPanel 传 220）时按覆盖值算右缘', () => {
+    const { x } = clampMenuPosition({ x: 10_000, y: 10 }, 2, { ...viewport, minWidth: 220 })
+    expect(x).toBe(viewport.viewportWidth - 220 - MENU_VIEWPORT_MARGIN)
   })
 })

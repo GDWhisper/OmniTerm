@@ -642,6 +642,8 @@ describe('Sidebar 批量操作', () => {
       await vi.waitFor(() => {
         const toasts = useToastStore.getState().toasts
         expect(toasts.find((x) => x.message === 'Copy failed')?.type).toBe('error')
+        // 失败时不得同时冒出成功 toast（「不静默」的另一半是不误报）
+        expect(toasts.map((x) => x.type)).toEqual(['error'])
       })
     } finally {
       restoreClipboard()

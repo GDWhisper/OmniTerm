@@ -5,11 +5,8 @@ import { useToastStore } from '../stores/toastStore'
 describe('copyText', () => {
   afterEach(() => {
     vi.restoreAllMocks()
-    // 恢复 navigator.clipboard 原始状态
-    const nav = navigator as Navigator & { clipboard?: Clipboard }
-    if (!('clipboard' in nav)) {
-      Object.defineProperty(nav, 'clipboard', { value: undefined, configurable: true })
-    }
+    // 恢复 navigator.clipboard 原始状态（jsdom 默认无此属性 → 直接摘掉，不残留桩）
+    Reflect.deleteProperty(navigator, 'clipboard')
   })
 
   it('安全上下文：优先走 navigator.clipboard.writeText', async () => {
@@ -74,7 +71,7 @@ describe('copyText', () => {
 describe('copyWithToast', () => {
   afterEach(() => {
     useToastStore.setState({ toasts: [] })
-    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+    Reflect.deleteProperty(navigator, 'clipboard')
     Reflect.deleteProperty(document, 'execCommand')
   })
 

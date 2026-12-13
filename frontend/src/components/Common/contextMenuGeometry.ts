@@ -24,13 +24,16 @@ export const MENU_VIEWPORT_MARGIN = 4
 /**
  * 锚点为偏好位置：右/下缘超出视口时回拉，并保证不会小过边缘间距
  * （视口比菜单还窄时停在 margin 上，不出负坐标）。
+ *
+ * `minWidth` 必传：菜单宽度可能被调用方覆盖（如 GitPanel 传 220），默认值只
+ * 在调用方一处（`MENU_MIN_WIDTH`），避免两处各写一份回落。
  */
 export function clampMenuPosition(
   point: { x: number; y: number },
   itemCount: number,
-  opts: { minWidth?: number; viewportWidth?: number; viewportHeight?: number } = {},
+  opts: { minWidth: number; viewportWidth?: number; viewportHeight?: number },
 ): { x: number; y: number } {
-  const minWidth = opts.minWidth ?? MENU_MIN_WIDTH
+  const { minWidth } = opts
   const viewportWidth = opts.viewportWidth ?? window.innerWidth
   const viewportHeight = opts.viewportHeight ?? window.innerHeight
   const menuHeight = itemCount * MENU_ITEM_HEIGHT + MENU_PADDING
