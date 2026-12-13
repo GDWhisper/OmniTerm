@@ -312,3 +312,13 @@
 根因：基础样式的 `display: flex` 让这个单元格变成「匿名 table-cell 里的 flex 盒」，内容（悬浮组）绝对定位后它的高度塌成 0，`top: 50%` 失去参照。修法是悬浮模式下把该单元格改回 `display: table-cell`（高度 = 行高，才是正确的包含块），触屏常驻列仍用 flex 居中不受影响。
 
 实测（修正后）：cell `display: table-cell` / 高 24 / 宽 0，组相对行中心偏移 **0**，仍贴滚动容器右缘（1430 / 1440）；390×844 触屏列宽 132、行高 24、图标常驻，均未受影响。
+
+### 用户反馈：边缘硬分界线改淡出（2026-12-13，已改）
+
+悬浮块原先用 `border-left: 1px solid var(--border-subtle)` 画一条竖直硬分界线，与「浮在行上」的形态冲突。改为：
+
+- 去掉 `border-left`；组本身保留不透明底色（保证图标可读）。
+- 左侧 28px 羽化带：`.fm-act-group::before`（`right: 100%`，贴组左缘向左展开）+ `background-color: inherit`（自动跟随静止 / hover / 选中三态底色）+ `mask-image: linear-gradient(to left, #000, transparent)`；`pointer-events: none` 不拦底下点击与选区。
+- 显隐仍是 `opacity` 淡入淡出（0.12s → 0.15s）。
+
+实机（1440×900，hover 行）：`border-left` 计算值 0px；`::before` 宽 28px、底色与组一致（`color(srgb 0.899 0.898 0.862)`）、mask 生效；截图复核无硬线、被遮住的 SIZE 列内容在羽化区自然透出。

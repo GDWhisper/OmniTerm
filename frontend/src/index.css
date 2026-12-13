@@ -1170,10 +1170,25 @@ body.fm-dragging * {
   transform: translateY(-50%);
   padding: 0 6px;
   background: var(--bg-base);
-  border-left: 1px solid var(--border-subtle);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.12s ease;
+  transition: opacity 0.15s ease;
+}
+/* 左侧羽化：悬浮块原先用 `border-left` 画一条硬分界线，改成一条向左淡出的
+   过渡带。颜色用 `background-color: inherit` 跟随组的底色（静止 / hover /
+   选中三态自动一致），`mask-image` 不支持时退化为同色实块（不比原来差）。
+   `pointer-events: none` 保证羽化区不拦底下的点击与选区。 */
+.fm-table.fm-actions-overlay .fm-act-group::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 100%;
+  width: 28px;
+  background-color: inherit;
+  -webkit-mask-image: linear-gradient(to left, #000 0%, transparent 100%);
+  mask-image: linear-gradient(to left, #000 0%, transparent 100%);
+  pointer-events: none;
 }
 .fm-table.fm-actions-overlay tbody tr:hover .fm-act-group,
 .fm-table.fm-actions-overlay tbody tr:focus-within .fm-act-group {

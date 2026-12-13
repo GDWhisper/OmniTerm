@@ -458,7 +458,7 @@ Rules:
 
 | 面 | 操作列 | 显隐 |
 |---|---|---|
-| 桌面（`hover: hover` + `pointer: fine`） | **零宽 sticky** 单元格（`width: 0`，宽度全部让给名称列） | 图标组绝对定位浮在行右缘，`tr:hover` / `tr:focus-within` 显形；带 `--bg-base` 底 + 左边框，横向滚动时仍钉在可视区右缘 |
+| 桌面（`hover: hover` + `pointer: fine`） | **零宽 sticky** 单元格（`width: 0`，宽度全部让给名称列） | 图标组绝对定位浮在行右缘，`tr:hover` / `tr:focus-within` 显形（`opacity` 淡入）；底色不透明，**左缘用 `::before` + `mask-image` 向左淡出**，不画 `border-left` 硬分界线；横向滚动时仍钉在可视区右缘 |
 | 触屏（无 hover） | 常驻列 `132px` | 常驻——触屏没有 hover，隐藏即不可达 |
 
 - 判据只有一处：`useHoverCapable()` 决定 `.fm-actions-overlay` 类与列宽算式的 `actionsW`，**禁止**再用 `@media` 各判一次（漂移会让算式与渲染错位）。
@@ -466,6 +466,7 @@ Rules:
 - 可点入口必须是 `<button>`（键盘可聚焦，`focus-within` 才有意义），focus-visible 外框用 `--accent-text`；不可用入口用 `span` + `role="img"` + `aria-label`（span 上的 `aria-label` 需要 role 才被读屏采纳）。
 - 悬浮层静止态图标色用 `--text-secondary`（`--text-faint` 在 `--bg-base` 上仅 2.25:1），hover 色用 `--accent-text` / `--danger-text`，不要用 `--accent` / `--danger`（羊皮纸上 1.9–3.2:1，不过 AA）。
 - 悬浮块底色跟行走：hover 行 `--accent-10`、选中行 `--accent-14` 都是半透明，悬浮块用 `color-mix(in srgb, var(--accent) N%, var(--bg-base))` 换成等价不透明色；触屏 sticky 操作列在选中行上同理要不透明。
+- **边缘用淡出而非硬线**：悬浮块左侧 28px 的羽化带用 `background-color: inherit`（自动跟随三态底色）+ `mask-image: linear-gradient(to left, #000, transparent)`；`mask-image` 不支持时退化为同色实块。羽化带 `pointer-events: none`，不拦底下的点击与选区。
 - 右键（桌面）/ 长按 500ms（触屏）弹 `ContextMenu`（§6.3），条目与图标列同源；目录与超限文件不出「编辑」项；右键未选中的行先收敛选中，行内改名进行中不弹菜单。
 
 ### 6.3.1 锚定确认气泡（PopoverConfirm）
