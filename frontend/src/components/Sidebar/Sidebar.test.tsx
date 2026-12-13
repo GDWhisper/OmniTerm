@@ -5,6 +5,7 @@ import { act } from 'react'
 import i18n from '../../i18n'
 import { Sidebar } from './Sidebar'
 import { useAppStore } from '../../stores/appStore'
+import { useToastStore } from '../../stores/toastStore'
 
 // Mock api/client
 vi.mock('../../api/client', () => ({
@@ -588,6 +589,30 @@ describe('Sidebar 批量操作', () => {
     expect(batchButton('Archive').disabled).toBe(true)
     expect(batchButton('Release').disabled).toBe(true)
     expect(batchButton('Delete').disabled).toBe(false)
+  })
+
+  it('右键 → 复制会话 ID：剪贴板收到该行 sessions.id 并 toast 成功', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    useToastStore.setState({ toasts: [] })
+
+    try {
+      await renderSidebar()
+      await openContextMenu('acp-session')
+      await clickMenuItem('Copy Session ID')
+
+      await vi.waitFor(() => {
+        expect(writeText).toHaveBeenCalledWith('acp-1')
+      })
+      await vi.waitFor(() => {
+        expect(useToastStore.getState().toasts.map((x) => x.message)).toContain('Session ID copied')
+      })
+      // 菜单点完即关（ContextMenu 的既有契约，不是本项特有行为）
+      expect(document.body.querySelector('.context-menu-item')).toBeNull()
+    } finally {
+      // 恢复 navigator.clipboard 原始状态（jsdom 默认无此属性）
+      Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+    }
   })
 })
 

@@ -20,6 +20,7 @@ import { ProjectCard } from './ProjectCard'
 import { sessionsForWorktree } from '../../utils/worktreeSessions'
 import { computeProjectReorder } from '../../utils/projectReorder'
 import { autoScrollNearEdge } from '../../utils/edgeAutoScroll'
+import { copyText } from '../../utils/clipboard'
 import { hapticTap } from '../../utils/haptics'
 import { RenameDialog, type RenameTarget } from './RenameDialog'
 import { DeleteConfirmDialog, type DeleteTarget } from './DeleteConfirmDialog'
@@ -935,6 +936,21 @@ export function Sidebar() {
   const closeContextMenu = useCallback(() => setContextMenu(null), [])
   const closeBatchDialog = useCallback(() => setBatchTarget(null), [])
 
+  // 菜单「复制会话 ID」：复制 `sessions.id`（DB 主键）——聊天记录、归档行、
+  // `chat_messages.session_id` 都以它为键，贴给后续排查 / 接手会话用。
+  // 菜单随即关闭，复制成败各一条 toast（剪贴板 util 不静默失败）。
+  const handleCopySessionId = useCallback(
+    (session: Session) => {
+      void copyText(session.id).then((ok) => {
+        addToast(
+          ok ? 'success' : 'error',
+          ok ? t('sidebar.sessionIdCopied') : t('sidebar.sessionIdCopyFailed'),
+        )
+      })
+    },
+    [addToast, t],
+  )
+
   // 菜单「导出为 Markdown」：导出该会话的完整历史为 .md 文件。
   // 导出是异步的（要分页拉全量），菜单会随即关闭，结果由 toast 如实上报。
   const handleExportSession = useCallback(
@@ -1405,6 +1421,7 @@ export function Sidebar() {
         onBatchMode={handleEnterBatchMode}
         onRename={handleRenameSession}
         onExport={handleExportSession}
+        onCopyId={handleCopySessionId}
       />
 
       {/* ── 批量操作确认弹窗（归档 / 释放进程 / 删除）── */}

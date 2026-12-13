@@ -49,6 +49,10 @@ Prefix each entry with the area it affects:
 
 ## [Unreleased]
 
+### Added
+
+- [frontend] 会话右键 / 长按菜单新增「复制会话 ID」：复制 `sessions.id`（落库主键），便于按会话定位聊天记录、接手未完成会话或上报问题；复制成功 / 失败各一条 toast（`frontend/src/components/Sidebar/SessionContextMenu.tsx`、`frontend/src/components/Sidebar/Sidebar.tsx`） (2026-12-12 18:46)
+
 ### Changed
 
 - [frontend] 设置面板从「25vw × 33vh」改为「`max(25vw, 480px)` × `min(560px, 60vh)`」，导航列 92→162px：1440 宽下导航标签（含像素字体开启时的 `NOTIFICATIONS`）不再被截断，宽度下限让内容区三段式按钮组不再触发横向滚动（`frontend/src/index.css`、`frontend/src/components/Settings/SettingsPopup.tsx`） (2026-12-12 18:32)
