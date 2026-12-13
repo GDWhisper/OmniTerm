@@ -109,7 +109,7 @@ Three CSS classes. `.font-pixel`（及所有 `var(--pixel-font)` 用点）受**�
 
 | Context | Class | Size | Letter-spacing |
 |---|---|---|---|
-| Logo wordmark | `.font-logo` | 17px | 1px |
+| Logo wordmark | `.font-logo` | 15px | 1px |
 | Splash screen title | `.font-logo` | 32px | 2px |
 | Panel title bar | `.font-pixel` | 13px | 3px |
 | Button text | `.font-pixel` | 13-14px | 2px |
@@ -909,10 +909,10 @@ All pixel animations use `steps()` for discrete 8-bit feel. Modals and standard 
 
 | 元素 | 桌面端 | 移动端 |
 |------|--------|--------|
-| Popup 高度 | 固定 `33vh`（切 tab 高度不变） | bottom sheet，`calc(100dvh - mobileTotal)` |
-| Popup 宽度 | 视口 1/4（`25vw`） | `100%` |
+| Popup 高度 | 固定 `min(560px, 60vh)`（切 tab 高度不变） | bottom sheet，`calc(100dvh - mobileTotal)` |
+| Popup 宽度 | `max(25vw, 480px)`（480px 下限保证内容区容得下三段式按钮组） | `100%` |
 | `maxHeight` 安全上限 | `useAnchorPopup` 算出 logo 底→按钮顶距离 | 同桌面 |
-| Tab 列宽 | 92px（固定） | 隐去 tab，全宽 |
+| Tab 列宽 | 162px（固定，覆盖像素字体开启时最长的 `NOTIFICATIONS`） | 隐去 tab，全宽 |
 | 内容区 padding | 12px 14px | 12px 16px |
 | Border radius | 2px（挂 `.pixel-float`，见 §6.1） | 2px |
 

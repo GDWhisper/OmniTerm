@@ -837,7 +837,7 @@ body.fm-dragging * {
 }
 /* 自适应模式（.fm-table-fit，见 fileTableLayout.ts）：列宽由 JS 精确分配，
    th 的 min-width 下限须禁用，否则窄面板下会把列撑破、压缩失效（X17）。
-   列被压窄后内容可能超界（如 80px 列里的 "Last Modified"），裁剪兜底，
+   列被压窄后内容可能超界（如窄 name 列里的长文件名），裁剪兜底，
    防止压到相邻列（size 单元格同理——它没有 td 级 overflow 规则）。 */
 .fm-table-fit .fm-th-name,
 .fm-table-fit .fm-th-mtime,
@@ -1721,7 +1721,7 @@ body.fm-dragging * {
 
 .logo-wordmark {
   font-family: var(--logo-font);
-  font-size: 17px;
+  font-size: 15px;
   letter-spacing: var(--pixel-tracking-sm);
   text-transform: uppercase;
   color: #FAF2DE;
@@ -1949,7 +1949,7 @@ body.parchment-texture {
   font-family: var(--reader-font);
 }
 .settings-tabs {
-  width: 92px;
+  width: 162px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;

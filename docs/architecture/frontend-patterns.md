@@ -617,7 +617,7 @@ ChatMessageView memo 失效」），流式渲染期表现为每帧全量重渲�
 ```
 ┌─[ ◆ <TITLE> ]─────────────────┐
 │┌────────┬──────────────────┐  │
-││ TAB 1  │ <section>        │  │ ← 92px 固定 tab 列
+││ TAB 1  │ <section>        │  │ ← 162px 固定 tab 列
 ││▌ TAB 2 │ <section>        │  │
 ││ TAB 3  │ <section>        │  │ ← flex:1 滚动内容区
 ││        │ ...              │  │
@@ -634,8 +634,8 @@ ChatMessageView memo 失效」），流式渲染期表现为每帧全量重渲�
     <span>{t('<feature>.title')}</span>
   </div>
   ```
-- 桌面宽度（`25vw`）需要在 `useAnchorPopup` 同步传像素值给 `width` 参数
-  做水平 clamp（不能只改 CSS——见“注意事项”）
+- 桌面宽度（`max(25vw, 480px)`）需要在 `useAnchorPopup` 同步传像素值给 `width`
+  参数做水平 clamp（不能只改 CSS——见“注意事项”）
 - 移动尺寸：bottom sheet 全宽，高度 `calc(100dvh - mobileTotal)`
 - 结构：popup 统一 `display: flex; flexDirection: column; overflow: hidden`，
   滚动交给有 `overflow-y: auto` 的内容容器
@@ -677,13 +677,14 @@ function <Feature>() {
 
 ### 注意事项
 
-- **CSS 宽度与 hook 宽度必须同步**：如果 popup 用 `width: 25vw`，则
-  `useAnchorPopup` 的 `width` 参数也必须传 `Math.round(window.innerWidth * 0.25)`
+- **CSS 宽度与 hook 宽度必须同步**：如果 popup 用
+  `width: max(25vw, 480px)`，则 `useAnchorPopup` 的 `width` 参数也必须传
+  `Math.round(Math.max(window.innerWidth * 0.25, 480 * zoomRatio))`
   并加 `resize` 监听同步更新，否则按钮靠右时 popup 会溢出右边界。模板代码：
   ```tsx
-  const [w, setW] = useState(() => Math.round(window.innerWidth * 0.25))
+  const [w, setW] = useState(() => Math.round(Math.max(window.innerWidth * 0.25, 480)))
   useEffect(() => {
-    const onResize = () => setW(Math.round(window.innerWidth * 0.25))
+    const onResize = () => setW(Math.round(Math.max(window.innerWidth * 0.25, 480)))
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
   }, [])
@@ -763,7 +764,7 @@ Section 拆分原则同构（2026-08-03 `Sidebar.tsx` 拆分确立，实施计�
 | 文件 | 做什么 |
 |------|--------|
 | `frontend/src/components/<Feature>/<Feature>.tsx` | 主组件 + sub-components；用 `.settings-layout` flex 容器、tab + content 布局；引入 `CATEGORIES` 配置；用 `ToggleRow` 等公共组件复用开关 UI |
-| `frontend/src/components/<Feature>/<Feature>Popup.tsx` | 照搬 `SettingsPopup`：`useAnchorPopup`（`topAnchorSelector: '.logo-title-bar'`、动态 `width`）；固定 33vh × 25vw 桌面 + mobile bottom sheet；`display: flex; flexDirection: column; overflow: hidden`；顶部 `.panel-title-bar`；内层用 `<OverlayScroll style={{ flex: 1, minHeight: 0 }}>` |
+| `frontend/src/components/<Feature>/<Feature>Popup.tsx` | 照搬 `SettingsPopup`：`useAnchorPopup`（`topAnchorSelector: '.logo-title-bar'`、动态 `width`）；固定 `min(560px, 60vh)` × `max(25vw, 480px)` 桌面 + mobile bottom sheet；`display: flex; flexDirection: column; overflow: hidden`；顶部 `.panel-title-bar`；内层用 `<OverlayScroll style={{ flex: 1, minHeight: 0 }}>` |
 | `frontend/src/index.css` | 复用 `.settings-layout` / `.settings-tabs` / `.settings-tab` / `.settings-content` 等已有类（仅 Tab 文本颜色差异可加 modifier）；滚动条由 `<OverlayScroll>` 统一提供 |
 | `frontend/src/stores/appStore.ts` | 加 `xxxOpen: false` + `toggleXxx()`，与现有 toggle 互斥 |
 | `frontend/src/components/Layout/Layout.tsx` | 按钮加 `data-toggle="xxx"`，Desktop + Mobile 双路径条件渲染 `<XxxPopup />` |

@@ -5,26 +5,42 @@ import { Settings } from './Settings'
 import { MOBILE_NAV_HEIGHT, SIDEBAR_BOTTOM_BAR_HEIGHT, MOBILE_STATUS_BAR_RESERVE } from '../constants/popup'
 import { useAnchorPopup } from '../../hooks/useAnchorPopup'
 
-/** Desktop popup width = 1/4 of viewport (rendered as 25vw in CSS). */
+/**
+ * Desktop popup width: 1/4 of the viewport, floored at `MIN_POPUP_WIDTH_PX`.
+ * The floor keeps the content pane wide enough for its widest rows after the
+ * tab rail widened to 162px (the three-option button groups need ~234px, and
+ * a 25vw popup at 1440px would leave the pane only ~194px).
+ *
+ * The floor is a *local* px value (not divided by uiZoom): the rail and the
+ * content are unzoomed lengths, so a visual-width floor would let the rail eat
+ * the pane at high zoom. Mirrors the `max(25vw / zoom, MIN px)` style below —
+ * change together.
+ */
 const POPUP_WIDTH_RATIO = 0.25
+const MIN_POPUP_WIDTH_PX = 480
+
+/** Rendered (post-zoom) width, for useAnchorPopup's horizontal clamping. */
+function desktopPopupWidth(vw: number, zoomRatio: number): number {
+  return Math.round(Math.max(vw * POPUP_WIDTH_RATIO, MIN_POPUP_WIDTH_PX * zoomRatio))
+}
 
 export function SettingsPopup() {
   const { t } = useTranslation()
-  // Track viewport width so useAnchorPopup can clamp horizontally to match the
-  // popup's actual rendered width (which is 25vw in CSS).
-  const [popupWidthPx, setPopupWidthPx] = useState(() =>
-    Math.round(window.innerWidth * POPUP_WIDTH_RATIO),
-  )
-  useEffect(() => {
-    const onResize = () => setPopupWidthPx(Math.round(window.innerWidth * POPUP_WIDTH_RATIO))
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
-  }, [])
-
   // Capture current uiZoom on mount so the popup keeps a stable size during
   // slider drag (content behind it previews the change in real time).
   const [localZoom] = useState(() => useAppStore.getState().uiZoom)
   const zoomRatio = localZoom / 100
+
+  // Track viewport width so useAnchorPopup can clamp horizontally to match the
+  // popup's actual rendered width (the `max(25vw, MIN_POPUP_WIDTH_PX)` style).
+  const [popupWidthPx, setPopupWidthPx] = useState(() =>
+    desktopPopupWidth(window.innerWidth, zoomRatio),
+  )
+  useEffect(() => {
+    const onResize = () => setPopupWidthPx(desktopPopupWidth(window.innerWidth, zoomRatio))
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [zoomRatio])
 
   const { ref, pos, isMobile } = useAnchorPopup({
     toggleSelector: '[data-toggle="settings"]',
@@ -60,19 +76,21 @@ export function SettingsPopup() {
             }
           : {
               left: pos.left,
-              // Fixed-height desktop popup (1/3 of viewport). Right pane
-              // (.settings-content) scrolls if its sections don't fit, so the
-              // popup itself stays a stable size across tab switches.
-              // maxHeight from useAnchorPopup is a safety cap when viewport is
-              // too short for 33vh. Dimensions are divided by zoomRatio so the
+              // Fixed-height desktop popup. Right pane (.settings-content)
+              // scrolls if its sections don't fit, so the popup itself stays
+              // a stable size across tab switches.
+              // maxHeight from useAnchorPopup is a safety cap when the viewport
+              // is too short. Dimensions are divided by zoomRatio so the
               // visual (post-zoom) size matches the original intent.
-              height: `calc(33vh / ${zoomRatio})`,
+              height: `calc(min(560px, 60vh) / ${zoomRatio})`,
               maxHeight: pos.maxHeight / zoomRatio,
               top: pos.top,
               bottom: pos.bottom,
               overflow: 'hidden',
             }),
-        width: isMobile ? undefined : `${POPUP_WIDTH_RATIO * 100 / zoomRatio}vw`,
+        width: isMobile
+          ? undefined
+          : `max(${(POPUP_WIDTH_RATIO * 100) / zoomRatio}vw, ${MIN_POPUP_WIDTH_PX}px)`,
         zIndex: 50,
         background: 'var(--bg-elevated)',
         borderRadius: 2,

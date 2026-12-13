@@ -11,8 +11,8 @@ import { SectionTitle } from './toggleRow'
  * `audit_log` 表的滚动删除负责（MAX_AUDIT_ROWS）。
  */
 
-/** 一次拉取的条数。后端硬顶 200，这里取 60：桌面设置弹窗仅 33vh 高，
- *  再多也看不到，且响应体越小越好。 */
+/** 一次拉取的条数。后端硬顶 200，这里取 60：桌面设置弹窗高度
+ *  `min(560px, 60vh)`，一屏放不下更多，且响应体越小越好。 */
 const PAGE_SIZE = 60
 
 /** 动作 → i18n key 后缀（`settings.auditLog.action.<key>`）。

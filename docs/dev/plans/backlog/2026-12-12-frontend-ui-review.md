@@ -1,6 +1,6 @@
 # 前端界面审查发现项（交互 + 审美）
 
-> 状态：设计稿（2026-12-12，**未实施**，本轮只落盘不改码）
+> 状态：**P0（U01–U04）已实施 2026-12-13**，U05–U20 仍未实施（随对应文件被触碰时顺带处理）
 > 来源：2026-12-12 实机走查（dev 实例，headless Chromium）
 > 触发条件：排期前端体验向改进；或修改下表所列文件时顺带处理对应项
 > 关联：`docs/visual-design/ui-style-guide.md`（视觉规格）、`docs/architecture/frontend-patterns.md`（组件结构）、`docs/dev/plans/backlog/improvement-directions-remaining.md`（其余体验向 backlog）
@@ -64,3 +64,19 @@
 4. P2 随对应文件被触碰时顺带处理（U16–U20）。
 
 实施后需回写：本文件状态与各项结论；涉及视觉规格变更的同步 `docs/visual-design/ui-style-guide.md`；有实质性用户可见改动按核心规则 2 写 `CHANGELOG.md`。
+
+## 7. P0 实施记录（2026-12-13）
+
+拍板结果：U01=B（文案改短）、U02=A（字标 15px）、U03=A（导航列加宽 + 高度）、U04=B（mtime 下限抬高、name 先收缩）。
+
+| 项 | 实装 | 与走查建议的偏差与依据 |
+|---|---|---|
+| U01 | en `sidebar.ageNow` `just now`→`now`；zh 已是「刚刚」不动；槽宽保留 44px | 实测 `now` 21.6px、`刚刚` 24px、最宽的 `11个月` 38.4px 均 < 44px，无需加宽槽（加宽会挤占标题宽度） |
+| U02 | `.logo-wordmark` 17→15px | 实测 `scrollWidth 139 = clientWidth 139`，1px 溢出消失；默认侧栏宽 256px 不动（272px 会让所有用户少 16px 主区） |
+| U03 | `.settings-tabs` 92→**162px**；弹窗高度 `33vh`→`min(560px, 60vh)`；弹窗宽度 `25vw`→`max(25vw, 480px)` | ① 162px 而非走查估的 ~150px：默认字体下 NOTIFICATIONS 只需 149.7px，但「外观 → PIXEL FONT BETA」开启后 Silkscreen 需 159.5px，152px 实测仍截断 5px；② 导航列加宽必然挤窄内容区（1440 下弹窗 25vw=360px，导航 162px 后内容区只剩 ~194px，而三段式按钮组需 234px，横向溢出从 5px 恶化到 65px），故同时给弹窗宽度加 480px 下限，使 1440 内容区回到 314px、1920 行为不变；宽度下限是**本地 px**（不除 uiZoom），否则高缩放时导航列照样吃光内容区 |
+| U04 | `FM_COL_MIN.mtime` 80→**116px**；收缩顺序 `size→mtime→name` 改为 `size→name→mtime` | 实测 td 文字 105.6px + 左内边距 8px + 左边框 1px = 114.6px，走查记的 114px 差 1px，取 116px；让 name 承担缺口后 1440 默认面板下 mtime=127px（不省略）、name=90px（触底）。**走查列出的 `.fm-th-mtime { min-width }` 是死规则**——`<th>` 实际不带 `fm-th-*` 类，列宽只由 `colgroup` 决定，故未改 CSS |
+
+副作用（已接受，未纳入本轮）：
+- 1440×900 下弹窗由 360×297 变为 480×540，遮挡主区面积变大（占屏 25%→33%），换取内容区不横向滚动。
+- 150% 界面缩放下设置弹窗的横向定位仍按旧逻辑乘了一次 zoom（`left: pos.left` 在 zoom 容器内被二次放大），属既有偏差、本轮未改。
+- 移动端 popup 宽度沿用 `width: isMobile ? undefined` 的写法，实测宽度由内容撑开（390 视口下 460px），改动前后一致，本轮未触及。

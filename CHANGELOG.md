@@ -49,8 +49,15 @@ Prefix each entry with the area it affects:
 
 ## [Unreleased]
 
+### Changed
+
+- [frontend] 设置面板从「25vw × 33vh」改为「`max(25vw, 480px)` × `min(560px, 60vh)`」，导航列 92→162px：1440 宽下导航标签（含像素字体开启时的 `NOTIFICATIONS`）不再被截断，宽度下限让内容区三段式按钮组不再触发横向滚动（`frontend/src/index.css`、`frontend/src/components/Settings/SettingsPopup.tsx`） (2026-12-12 18:32)
+
 ### Fixed
 
+- [frontend] 侧栏会话时间「just now」被裁成「just n」：英文文案改为 `now`（槽宽 44px 不变，中文「刚刚」与最宽档位本就在槽内） (`frontend/src/locales/en/translation.json`) (2026-12-12 18:32)
+- [frontend] 默认侧栏宽度下 logo 字标被截断成 `OMNITE…`：`.logo-wordmark` 字号 17→15px（实测溢出 1px） (`frontend/src/index.css`) (2026-12-12 18:32)
+- [frontend] 文件表「最后修改」列每行被省略、表头被裁成 `Last Modif`：自适应列宽把 mtime 下限由 80px 提到 116px，缺口改由文件名列承担（收缩顺序 `size→name→mtime`） (`frontend/src/components/FileManager/fileTableLayout.ts`、`frontend/src/index.css`) (2026-12-12 18:32)
 - [frontend] 修复 ACP 聊天气泡内长 URL（GitHub Release 链接等）溢出气泡、画到消息列外被裁掉：宽度链（ChatView 根 → 消息列包装层 → `OverlayScroll` 外层/内容面 → `.chat-msg-row`）改为逐级显式 `width: 100%`，气泡/过程容器的 `max-width: 85%` 不再依赖 flex stretch 继承的偶然 definite；`.chat-markdown` 同时补 `word-break: break-word` 作为旧引擎的换行兜底（`frontend/src/components/Chat/ChatView.tsx`、`ChatMessage.tsx`、`frontend/src/index.css`） (2026-12-12 09:59)
 - [frontend] 修复界面缩放 ≠ 100% 时聊天气泡动作条 tooltip 与读数说明浮层横向漂移（150% 缩放下实测偏移 100+px）：运行时夹取统一改用 `getBoundingClientRect()` 物理坐标，写回 `left` 时除回缩放因子，公共几何逻辑收敛到 `frontend/src/utils/floatAnchor.ts` (2026-11-03 01:42)
 
