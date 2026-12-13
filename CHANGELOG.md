@@ -77,6 +77,7 @@ Prefix each entry with the area it affects:
 
 ### Fixed
 
+- [infra] `zip` 2.4.2 → 9.9.0：解除新公告 RUSTSEC-2026-0429（2026-10-22 收录，patched `>= 9.0.0`：`ZipArchive::extract` 按 symlink 条目在中央目录声明的未压缩大小分配目标缓冲，声明值由包作者控制，可致进程 OOM）对 `cargo deny` 门禁的阻塞，并清掉 `deny.toml` 里同版本区间的 RUSTSEC-2026-0367/0368/0369 三条「待升级」忽略条目（升级后已解除，保留即永久失配）；依赖特性收窄为 `deflate-flate2-zlib-rs`（不再拉未使用的 zopfli 压缩后端），`entry.name()` 适配 zip 9 返回 `Result`。同一处修掉两条同类无界分配：更新包 exe 提取改为流式读取 + 64MiB 上限（不再按 zip 头部声明大小 `with_capacity` 预分配），更新资产下载增加 128MiB 上限（Content-Length 预检 + 累计字节截断）。上限均有回归测试（`Cargo.toml`、`Cargo.lock`、`deny.toml`、`src/update.rs`、`src/api/files.rs`；`src/auth/local_access.rs` 为 `clippy::needless_bool` 等价化简） (2026-12-13 05:25)
 - [backend] 会话模型锚定后的自愈与边界收紧（审查 0a610864）：① agent 已**彻底移除**的配置项，其会话级行现在会被删除，不再被 `INSERT ... DO NOTHING` 当成「用户已选」而让会话永久停在 agent 全局默认；agent 仍在但**值**不再被接受（模型下线/配额收窄）则保留用户选择、只不下发，且若作废的是模型项则本次锚定允许覆盖（`model_invalidated` + `PinPolicy::Overwrite`）以免会话被钉在全局默认；② 模型锚定只在恢复可信时执行（`RestoreReport` + `allows_pin()`，超时/读库失败/agent 未上报不再把可能仍是全局默认的值固化成锚点；「无偏好行」不再被误判为不可锚定）；③ `category == Model` 兜底要求候选唯一且为枚举项（协议明写该字段仅用于 UX），多命中时放弃锚定而非错锚；④ 配置值 4KB 上限收口到三条写路径 (`src/acp/client.rs`、`src/acp/config_prefs.rs`、`src/api/sessions.rs`、`src/ws/acp.rs`) (2026-12-13 01:30)
 - [frontend] 终端 Shift 拖选自动复制在**复制失败**时仍提示「文本已复制」（错误文案掩盖失败，用户会以为已复制）；现失败提示「复制失败」，并补回归测试锁住成败两条文案 (`frontend/src/hooks/useTerminal.ts`、`frontend/src/locales/{en,zh}/translation.json`) (2026-12-12 19:24)
 - [frontend] Git HISTORY 复制 SHA 失败时原本静默无反馈，现同样如实报错 (`frontend/src/components/GitPanel/GitPanel.tsx`) (2026-12-12 19:24)

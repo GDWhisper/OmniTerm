@@ -56,10 +56,7 @@ pub fn is_local_request(headers: &HeaderMap, peer: Option<SocketAddr>) -> bool {
     }
 
     // 条件 4：无任何代理转发头。
-    if PROXY_FORWARD_HEADERS.iter().any(|name| headers.contains_key(*name)) {
-        return false;
-    }
-    true
+    !PROXY_FORWARD_HEADERS.iter().any(|name| headers.contains_key(*name))
 }
 
 /// Host/Origin 的 host 部分是否为回环字面量（条件 2/3 共用）。

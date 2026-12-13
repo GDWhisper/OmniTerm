@@ -21,6 +21,9 @@ const CRATE_NAME: &str = "omniterm";
 const OFFICIAL_NPM_REGISTRY: &str = "https://registry.npmjs.org";
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 const USER_AGENT: &str = concat!("omniterm-update/", env!("CARGO_PKG_VERSION"));
+/// 更新资产下载上限：体积由 GitHub 侧决定，不由本项目控制，不设上限时异常/伪造
+/// 资产会把整个进程内存拉满（性能红线 P1）。真实产物为 20–40MB 量级。
+const MAX_UPDATE_DOWNLOAD_BYTES: u64 = 128 * 1024 * 1024;
 
 /// 自重启的 exec 参数剥离 `-d/--daemonize`：当前进程若原为 daemon，exec 后
 /// 已在无终端环境，无需再次 daemonize（重复 double-fork 只会让 PID 漂移，
@@ -721,6 +724,25 @@ pub(crate) async fn self_replace(exe: &Path, release: &LatestRelease) -> Result<
     result
 }
 
+/// Content-Length 预检：缺失（chunked）时放行，由分片累计上限兜底。
+fn check_declared_len(declared: Option<u64>, max_bytes: u64) -> Result<()> {
+    if let Some(len) = declared
+        && len > max_bytes
+    {
+        bail!("release asset is unexpectedly large ({len} bytes)");
+    }
+    Ok(())
+}
+
+/// 按上限累加下载分片：超限立即报错、且不写入该分片（性能红线 P1，下载量不由本项目控制）。
+fn extend_capped(buf: &mut Vec<u8>, chunk: &[u8], max_bytes: u64) -> Result<()> {
+    if buf.len() as u64 + chunk.len() as u64 > max_bytes {
+        bail!("release asset exceeds the {max_bytes} byte limit");
+    }
+    buf.extend_from_slice(chunk);
+    Ok(())
+}
+
 async fn download_and_install(
     asset: &ReleaseAsset,
     exe: &Path,
@@ -733,17 +755,22 @@ async fn download_and_install(
         .connect_timeout(HTTP_TIMEOUT)
         .read_timeout(HTTP_TIMEOUT)
         .build()?;
-    let bytes = client
+    let mut resp = client
         .get(&asset.browser_download_url)
         .header("User-Agent", USER_AGENT)
         .send()
         .await
         .context("download failed")?
         .error_for_status()
-        .context("download failed")?
-        .bytes()
-        .await
-        .context("download interrupted")?;
+        .context("download failed")?;
+
+    // 资产体积由 GitHub 侧决定，不由本项目控制：先看声明的 Content-Length，
+    // 再按累计字节数截断，避免异常资产把整个进程内存拉满（上限远大于真实产物）。
+    check_declared_len(resp.content_length(), MAX_UPDATE_DOWNLOAD_BYTES)?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await.context("download interrupted")? {
+        extend_capped(&mut bytes, &chunk, MAX_UPDATE_DOWNLOAD_BYTES)?;
+    }
 
     match &asset.digest {
         Some(digest) => {
@@ -753,8 +780,7 @@ async fn download_and_install(
         None => eprintln!("No checksum published for this asset; relying on --version validation."),
     }
 
-    let binary =
-        if asset.name.ends_with(".zip") { extract_exe_from_zip(&bytes)? } else { bytes.to_vec() };
+    let binary = if asset.name.ends_with(".zip") { extract_exe_from_zip(&bytes)? } else { bytes };
 
     std::fs::write(tmp, &binary).with_context(|| format!("failed to write {}", tmp.display()))?;
     #[cfg(unix)]
@@ -870,16 +896,32 @@ pub(crate) fn relaunch(_exe: &Path) -> Result<()> {
     bail!("automatic relaunch is not supported on this platform")
 }
 
+/// 更新包内 exe 的提取上限。按 zip 头部声明的未压缩大小预分配会被单条记录直接拉爆内存
+/// （该值由包作者控制，同类问题见 RUSTSEC-2026-0429 的 `extract` 分配缺陷）。
+#[cfg(any(windows, test))]
+const MAX_UPDATE_BINARY_BYTES: u64 = 64 * 1024 * 1024;
+
 #[cfg(any(windows, test))]
 fn extract_exe_from_zip(bytes: &[u8]) -> Result<Vec<u8>> {
+    extract_exe_from_zip_capped(bytes, MAX_UPDATE_BINARY_BYTES)
+}
+
+#[cfg(any(windows, test))]
+fn extract_exe_from_zip_capped(bytes: &[u8], max_bytes: u64) -> Result<Vec<u8>> {
     use std::io::Read;
     let mut archive =
         zip::ZipArchive::new(std::io::Cursor::new(bytes)).context("failed to open release zip")?;
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i)?;
-        if entry.name().ends_with(".exe") {
-            let mut buf = Vec::with_capacity(entry.size() as usize);
-            entry.read_to_end(&mut buf)?;
+        let entry = archive.by_index(i)?;
+        let name = entry
+            .name()
+            .map_err(|e| anyhow::anyhow!("bad entry name in release zip (index {i}): {e}"))?;
+        if name.ends_with(".exe") {
+            let mut buf = Vec::new();
+            entry.take(max_bytes.saturating_add(1)).read_to_end(&mut buf)?;
+            if buf.len() as u64 > max_bytes {
+                bail!("release binary exceeds the {max_bytes} byte limit");
+            }
             return Ok(buf);
         }
     }
@@ -1016,6 +1058,40 @@ mod tests {
             writer.finish().unwrap();
         }
         assert!(extract_exe_from_zip(cursor.get_ref()).is_err());
+    }
+
+    #[test]
+    fn extend_capped_rejects_overflow() {
+        let mut buf = vec![0u8; 4];
+        assert!(extend_capped(&mut buf, &[1, 2], 6).is_ok());
+        assert_eq!(buf.len(), 6);
+        assert!(extend_capped(&mut buf, &[3], 6).is_err());
+        assert_eq!(buf.len(), 6, "超限分片不得部分写入");
+    }
+
+    #[test]
+    fn check_declared_len_bounds_content_length() {
+        // 缺失 Content-Length（chunked）时放行，由分片累计上限兜底
+        assert!(check_declared_len(None, 6).is_ok());
+        assert!(check_declared_len(Some(6), 6).is_ok());
+        assert!(check_declared_len(Some(7), 6).is_err());
+    }
+
+    #[test]
+    fn extract_rejects_binary_over_cap() {
+        use std::io::Write;
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut cursor);
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            writer.start_file("omniterm.exe", options).unwrap();
+            writer.write_all(b"0123456789").unwrap();
+            writer.finish().unwrap();
+        }
+        // 恰好等于上限放行，超一字节拒绝（上限按读取流长度判定，不信任 zip 头部声明）
+        assert_eq!(extract_exe_from_zip_capped(cursor.get_ref(), 10).unwrap(), b"0123456789");
+        assert!(extract_exe_from_zip_capped(cursor.get_ref(), 9).is_err());
     }
 
     #[test]
