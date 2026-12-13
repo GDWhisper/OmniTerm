@@ -917,6 +917,9 @@ export function FileManager() {
   const openRowMenu = (point: ContextMenuPoint, entry: FileEntry) => {
     if (editingName) return
     const fullPath = entryPath(entry)
+    // 常规文件管理器语义：菜单作用于被触发的行，未选中的行先收敛选中，
+    // 让高亮与菜单作用对象一致（右键与长按共用；已选中的行保持多选）。
+    if (!selected.has(fullPath)) setSelected(new Set([fullPath]))
     const isDir = isDirEntry(entry.path_type)
     const items: ContextMenuItem[] = [
       {
@@ -1497,14 +1500,11 @@ export function FileManager() {
                       data-drop-path={isDir ? fullPath : undefined}
                       onClick={(e) => handleRowClick(f, e)}
                       onContextMenu={(e) => {
+                        // 行内改名进行中：不拦原生菜单（输入框里要能右键粘贴），
+                        // 也不弹动作菜单（它的「重命名」会重入编辑态）。
+                        if (editingName) return
                         e.preventDefault()
                         e.stopPropagation()
-                        // 行内改名进行中：不弹菜单（菜单的「重命名」会重入编辑态），
-                        // 也不动选中集。
-                        if (editingName) return
-                        // 常规文件管理器语义：右键未选中的行先收敛选中，
-                        // 让高亮与菜单作用对象一致（多选后右键其中一行亦然）。
-                        if (!selected.has(fullPath)) setSelected(new Set([fullPath]))
                         openRowMenu({ x: e.clientX, y: e.clientY }, f)
                       }}
                       onTouchStart={(e) => {

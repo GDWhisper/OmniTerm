@@ -290,3 +290,17 @@
 另外采纳的建议：菜单在列表刷新后关闭（条目闭包持有旧路径）、行内改名进行中不弹菜单、`frontend-patterns` 补「菜单第二实例 + 零宽 sticky 悬浮」pattern、`ui-style-guide` §6.3.2 补行高锁与配色。
 
 **验证（修正后）**：`tsc -b --force` 无错、`pnpm lint` 0 error；`FileManager.rowActions` 扩到 8 例（新增「右键收敛选中」「编辑态不弹菜单」）。实机 1440×900：悬浮模式行高 24（修正前 20）、cols=[169,140,100,0]、hover 组底色 `color(srgb 0.899 0.898 0.862)`（不透明、跟行走）、图标色 `rgb(107,93,69)`、右键收敛选中且菜单 4 项；390×844：行高 24、常驻列、长按弹菜单后补发的 click 不再导航。
+
+### 复查后收尾（同一审查者 T3，2026-12-13）
+
+复查结论 **approve with comments**：3 条 major 全部真修复（行高锁 + 注释互指、触发时刻换算且 click/dblclick 双闸、拖拽互斥），另提 3 条 minor，均已处理：
+
+| 级别 | 问题 | 处理 |
+|---|---|---|
+| minor | **本次修复引入的回归**：`.fm-table.fm-actions-overlay .fm-act-icon { color: --text-secondary }`（0,3,0）压过 `.fm-act-icon:hover`（0,2,0），桌面悬浮模式下 hover 不再变色、删除图标的危险色失效 | 用 `:where(.fm-table.fm-actions-overlay)` 把该规则特异性压到 (0,1,0)，hover / danger / 禁用退让色恢复优先。实机复测：hover 图标 `rgb(19,85,184)`（`--accent-text`）+ 底 `rgba(88,166,255,0.1)`；删除图标 hover `rgb(160,69,43)`（`--danger-text`）+ 底 `rgba(200,90,58,0.12)` |
+| minor | 选中行 + 键盘聚焦时悬浮块底色与行不一致（`focus-within` 规则特异性高于选中规则） | 选中规则补 `:focus-within` 变体；实机复测选中行聚焦时组底色为 14% 档（`color(srgb 0.875 0.887 0.868)`），与行底 `--accent-14` 一致 |
+| minor | 长按路径不收敛选中（右键有、长按没有） | 收敛逻辑下沉进 `openRowMenu`，右键与长按共用；右键已选中的行仍保持多选 |
+| nit | 编辑态下 `onContextMenu` 先 `preventDefault` 再 guard，吞掉了改名输入框里的原生右键菜单（无法右键粘贴） | guard 前移：编辑态不拦原生菜单 |
+| nit | 禁用入口注释写「不吃点击」与实现（JS stopPropagation 吞点击）不符 | 注释改为如实描述，并写明为什么不用 `pointer-events: none`（会让 title tooltip 一起失效） |
+
+**未处理的既有问题（计划之外，仅记录）**：`useLongPress` 在 `disabled` 时提前 return、未 `clear()` 旧定时器（多指场景可能被回调判据兜住，无实际后果）；`isLongPressEcho` 对 `timeStamp` 早于触发时刻的合成事件会误抑制（仅测试/合成事件场景）；行高 24px 在 CSS 与 `FM_ROW_HEIGHT` 两处硬编码、靠注释同步（与既有 `FM_SCROLLBAR_W` 同形态）。

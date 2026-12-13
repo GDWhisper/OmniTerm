@@ -1151,8 +1151,10 @@ body.fm-dragging * {
   border: none;
   color: transparent;
 }
-/* 悬浮层底色是 --bg-base（比 --text-faint 的 2.25:1 更需要提一档） */
-.fm-table.fm-actions-overlay .fm-act-icon {
+/* 悬浮层底色是 --bg-base，静止态图标色提一档（--text-faint 只有 2.25:1）。
+   用 :where() 把这条的特异性压到 (0,1,0)：否则它会盖过 `.fm-act-icon:hover`
+   (0,2,0) 的 hover 色与后文 `.fm-act-icon-disabled` 的退让色。 */
+:where(.fm-table.fm-actions-overlay) .fm-act-icon {
   color: var(--text-secondary);
 }
 .fm-table.fm-actions-overlay .fm-act-group {
@@ -1177,14 +1179,17 @@ body.fm-dragging * {
   background: color-mix(in srgb, var(--accent) 10%, var(--bg-base));
 }
 .fm-table.fm-actions-overlay .fm-tr-selected .fm-act-group,
-.fm-table.fm-actions-overlay .fm-tr-selected:hover .fm-act-group {
+.fm-table.fm-actions-overlay .fm-tr-selected:hover .fm-act-group,
+.fm-table.fm-actions-overlay .fm-tr-selected:focus-within .fm-act-group {
   background: var(--accent-14);
   background: color-mix(in srgb, var(--accent) 14%, var(--bg-base));
 }
 
-/* 不可用入口（如超过 MAX_INLINE_EDIT_BYTES 的文件）：视觉退让 + 不吃点击，
-   取值与 ui-style-guide §3.2 PixelButton 的 Disabled 行逐字一致（opacity 0.5 / not-allowed）。
-   入口本身是 span（不可聚焦：它不是可执行动作），故用 class 表达禁用态。 */
+/* 不可用入口（如超过 MAX_INLINE_EDIT_BYTES 的文件）：视觉退让，点击由 JS
+   `onClick` stopPropagation 吞掉（不穿透到行）——刻意不用 `pointer-events: none`，
+   那会让 title tooltip 也一起失效，「为什么不能编辑」就看不到了。
+   取值与 ui-style-guide §3.2 PixelButton 的 Disabled 行逐字一致（opacity 0.5 /
+   not-allowed）。入口本身是 span（不可聚焦：它不是可执行动作），故用 class 表达。 */
 .fm-act-icon-disabled,
 .fm-act-icon-disabled:hover {
   opacity: 0.5;
