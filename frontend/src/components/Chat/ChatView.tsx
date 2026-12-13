@@ -52,6 +52,8 @@ const TOP_LOAD_OVERFLOW_SLACK_PX = 32
 const CHAT_MSG_FLASH_MS = 1500
 /** 「上次输入」悬浮卡片距消息区顶缘的偏移（卡片定位与跳转让位共用）。 */
 const CHAT_PROMPT_CARD_TOP_PX = 12
+/** 移动端卡片贴顶更紧（小屏上 12px 的空隙太贵），跳转让位必须用同一值。 */
+const CHAT_PROMPT_CARD_TOP_MOBILE_PX = 6
 /** 跳转让位：气泡顶缘与卡片底缘之间再留的呼吸距离。 */
 const CHAT_JUMP_TOP_GAP_PX = 8
 /** 气泡底缘升到距消息区顶缘该值以内即视为「已滚出顶缘」（那一段残条本来就被
@@ -806,12 +808,13 @@ export function ChatView() {
     )
     if (!bubble) return
     const cardH = lastPromptCardRef.current?.offsetHeight ?? 0
+    const cardTop = isMobile ? CHAT_PROMPT_CARD_TOP_MOBILE_PX : CHAT_PROMPT_CARD_TOP_PX
     writeScrollTop(
       el,
       el.scrollTop +
         bubble.getBoundingClientRect().top -
         el.getBoundingClientRect().top -
-        (CHAT_PROMPT_CARD_TOP_PX + cardH + CHAT_JUMP_TOP_GAP_PX),
+        (cardTop + cardH + CHAT_JUMP_TOP_GAP_PX),
     )
     flashMessage(lastUserMessage.id)
   }
@@ -1298,15 +1301,17 @@ export function ChatView() {
             aria-label={`${t('chat.lastPrompt')}：${lastPromptPreview}`}
             style={{
               position: 'absolute',
-              top: CHAT_PROMPT_CARD_TOP_PX,
+              top: isMobile ? CHAT_PROMPT_CARD_TOP_MOBILE_PX : CHAT_PROMPT_CARD_TOP_PX,
               left: 0,
               right: 0,
               width: 'fit-content',
-              maxWidth: isMobile ? '88%' : '60%',
+              // 移动端收成一行紧凑标签：悬浮卡会盖住正在阅读的正文首行，
+              // 小屏上把内边距与字号都降一档，遮挡高度从 ~34px 降到 ~24px。
+              maxWidth: isMobile ? '72%' : '60%',
               margin: '0 auto',
               zIndex: 20,
               display: 'flex',
-              padding: isMobile ? '7px 12px' : '4px 12px',
+              padding: isMobile ? '3px 8px' : '4px 12px',
               textAlign: 'left',
               fontFamily: READER_FONT,
             }}
@@ -1317,8 +1322,8 @@ export function ChatView() {
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
-                fontSize: 12,
-                lineHeight: 1.5,
+                fontSize: isMobile ? 11 : 12,
+                lineHeight: isMobile ? 1.4 : 1.5,
                 color: 'var(--text-secondary)',
               }}
             >

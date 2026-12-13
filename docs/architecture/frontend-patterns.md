@@ -110,6 +110,29 @@
 **代价**：匹配重算挂在 React effect 上，超大文件首次查询有一次全文档扫描
 （`indexOf` / 正则，MB 级文件毫秒档）；无替换（replace）能力。
 
+## 应用级键盘快捷键 (global-shortcuts convention)
+
+**适用场景**：作用于整个应用的组合键（切会话、开关侧栏/右面板、帮助浮层）。
+**不适用**：面板内快捷键（聊天 Shift+Tab、编辑器 Ctrl+F），它们绑在各自容器上。
+
+**契约**（实现见 `frontend/src/hooks/useGlobalShortcuts.ts`，在 `Layout` 挂载一次）：
+
+- **输入面一律让位**：`isInputSurface()` 判定 → 文本框 / `contenteditable` /
+  `.xterm` 内不接管任何全局键。`.xterm` 是硬性要求而非保守：Ctrl+B 是 tmux
+  的 prefix、Alt+方向在 readline 里有语义，抢走会直接破坏终端输入。新增
+  快捷键前先确认它不会与 tmux / readline 的常用键冲突。
+- **会话顺序单一真源**：`utils/sessionNav.ts` 的 `orderedSessionIds(projects,
+  sessions)` 供 Alt+↑/↓、移动端状态栏滑动与任何未来的「上一个/下一个会话」
+  共用；不要再在组件里手写 `projects.flatMap(...)`（两处各算一遍必然错位一截）。
+- **事件里读 `useAppStore.getState()`**，不在 effect 依赖里铺 projects /
+  sessions —— 监听器只注册一次，避免每次会话列表变化都重挂。
+- **帮助浮层「?」**：状态在 `Layout` 本地（`shortcutsHelpOpen`）；其它浮层
+  （设置 / tmux 帮助 / Agent 历史）打开时传 `blocked` 阻止叠层。列表内容在
+  `components/ShortcutsHelp/ShortcutsHelpPopup.tsx`，新增快捷键要同步补一行
+  （含 locale 的 `shortcuts.*`），否则「?」清单会骗人。
+
+**已有案例**：U13（2026-12-13）。
+
 ## 外部 HTML 沙箱预览 (sandboxed-html-preview convention)
 
 **适用场景**：渲染**不受信的外部 HTML**（agent 写进工作区的文件、用户上传的

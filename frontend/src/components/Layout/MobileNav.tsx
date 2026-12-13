@@ -1,17 +1,29 @@
 import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useAppStore } from '../../stores/appStore'
-import { IconSessions, IconTerminal, IconFiles } from '../Icons/MobileIcons'
+import { findSessionById } from '../../utils/sessionLookup'
+import { IconSessions, IconTerminal, IconChat, IconFiles } from '../Icons/MobileIcons'
 import { hapticTap } from '../../utils/haptics'
 
-const tabs = [
-  { id: 'sessions' as const, Icon: IconSessions },
-  { id: 'terminal' as const, Icon: IconTerminal },
-  { id: 'files' as const, Icon: IconFiles },
-]
-
 export function MobileNav() {
-  const { activeTab, setActiveTab } = useAppStore()
+  const { t } = useTranslation()
+  const { activeTab, setActiveTab, activeSessionId, sessions } = useAppStore()
   const [pulseTab, setPulseTab] = useState<string | null>(null)
+
+  // 中间 tab 承载「会话内容」：ACP 会话里显示的是聊天而不是终端，图标与
+  // 无障碍名都要跟着换，否则读屏与视觉都在说错话（U15）。
+  const activeSession = findSessionById(sessions, activeSessionId)
+  const centerIsChat = activeSession?.runtime_kind === 'acp'
+
+  const tabs = [
+    { id: 'sessions' as const, Icon: IconSessions, label: t('mobile.sessions') },
+    {
+      id: 'terminal' as const,
+      Icon: centerIsChat ? IconChat : IconTerminal,
+      label: t(centerIsChat ? 'mobile.chat' : 'mobile.terminal'),
+    },
+    { id: 'files' as const, Icon: IconFiles, label: t('mobile.files') },
+  ]
 
   useEffect(() => {
     setPulseTab(activeTab)
@@ -34,6 +46,8 @@ export function MobileNav() {
       }}
     >
       <nav
+        role="tablist"
+        aria-label={t('mobile.navLabel')}
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -50,6 +64,8 @@ export function MobileNav() {
           return (
             <button
               key={tab.id}
+              role="tab"
+              aria-selected={isActive}
               onClick={() => { hapticTap(); setActiveTab(tab.id) }}
               style={{
                 display: 'flex',
@@ -63,7 +79,7 @@ export function MobileNav() {
                 borderRadius: 0,
                 transition: 'all 0.15s ease',
               }}
-              aria-label={tab.id}
+              aria-label={tab.label}
             >
               <tab.Icon width={20} height={20} style={isPulsing ? { animation: 'mobileNavPulse 0.2s ease-in-out' } : {}} />
             </button>

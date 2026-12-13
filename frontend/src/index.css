@@ -1113,6 +1113,28 @@ body.fm-dragging * {
   background: var(--danger-12);
   color: var(--danger);
 }
+
+/* 行内动作（复制路径 / 编辑 / 重命名 / 删除）在桌面默认隐藏，hover 或键盘
+   焦点进入该行时才显现；触屏（hover: none）保持常驻——触屏没有 hover，
+   隐藏后就没有第二次机会。隐藏时同步 `pointer-events: none`，避免出现
+   「看不见但能点」的隐形删除按钮。列宽与图标占位不变，显隐不引起行跳动。 */
+@media (hover: hover) and (pointer: fine) {
+  .fm-act-icon {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .fm-table tbody tr:hover .fm-act-icon,
+  .fm-table tbody tr:focus-within .fm-act-icon {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  /* 不可用入口显形时仍维持半透明退让态（上面那条会把它拉到 1） */
+  .fm-table tbody tr:hover .fm-act-icon-disabled,
+  .fm-table tbody tr:focus-within .fm-act-icon-disabled {
+    opacity: 0.5;
+    pointer-events: none;
+  }
+}
 /* 不可用入口（如超过 MAX_INLINE_EDIT_BYTES 的文件）：视觉退让 + 不吃点击，
    取值与 ui-style-guide §3.2 PixelButton 的 Disabled 行逐字一致（opacity 0.5 / not-allowed）。
    span 元素无法使用原生 :disabled 伪类，故用 class 表达。 */

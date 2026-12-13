@@ -52,6 +52,7 @@ Prefix each entry with the area it affects:
 ### Added
 
 - [frontend] 会话右键 / 长按菜单新增「复制会话 ID」：复制 `sessions.id`（落库主键），便于按会话定位聊天记录与 `chat_messages.session_id`，以及排查问题 / 上报 bug；复制成功 / 失败各一条 toast（`frontend/src/components/Sidebar/SessionContextMenu.tsx`、`frontend/src/components/Sidebar/Sidebar.tsx`） (2026-12-12 18:46)
+- [frontend] 应用级快捷键：Ctrl/Cmd+B 开关侧栏、Ctrl/Cmd+` 开关右侧面板、Alt+↑/↓ 切换上/下一个会话、「?」打开快捷键帮助浮层；在输入框与终端内一律让位（Ctrl+B 属 tmux prefix，不能被抢）（`frontend/src/hooks/useGlobalShortcuts.ts`、`frontend/src/components/ShortcutsHelp/ShortcutsHelpPopup.tsx`） (2026-12-12 20:10)
 
 ### Refactored
 
@@ -60,6 +61,10 @@ Prefix each entry with the area it affects:
 
 ### Changed
 
+- [frontend] 移动端点会话行即切到内容面板（ACP 显示聊天、tmux 显示终端），不再需要再点一次底部 tab；归档会话查看同样生效，桌面无 tab 条不受影响 (`frontend/src/stores/appStore.ts`) (2026-12-12 20:10)
+- [frontend] 移动端「上次输入」悬浮卡收成紧凑单行标签（贴顶 6px、内边距与字号降一档），高度 34→25px，减少对正文首行的遮挡；跳转定位用同一组常量 (`frontend/src/components/Chat/ChatView.tsx`) (2026-12-12 20:10)
+- [frontend] 文件表行内动作（复制路径 / 编辑 / 重命名 / 删除）在桌面默认隐藏，hover 或键盘焦点进入该行才显示，触屏保持常驻；隐藏时同步禁用点击，避免误触隐形按钮 (`frontend/src/index.css`) (2026-12-12 20:10)
+- [frontend] 移动端底部中间 tab 在 ACP 会话下改为聊天（对话气泡图标 + `Chat` 名称），tmux 会话仍为终端；tab 条补 `role="tablist"` / `aria-selected` 无障碍语义 (`frontend/src/components/Layout/MobileNav.tsx`、`frontend/src/components/Icons/MobileIcons.tsx`) (2026-12-12 20:10)
 - [frontend] 设置面板从「25vw × 33vh」改为「`max(25vw, 480px)` × `min(560px, 60vh)`」，导航列 92→162px：1440 宽下导航标签（含像素字体开启时的 `NOTIFICATIONS`）不再被截断，宽度下限让内容区三段式按钮组不再触发横向滚动（`frontend/src/index.css`、`frontend/src/components/Settings/SettingsPopup.tsx`） (2026-12-12 18:32)
 
 ### Fixed

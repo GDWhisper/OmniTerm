@@ -1,6 +1,6 @@
 # 前端界面审查发现项（交互 + 审美）
 
-> 状态：**P0（U01–U04）+ P1 审美（U05–U10）已实施 2026-12-13**，U11–U20 仍未实施（随对应文件被触碰时顺带处理）
+> 状态：**P0（U01–U04）+ P1 审美（U05–U10）+ P1 交互（U11–U15）已实施 2026-12-13**，U16–U20 仍未实施（随对应文件被触碰时顺带处理）
 > 来源：2026-12-12 实机走查（dev 实例，headless Chromium）
 > 触发条件：排期前端体验向改进；或修改下表所列文件时顺带处理对应项
 > 关联：`docs/visual-design/ui-style-guide.md`（视觉规格）、`docs/architecture/frontend-patterns.md`（组件结构）、`docs/dev/plans/backlog/improvement-directions-remaining.md`（其余体验向 backlog）
@@ -34,13 +34,13 @@
 
 ## 3. P1 — 交互顺畅
 
-| ID | 现象 | 实测证据 | 位置 | 建议 |
-|----|------|----------|------|------|
-| U11 | 移动端点会话不跳转，需再点一次底部 tab | 激活会话后 `activeTab` 不变（实测点击后仍停在 sessions 标签） | `frontend/src/stores/appStore.ts:615` 起 `activateSession`（不写 `activeTab`）；`components/Layout/Layout.tsx:486` 只在 `onSessionClick` 设 `sessions` | 激活后自动切 `terminal`（批量选择模式除外） |
-| U12 | 移动端「上次输入」悬浮卡静止时压在正文首行上 | 绝对定位 + `top: CHAT_PROMPT_CARD_TOP_PX`；390px 宽下实测卡片覆盖 y≈76 处正文 | `frontend/src/components/Chat/ChatView.tsx:1285-1305` | 移动端给消息区顶部留等高 padding，或卡片缩为一行小标签 |
-| U13 | 无全局快捷键 | document 级 keydown 只有聊天 Ctrl/Cmd+F 与锚定弹窗 Esc；切会话 / 开关侧栏 / 开关右面板全靠鼠标 | `frontend/src/hooks/useChatShortcuts.ts:62`、`frontend/src/hooks/useAnchorPopup.ts:142` | Alt+↑/↓ 或 Ctrl+1..9 切会话、Ctrl+B 侧栏、Ctrl+` 右面板；加「?」快捷键浮层 |
-| U14 | 文件表每行常驻 3 个动作图标（含删除） | 动作列固定 132px，名称列被压缩；破坏性操作常驻 | `frontend/src/components/FileManager/fileTableLayout.ts`（`actions(132)`）、文件表行渲染 | 桌面 hover / focus 才显示，触屏保持常驻 |
-| U15 | 移动端中间 tab 语义与内容不符 | tab 名为 `terminal`（`>_` 图标），ACP 会话实际显示聊天；tab 无 `aria-selected` | `frontend/src/components/Layout/MobileNav.tsx` | ACP 会话时换图标/文案；补 `aria-selected` |
+| ID | 现象 | 实测证据 | 位置 | 建议 | 状态 |
+|----|------|----------|------|------|------|
+| U11 | 移动端点会话不跳转，需再点一次底部 tab | 激活会话后 `activeTab` 不变（实测点击后仍停在 sessions 标签） | `frontend/src/stores/appStore.ts:615` 起 `activateSession`（不写 `activeTab`）；`components/Layout/Layout.tsx:486` 只在 `onSessionClick` 设 `sessions` | 激活后自动切 `terminal`（批量选择模式除外） | ✅ 2026-12-13（见 §10） |
+| U12 | 移动端「上次输入」悬浮卡静止时压在正文首行上 | 绝对定位 + `top: CHAT_PROMPT_CARD_TOP_PX`；390px 宽下实测卡片覆盖 y≈76 处正文 | `frontend/src/components/Chat/ChatView.tsx:1285-1305` | 移动端给消息区顶部留等高 padding，或卡片缩为一行小标签 | ✅ 2026-12-13（见 §10） |
+| U13 | 无全局快捷键 | document 级 keydown 只有聊天 Ctrl/Cmd+F 与锚定弹窗 Esc；切会话 / 开关侧栏 / 开关右面板全靠鼠标 | `frontend/src/hooks/useChatShortcuts.ts:62`、`frontend/src/hooks/useAnchorPopup.ts:142` | Alt+↑/↓ 或 Ctrl+1..9 切会话、Ctrl+B 侧栏、Ctrl+` 右面板；加「?」快捷键浮层 | ✅ 2026-12-13（见 §10） |
+| U14 | 文件表每行常驻 3 个动作图标（含删除） | 动作列固定 132px，名称列被压缩；破坏性操作常驻 | `frontend/src/components/FileManager/fileTableLayout.ts`（`actions(132)`）、文件表行渲染 | 桌面 hover / focus 才显示，触屏保持常驻 | ✅ 2026-12-13（见 §10） |
+| U15 | 移动端中间 tab 语义与内容不符 | tab 名为 `terminal`（`>_` 图标），ACP 会话实际显示聊天；tab 无 `aria-selected` | `frontend/src/components/Layout/MobileNav.tsx` | ACP 会话时换图标/文案；补 `aria-selected` | ✅ 2026-12-13（见 §10） |
 
 ## 4. P2 — 细节
 
@@ -60,7 +60,7 @@
 
 1. 先修 P0（U01–U04）：都是单点 CSS / 文案 / 分配算法小改动，收益最直接。
 2. 再做 P1 审美（U05–U07）：token 层面一次改到位，避免各组件各调一次（已实施，见 §8）。
-3. 交互项（U11–U15）按触达频率排：U11 > U13 > U14 > U12 > U15。
+3. 交互项（U11–U15）按触达频率排：U11 > U13 > U14 > U12 > U15（已实施，见 §10）。
 4. P2 随对应文件被触碰时顺带处理（U16–U20）。
 
 实施后需回写：本文件状态与各项结论；涉及视觉规格变更的同步 `docs/visual-design/ui-style-guide.md`；有实质性用户可见改动按核心规则 2 写 `CHANGELOG.md`。
@@ -113,3 +113,45 @@
 - 新增 `ChatView.titlebar.test.tsx`（`ChatView.testUtils` 的夹具补 `name: 'demo-session'`）钉住名称与 `title` 属性。
 
 **验证**：`tsc -b` 无错、`pnpm lint` 0 error、前端 1566 个测试通过；实机 1440×900 与 390×844 抽查：GIT 按钮硬投影 / 半径 0、移动底栏 nav 与按钮半径 0、新建会话弹窗无任何非零圆角、Tab 焦点框可见、聊天标题栏显示会话名。
+
+## 10. P1 交互实施记录（U11–U15，2026-12-13）
+
+### U11 移动端激活会话即切内容面板
+
+`activateSession` 在 `isMobile` 时把 `activeTab` / `mobileLastTab` 一起置为 `terminal`，写 `omniterm_mobile_last_tab`；归档会话分支同样生效。桌面不触碰、不写存档。批量选择模式下 `SessionRow` 本就不调 `activateSession`（点击是切换勾选），因此不需要额外判断。实测 390×844：`setActiveTab('sessions')` 后点会话行 → `activeTab === 'terminal'`。
+
+### U12 移动端「上次输入」卡片收紧
+
+走查给的两个选项里选了「缩为一行小标签」：移动端 `top` 12→6px、padding `7px 12px`→`3px 8px`、字号 12→11px、maxWidth 88%→72%，卡片高度由 ~34px 降到 **25px**（桌面保持 30px 原样）。跳转让位用同一组常量（`CHAT_PROMPT_CARD_TOP_MOBILE_PX`），避免卡片位置与跳转目标错开 6px。
+
+未采用「消息区顶部留等高 padding」：卡片只在特定滚动位置渲染，常量 padding 会永久吞掉小屏一行高度；条件 padding 会在出现/消失时把正文推上推下，比遮挡更干扰阅读。
+
+### U13 应用级快捷键 + 「?」帮助
+
+新增 `hooks/useGlobalShortcuts.ts`（`Layout` 挂载一次）与 `components/ShortcutsHelp/ShortcutsHelpPopup.tsx`（复用 `Modal`）：
+
+| 键 | 动作 |
+|---|---|
+| Ctrl/Cmd+B | 开关侧栏（收起/展开，不整块隐藏） |
+| Ctrl/Cmd+` | 开关右侧面板（文件/GIT） |
+| Alt+↑ / Alt+↓ | 上一个 / 下一个会话 |
+| ? | 打开/关闭快捷键帮助（其它浮层打开时不再叠层） |
+| Esc | 关闭帮助（`Modal` 自带） |
+
+**关键约束**：所有全局键在输入面（`input` / `textarea` / `contenteditable` / `.xterm`）内一律让位。`.xterm` 是硬性要求——Ctrl+B 是 tmux 的 prefix、Alt+方向在 readline 有语义。会话顺序由 `utils/sessionNav.ts` 的 `orderedSessionIds()` 统一供给，移动端状态栏滑动也改用它（原先各自 `projects.flatMap`）。
+
+实测 1440×900：Ctrl+B 两次往返 `sidebarCollapsed` false→true→false；Ctrl+` 令 `fileManagerCollapsed` true；Alt+↓/↑ 在 6 个会话间前后移动；「?」浮层渲染出 6 行键位。注：CDP 的 `press "Shift+Slash"` 在 headless 下 `key` 为空串（工具键映射限制），故帮助浮层用合成 `KeyboardEvent({key:'?'})` 验证——真实浏览器 Shift+/ 产生的 `key` 就是 `?`，实现按 `key` 判断。
+
+### U14 文件表行动作 hover 显隐
+
+`index.css` 内 `@media (hover: hover) and (pointer: fine)`：桌面默认 `opacity: 0` + `pointer-events: none`（避免「看不见却能点」的隐形删除），`tr:hover` / `tr:focus-within` 时恢复；不可用入口（`fm-act-icon-disabled`）显形时仍保持 0.5 透明度与不可点。触屏（`hover: none`）不加隐藏，保持常驻。列宽与占位不变，显隐不引起行跳动。
+
+实测：当前 headless 环境 `matchMedia('(hover: hover) and (pointer: fine)')` 恒为 false（设备集只有手机/平板），触屏分支实测图标常驻；桌面分支通过注入等价规则验证选择器行为——未 hover 时 `opacity 0 / pointer-events none`、hover 后 `opacity 1 / pointer-events auto`。真实桌面浏览器由同一条媒体查询启用。
+
+### U15 移动端中间 tab 语义
+
+`MobileNav`：`findSessionById(sessions, activeSessionId)?.runtime_kind === 'acp'` 时中间 tab 换新 `IconChat`（对话气泡）且 `aria-label` 用新增的 `mobile.chat`，否则维持 `IconTerminal` / `mobile.terminal`；nav 加 `role="tablist"`（`aria-label` 用 `mobile.navLabel`），按钮加 `role="tab"` + `aria-selected`。实测 390×844：ACP 会话下中间 tab `aria-label="Chat"`、`aria-selected="true"`，图标 path 为气泡形状；三个 tab 的 `aria-selected` 与 `activeTab` 一致。
+
+### 验证
+
+`tsc -b --force` 无错、`pnpm lint` 0 error、前端全量测试通过（新增 `useGlobalShortcuts.test.tsx` 7 例、`MobileNav.test.tsx` 3 例、`appStore.test.ts` 补 3 例）。
