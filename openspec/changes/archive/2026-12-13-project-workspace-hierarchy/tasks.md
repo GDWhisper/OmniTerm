@@ -39,4 +39,8 @@
 ## 9. 清理与验证
 
 - [x] 9.1 清理旧 workspace 相关引用，确保编译通过（cargo check + tsc --noEmit 均通过）
-- [ ] 9.2 端到端验证：创建 project → 展开 worktree → 创建 session → 终端 cwd 正确
+- [x] 9.2 端到端验证：创建 project → 展开 worktree → 创建 session → 终端 cwd 正确
+  - 验证记录（2026-12-13，dev 实例 :9777，临时 git 仓库 + `git worktree add`）：
+    ① `POST /api/v1/projects` 建项目 → `GET /api/v1/projects/{id}/worktrees` 同时发现主仓（`is_main:true`）与 worktree（`branch:e2e-wt`）；
+    ② 以 worktree 路径建会话（pty 与 tmux 各一）后，终端进程自身 `pwd` 与 `git rev-parse --show-toplevel` 输出均为该 worktree 路径，非主仓；`GET /sessions/{id}/cwd` 与之一致。
+    验收后已删除临时项目/会话/worktree。
