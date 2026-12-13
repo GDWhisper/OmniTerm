@@ -63,6 +63,7 @@ Prefix each entry with the area it affects:
 
 ### Changed
 
+- [frontend] 文件表行内动作改为「桌面 hover 悬浮 + 右键/长按菜单」：桌面不再保留 132px 常驻操作列（此前图标隐藏后整列空白、且继续挤压名称列），改为零宽 sticky 单元格 + 行右缘悬浮，默认面板下名称列 90→169px；触屏保留常驻列（无 hover 即不可达）；两端右键 / 长按弹同一动作菜单；动作入口改 `<button>`（键盘可达），悬浮层配色改用 `--accent-text` / `--danger-text` (`frontend/src/components/FileManager/FileManager.tsx`、`fileTableLayout.ts`、`frontend/src/hooks/useMediaQuery.ts`、`frontend/src/index.css`) (2026-12-12 23:29)
 - [frontend] 新建会话弹窗的终端/ACP 说明与「引擎」标签改走 i18n（原先硬编码中文，英文界面中英混排）；创建成功 toast 改用会话实际显示名，不再对未填名会话报「未命名」（与侧栏的 tmux 名/agent 标题一致） (`frontend/src/components/Sidebar/CreateSessionModal.tsx`、`frontend/src/locales/{en,zh}/translation.json`) (2026-12-12 21:05)
 - [frontend] 终端会话行新增 `>_` 引擎徽标（与 ACP 的 `A` 同槽，一眼区分类型；ACP 徽标保留「绿=进程驻留 / 灰=已释放」，终端徽标用中性色；已释放态改用主题无关的 `#B8A68A`，暗色主题下不再因 `--text-faint` 只有 1.59:1 而几乎不可见）；静止会话不再画灰色状态点（保留占位），避免被误读成未勾选的 checkbox (`frontend/src/components/Sidebar/SessionRow.tsx`) (2026-12-12 21:05)
 - [frontend] 行内代码底色由 `#E4D199` 调浅为 `#E8D7AE`（与气泡底 1.16:1 → 1.09:1，仍可辨但不再像被选中的文本）；`--reader-font` / `READER_FONT` 字体栈补 CJK 等宽字体，宿主装有该字体时中文句号「。」不再回退成居中小圆点 (`frontend/src/index.css`、`frontend/src/utils/fonts.ts`) (2026-12-12 21:05)

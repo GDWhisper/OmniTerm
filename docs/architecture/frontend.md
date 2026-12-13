@@ -21,7 +21,7 @@ src/
 │   ├── useTerminal.ts   # xterm.js + WebSocket + IME composition + live font size + blur/idle 断连定时器（分钟可配）+ 自动重连引擎（「聚焦页面才重连」：意外断开/拆除后在页面可见时指数退避自愈，见下方断连小节）+ pty 滚轮接管（方案 C，ViewportController 接线）+ mid-stream error/exit 状态行直写后强制 resync（2026-09-08 增量同步加固 C1）+ Unicode11Addon 激活 '11' 宽表（2026-09-09：xterm 默认表停留 Unicode 6，与后端 alacritty unicode-width 的 2 列布局不一致致像素方块 logo 压扁；proposed API 需 allowProposedApi）
 │   ├── useCellFrame.ts  # pty cell_frame 解码渲染：rAF 有界有序队列（超限 keepFrom 锚点 + resync 节流补发）+ seq 连续性校验（2026-09-08 A2：断链即 armResync；无 seq 帧跳过）+ applyCursor 光标污染恢复（2026-09-09：渲染 rows 的 CUP 把光标带到重画终点，帧缺 cursor 字段（后端去重省略）时回写 WeakMap 学习的最近显式 cursor；viewport>0 历史窗口帧不学习）
 │   ├── useLongPress.ts  # 移动端长按手势（500ms + 位移取消），终端 paste 菜单、聊天气泡动作菜单与 Sidebar 会话行菜单共用（D3）
-│   ├── useMediaQuery.ts # Mobile breakpoint detection + useKeyboardHeight/useIsLandscape
+│   ├── useMediaQuery.ts # Mobile breakpoint detection + useKeyboardHeight/useIsLandscape + useHoverCapable（桌面可 hover 判定：文件表操作列「零宽悬浮」与「触屏常驻列」的唯一判据，样式类与列宽算式共用，勿另用 @media）
 │   ├── useMinuteNow.ts  # 共享分钟级时钟：会话行共用一个 interval 刷新「距今多久」，最后一行卸载即停；页面恢复可见时补一拍（隐藏期定时器被浏览器节流）
 │   ├── useFileWatcher.ts # SSE file watcher for live directory updates
 │   ├── useAcpChat.ts    # Phase 4a: ACP WS lifecycle → chatStore actions

@@ -452,6 +452,20 @@ Rules:
 | 禁用 | `opacity: 0.45` + `cursor: not-allowed`（`.pixel-press:disabled` 无阴影） |
 | 取消 | 24×24 图标按钮（`IconX`），样式与行内 action 按钮一致 |
 
+### 6.3.2 文件表行内动作（桌面悬浮 / 触屏常驻 + 右键菜单）
+
+文件表每行的四个动作（复制路径 / 编辑 / 重命名 / 删除）有两条入口，**不共用同一套显隐策略**：
+
+| 面 | 操作列 | 显隐 |
+|---|---|---|
+| 桌面（`hover: hover` + `pointer: fine`） | **零宽 sticky** 单元格（`width: 0`，宽度全部让给名称列） | 图标组绝对定位浮在行右缘，`tr:hover` / `tr:focus-within` 显形；带 `--bg-base` 底 + 左边框，横向滚动时仍钉在可视区右缘 |
+| 触屏（无 hover） | 常驻列 `132px` | 常驻——触屏没有 hover，隐藏即不可达 |
+
+- 判据只有一处：`useHoverCapable()` 决定 `.fm-actions-overlay` 类与列宽算式的 `actionsW`，**禁止**再用 `@media` 各判一次（漂移会让算式与渲染错位）。
+- 可点入口必须是 `<button>`（键盘可聚焦，`focus-within` 才有意义），focus-visible 外框用 `--accent-text`；不可用入口用 `span` + `aria-disabled`。
+- 右键（桌面）/ 长按 500ms（触屏）弹 `ContextMenu`（§6.3），条目与图标列同源；目录与超限文件不出「编辑」项。
+- 悬浮层 hover 色用 `--accent-text` / `--danger-text`，不要用 `--accent` / `--danger`（羊皮纸上 1.9–3.2:1，不过 AA）。
+
 ### 6.3.1 锚定确认气泡（PopoverConfirm）
 
 **单条目标的行内二次确认**（当前：侧栏会话删除，含「已归档」区块）；批量删除与

@@ -9,7 +9,10 @@
  *   窄面板下宁可让文件名先收窄，也不再把每行时间戳裁成省略号。
  *   下限之和尚装不下时保持下限、表格横向滚动，由 sticky 操作列兜住操作性
  *   （X17：修复此前窄容器下 name 被 `minName` 锁死、表格溢出而 sticky 操作列
- *   盖住「大小/修改时间」两列的缺陷）。
+ *   盖住「大小/修改时间」两列的缺陷）。桌面悬浮模式下该列是**零宽 sticky**
+ *   单元格——不占宽度但同样钉在可视区右缘，横向滚动时动作仍可达。
+ * - 操作列的实占宽度由调用方给：触屏常驻列 `FM_COL.actions`；桌面悬浮模式 0
+ *   （名称列拿回全部宽度）。
  *
  * 手动态（用户拖过任意列）不走本算式——列宽与横向滚动行为与历史一致。
  */
@@ -40,15 +43,21 @@ export interface FileTableColWidths {
 }
 
 /**
- * 按容器宽度分配 name/mtime/size 三列（actions 列固定 `FM_COL.actions`
- * 不参与分配）。
+ * 按容器宽度分配 name/mtime/size 三列（actions 列不参与分配，只从预算里扣）。
  *
  * @param containerW 表格外层容器宽度（px，`.fm-table-wrap` 的 clientWidth）
  * @param extra      额外固定列的扣减额（下载模式的复选框列，默认 0）
+ * @param actionsW   操作列实占宽度。触屏常驻列传 `FM_COL.actions`（默认）；
+ *                   桌面悬浮模式传 0——操作列是零宽 sticky 单元格，宽度全部
+ *                   让给 name（见 `useHoverCapable` 与 `.fm-actions-overlay`）。
  */
-export function fitFileTableColumns(containerW: number, extra = 0): FileTableColWidths {
+export function fitFileTableColumns(
+  containerW: number,
+  extra = 0,
+  actionsW: number = FM_COL.actions,
+): FileTableColWidths {
   // -FM_SCROLLBAR_W：滚动条常显占宽；-2：与历史算式一致的边框/滚动余量
-  const avail = containerW - FM_SCROLLBAR_W - FM_COL.actions - extra - 2
+  const avail = containerW - FM_SCROLLBAR_W - actionsW - extra - 2
   const idealName = avail - FM_COL.mtime - FM_COL.size
   if (idealName >= FM_COL.minName) {
     return { name: idealName, mtime: FM_COL.mtime, size: FM_COL.size }

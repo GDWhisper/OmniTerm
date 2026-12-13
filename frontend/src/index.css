@@ -1019,9 +1019,13 @@ body.fm-dragging * {
 }
 
 /* Override row hover — actions cell must stay opaque so sticky
-   covers mtime/size content underneath. */
+   covers mtime/size content underneath. 悬浮模式下单元格本身零宽透明，
+   由 .fm-act-group 自带底色（见下方 .fm-actions-overlay 规则）。 */
 .fm-table tr:hover .fm-td-actions-cell {
   background: var(--bg-base);
+}
+.fm-table.fm-actions-overlay tr:hover .fm-td-actions-cell {
+  background: transparent;
 }
 
 /* Actions column header — sticky both top (via thead) and right */
@@ -1073,13 +1077,19 @@ body.fm-dragging * {
 }
 
 /* ── Action icon buttons ── */
+/* 行内动作图标（复制路径 / 编辑 / 重命名 / 删除）。可点入口是 <button>（键盘
+   可达，tr:focus-within 才真正有意义），不可用入口仍是 span。 */
 .fm-act-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 24px;
   height: 24px;
+  padding: 0;
+  border: none;
+  background: transparent;
   border-radius: 0;
+  font: inherit;
   cursor: pointer;
   transition: all 0.15s ease;
   color: var(--text-faint);
@@ -1087,43 +1097,72 @@ body.fm-dragging * {
 
 .fm-act-icon:hover {
   background: var(--accent-10);
-  color: var(--accent);
+  color: var(--accent-text);
+}
+
+.fm-act-icon:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 1px;
 }
 
 .fm-act-icon-danger:hover {
   background: var(--danger-12);
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
-/* 行内动作（复制路径 / 编辑 / 重命名 / 删除）在桌面默认隐藏，hover 或键盘
-   焦点进入该行时才显现；触屏（hover: none）保持常驻——触屏没有 hover，
-   隐藏后就没有第二次机会。隐藏时同步 `pointer-events: none`，避免出现
-   「看不见但能点」的隐形删除按钮。列宽与图标占位不变，显隐不引起行跳动。 */
-@media (hover: hover) and (pointer: fine) {
-  .fm-act-icon {
-    opacity: 0;
-    pointer-events: none;
-  }
-  /* 不可用入口的基础规则在媒体块之后定义（同特异性会把 opacity 拉回 0.5），
-     这里用双类提高特异性，让它在未 hover 时也彻底隐藏。 */
-  .fm-act-icon.fm-act-icon-disabled {
-    opacity: 0;
-  }
-  .fm-table tbody tr:hover .fm-act-icon,
-  .fm-table tbody tr:focus-within .fm-act-icon {
-    opacity: 1;
-    pointer-events: auto;
-  }
-  /* 不可用入口显形时仍维持半透明退让态（上面那条会把它拉到 1） */
-  .fm-table tbody tr:hover .fm-act-icon-disabled,
-  .fm-table tbody tr:focus-within .fm-act-icon-disabled {
-    opacity: 0.5;
-    pointer-events: none;
-  }
+/* 图标组：触屏下就是操作列里的普通 flex 行。 */
+.fm-act-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
+
+/* 桌面悬浮模式（类由 useHoverCapable 决定，判据与列宽算式同源）：
+   操作列变成**零宽 sticky** 单元格——不占布局宽度（名称列拿回全部），但仍钉在
+   可视区右缘，横向滚动时动作不跑出屏幕；组内图标 hover / 键盘焦点进入该行时
+   浮在行右缘。触屏不套用：没有 hover，隐藏即不可达。 */
+.fm-table.fm-actions-overlay .fm-td-actions-cell {
+  width: 0;
+  min-width: 0;
+  padding: 0;
+  border-left: none;
+  background: transparent;
+  overflow: visible;
+}
+.fm-table.fm-actions-overlay .fm-table-fit-th-actions,
+.fm-table.fm-actions-overlay .fm-th-actions {
+  width: 0;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: none;
+  color: transparent;
+}
+.fm-table.fm-actions-overlay .fm-act-group {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 0 6px;
+  background: var(--bg-base);
+  border-left: 1px solid var(--border-subtle);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.fm-table.fm-actions-overlay tbody tr:hover .fm-act-group,
+.fm-table.fm-actions-overlay tbody tr:focus-within .fm-act-group {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* 选中行的悬浮底色跟行走（.fm-tr-selected td 用 --accent-14） */
+.fm-table.fm-actions-overlay .fm-tr-selected .fm-act-group {
+  background: var(--bg-surface);
+}
+
 /* 不可用入口（如超过 MAX_INLINE_EDIT_BYTES 的文件）：视觉退让 + 不吃点击，
    取值与 ui-style-guide §3.2 PixelButton 的 Disabled 行逐字一致（opacity 0.5 / not-allowed）。
-   span 元素无法使用原生 :disabled 伪类，故用 class 表达。 */
+   入口本身是 span（不可聚焦：它不是可执行动作），故用 class 表达禁用态。 */
 .fm-act-icon-disabled,
 .fm-act-icon-disabled:hover {
   opacity: 0.5;

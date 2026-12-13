@@ -39,7 +39,7 @@
 | U11 | 移动端点会话不跳转，需再点一次底部 tab | 激活会话后 `activeTab` 不变（实测点击后仍停在 sessions 标签） | `frontend/src/stores/appStore.ts:615` 起 `activateSession`（不写 `activeTab`）；`components/Layout/Layout.tsx:486` 只在 `onSessionClick` 设 `sessions` | 激活后自动切 `terminal`（批量选择模式除外） | ✅ 2026-12-13（见 §10） |
 | U12 | 移动端「上次输入」悬浮卡静止时压在正文首行上 | 绝对定位 + `top: CHAT_PROMPT_CARD_TOP_PX`；390px 宽下实测卡片覆盖 y≈76 处正文 | `frontend/src/components/Chat/ChatView.tsx:1285-1305` | 移动端给消息区顶部留等高 padding，或卡片缩为一行小标签 | ✅ 2026-12-13（见 §10） |
 | U13 | 无全局快捷键 | document 级 keydown 只有聊天 Ctrl/Cmd+F 与锚定弹窗 Esc；切会话 / 开关侧栏 / 开关右面板全靠鼠标 | `frontend/src/hooks/useChatShortcuts.ts:62`、`frontend/src/hooks/useAnchorPopup.ts:142` | Alt+↑/↓ 或 Ctrl+1..9 切会话、Ctrl+B 侧栏、Ctrl+` 右面板；加「?」快捷键浮层 | ✅ 2026-12-13（见 §10） |
-| U14 | 文件表每行常驻 3 个动作图标（含删除） | 动作列固定 132px，名称列被压缩；破坏性操作常驻 | `frontend/src/components/FileManager/fileTableLayout.ts`（`actions(132)`）、文件表行渲染 | 桌面 hover / focus 才显示，触屏保持常驻 | ✅ 2026-12-13（见 §10） |
+| U14 | 文件表每行常驻 3 个动作图标（含删除） | 动作列固定 132px，名称列被压缩；破坏性操作常驻 | `frontend/src/components/FileManager/fileTableLayout.ts`（`actions(132)`）、文件表行渲染 | 桌面 hover / focus 才显示，触屏保持常驻 | ✅ 2026-12-13（§10 首版）→ **已按实机反馈修订为「桌面悬浮 + 右键/长按菜单」，见 §14** |
 | U15 | 移动端中间 tab 语义与内容不符 | tab 名为 `terminal`（`>_` 图标），ACP 会话实际显示聊天；tab 无 `aria-selected` | `frontend/src/components/Layout/MobileNav.tsx` | ACP 会话时换图标/文案；补 `aria-selected` | ✅ 2026-12-13（见 §10） |
 
 ## 4. P2 — 细节
@@ -145,9 +145,11 @@
 
 实测 1440×900：Ctrl+B 两次往返 `sidebarCollapsed` false→true→false；Ctrl+` 令 `fileManagerCollapsed` true；Alt+↓/↑ 在 6 个会话间前后移动；「?」浮层渲染出 6 行键位。注：CDP 的 `press "Shift+Slash"` 在 headless 下 `key` 为空串（工具键映射限制），故帮助浮层用合成 `KeyboardEvent({key:'?'})` 验证——真实浏览器 Shift+/ 产生的 `key` 就是 `?`，实现按 `key` 判断。
 
-### U14 文件表行动作 hover 显隐
+### U14 文件表行动作 hover 显隐（**已被 §14 取代**）
 
 `index.css` 内 `@media (hover: hover) and (pointer: fine)`：桌面默认 `opacity: 0` + `pointer-events: none`（避免「看不见却能点」的隐形删除），`tr:hover` / `tr:focus-within` 时恢复；不可用入口（`fm-act-icon-disabled`）显形时仍保持 0.5 透明度与不可点。触屏（`hover: none`）不加隐藏，保持常驻。列宽与占位不变，显隐不引起行跳动。
+
+> **勘误（2026-12-13）**：这一版只隐藏图标、没动 132px 操作列，用户实机反馈「鼠标不放上去就是空一块」——列还在、名称列仍被挤压。修订方案见 §14（桌面零宽 sticky 悬浮 + 右键/长按菜单）。
 
 实测：当前 headless 环境 `matchMedia('(hover: hover) and (pointer: fine)')` 恒为 false（设备集只有手机/平板），触屏分支实测图标常驻；桌面分支通过注入等价规则验证选择器行为——未 hover 时 `opacity 0 / pointer-events none`、hover 后 `opacity 1 / pointer-events auto`。真实桌面浏览器由同一条媒体查询启用。
 
@@ -167,7 +169,7 @@
 - **U15 无障碍完整化**：三个面板加 `role="tabpanel"` + `id` + `aria-labelledby`，tab 加 `id` + `aria-controls`（原先只有 `role=tab` + `aria-selected`，没有对应 tabpanel）。
 - **U13 叠层与按键健壮性**：`blocked`（只覆盖三个已知浮层）改为检测任意 `Modal` 根节点（`.fixed.inset-0.z-50`）——确认框/编辑框打开时不再叠帮助层；`helpOpen` 单独传入以允许再按 `?` 关闭。入口忽略 `e.repeat` 与 `e.isComposing`；反引号增加 `e.key` 兜底（AZERTY 等布局）。
 - **U13 数据/渲染分离**：键位清单抽到 `ShortcutsHelp/data.ts`，组件只 map（新增快捷键改 data.ts + hook + 两份 locale）。
-- **U14 级联修复**：`.fm-act-icon-disabled` 的基础规则在媒体块之后、同特异性会把 `opacity` 拉回 0.5，导致超限文件的禁用编辑图标在桌面常驻。媒体块内改用 `.fm-act-icon.fm-act-icon-disabled`（双类）压回 0，hover 行时仍按既有规则恢复 0.5。
+- **U14 级联修复**（§14 已整体重做，此条仅作历史）：`.fm-act-icon-disabled` 的基础规则在媒体块之后、同特异性会把 `opacity` 拉回 0.5，导致超限文件的禁用编辑图标在桌面常驻。媒体块内改用 `.fm-act-icon.fm-act-icon-disabled`（双类）压回 0，hover 行时仍按既有规则恢复 0.5。
 - **U12 触控目标**：卡片视觉高度 25px 低于 44px 触控目标。`@media (pointer: coarse)` 下用 `::before` 把命中区上下各扩 10px（视觉不变、命中区约 45px），桌面不扩以免拦掉正文选区。
 - **文档**：本文件 §7/§8/§9 的数据与计数修正见各节；`frontend-patterns` 的快捷键条目补 `select`、worktree 顺序、Modal 探测、平台差异；弹窗模板补 `480 * zoomRatio`、deps `[zoomRatio]`、`left/top/bottom` 除 zoom、移动端不要用 `undefined` 覆盖宽度；`frontend.md` 目录树补 `useGlobalShortcuts` 与 `ShortcutsHelp/`；`ui-style-guide` 更新 178px / 0.92 / 0.5px 字距 / 硬角例外。
 
@@ -238,3 +240,32 @@
 | nit | 徽标 `#EADFC4` 与行内代码 `#E8D7AE` 数值接近、易漂移 | 终端色改 `#C9B88A` 后不再相近；三个常量集中在 `SessionRow.tsx` 顶部并在 `ui-style-guide` §4.1 落成带对比度的三档色表（改色须同步核算） |
 
 **验证**：`tsc -b --force` 无错；`pnpm lint` 0 error；前端全量测试通过（SessionRow 20 例、CreateSessionModal 22 例含新增 JSON 直读断言）。
+
+## 14. U14 修订：行内动作改为「桌面悬浮 + 右键/长按菜单」（2026-12-13）
+
+**起因**：§10 的首版只把图标设成 hover 才显示、列宽不动，用户实机反馈「鼠标不放上去就是空一块」——图标隐藏了但 132px 操作列还在，既留空白又继续挤压名称列（默认 419px 面板下名称列已被压到 90px 下限）。
+
+**方案（用户拍板 C，并要求补右键/长按菜单）**：
+
+| 面 | 行为 |
+|---|---|
+| 桌面（`hover: hover` + `pointer: fine`） | 操作列变成**零宽 sticky** 单元格：宽度全部让给名称列（实测 name 90→169px），图标组绝对定位浮在行右缘，`tr:hover` / `tr:focus-within` 显形；横向滚动时仍钉在可视区右缘（259px 面板下 scrollLeft 0 与 25 两端 grpRight 均为 1430） |
+| 触屏（无 hover） | 保持常驻操作列（132px、图标常驻）——触屏没有 hover，悬浮等于不可达；文件行也没有长按/右键菜单可兜底（只有单击选中、双击进目录）。混合设备（Surface / iPad 接触控板）按主指针判定，落到触屏分支，方向安全 |
+| 两端 | 右键（桌面）/ 长按 500ms（触屏）弹同一菜单：复制绝对路径 / 编辑内容 / 重命名 / 删除；目录与超限文件不出「编辑」项 |
+
+**实现要点**：
+
+- `useHoverCapable()`（`hooks/useMediaQuery.ts`）是**唯一判据**：样式挂 `.fm-actions-overlay` 类、列宽算式传 `actionsW=0`，不再用 `@media` 各判一次——两处判据漂移会让算式与渲染错位。
+- `fitFileTableColumns(containerW, extra, actionsW)` 新增第三参（默认 `FM_COL.actions`）；桌面传 0，最小无溢出容器由 416 降到 284。
+- 图标入口改 `<button>`（键盘可聚焦，`tr:focus-within` 才真有意义；实测 `:focus-visible` 外框 `2px solid rgb(19,85,184)`）；不可用入口仍是 `span` + `aria-disabled`。
+- `startRename(targetPath?)` 改显式路径：原先读 `selected`（上一帧闭包），未选中行点重命名会静默 bail（既有缺陷，顺手修掉）。
+- 长按后的点击抑制用事件自带 `timeStamp` 比对，避免在渲染作用域调 `Date.now()` 触发 `react-hooks/purity`。
+- 悬浮层 hover 色由 `--accent` / `--danger` 改 `--accent-text` / `--danger-text`（羊皮纸上 1.9–3.2:1，不过 AA）。
+
+**边界**：
+
+- 悬浮层 hover 时会盖住该行的 SIZE 列——这是换取「无空白列 + 名称列变宽」的有意取舍。
+- 超限文件的「编辑」不进菜单，原因仍由图标列禁用态 tooltip 承担（菜单里塞一条不可点的长文案只会把菜单撑宽）。
+- 长按手势未做单测（jsdom 无 `TouchEvent` 构造器），已实机验证（合成 touchstart + 900ms → 菜单出现）。
+
+**验证**：`tsc -b --force` 无错、`pnpm lint` 0 error；新增 `FileManager.rowActions.test.tsx` 6 例（button 化、触屏/桌面分流与 colgroup 宽度、右键文件行 4 项、目录行 3 项、菜单重命名进入编辑态、删除项 danger）+ `fileTableLayout` 2 例（`actionsW=0`）。实机 1440×900：静止无操作列、hover 悬浮、键盘焦点、右键菜单、259px 面板横向滚动两端贴右缘；390×844：常驻列 + 长按菜单。

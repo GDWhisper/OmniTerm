@@ -36,6 +36,16 @@ describe('fitFileTableColumns', () => {
     expect(fitFileTableColumns(0)).toEqual({ name: 90, mtime: 124, size: 60 })
   })
 
+  it('桌面悬浮模式（操作列零宽）把 132px 全部让给三列', () => {
+    // actionsW=0：同样的容器下 name 多吃 132px，mtime/size 回到目标值
+    expect(fitFileTableColumns(419, 0, 0)).toEqual({ name: 169, mtime: 140, size: 100 })
+    // 触屏常驻列（默认 132）：name 被压到下限
+    expect(fitFileTableColumns(419)).toEqual({ name: 90, mtime: 127, size: 60 })
+    // 最小无溢出容器：零宽操作列下 284（274 下限 + 边框 2 + 滚动条 8）
+    expect(fitFileTableColumns(284, 0, 0)).toEqual({ name: 90, mtime: 124, size: 60 })
+    expect(fitFileTableColumns(283, 0, 0)).toEqual({ name: 90, mtime: 124, size: 60 })
+  })
+
   it('下载模式的复选框列参与预算扣减', () => {
     // 372 容器 + 32px 复选框列 ⇒ 等效于 340 的可用宽 → 与更窄容器同解
     expect(fitFileTableColumns(404, 32)).toEqual(fitFileTableColumns(372, 0))

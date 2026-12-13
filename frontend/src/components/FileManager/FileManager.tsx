@@ -19,6 +19,10 @@ import { FileDrawer } from './FileDrawer'
 import { canInlineEdit, isDirEntry } from './filePreviewShared'
 import { FM_COL, FM_COL_CHECKBOX, fitFileTableColumns, type FileTableColWidths } from './fileTableLayout'
 import { triggerBump } from '../../utils/pixelAnimations'
+import { ContextMenu, type ContextMenuItem, type ContextMenuPoint } from '../Common/ContextMenu'
+import { useLongPress, LONG_PRESS_CLICK_SUPPRESS_MS } from '../../hooks/useLongPress'
+import { useHoverCapable } from '../../hooks/useMediaQuery'
+import { hapticTap } from '../../utils/haptics'
 import { FolderSprite, FileSprite, FileCodeSprite } from '../PixelUI/PixelSprites'
 import { useFileDrag } from './useFileDrag'
 import { computeFileListWindow, FM_ROW_HEIGHT } from './fileListWindow'
@@ -188,6 +192,13 @@ export function FileManager() {
   const [dragOver, setDragOver] = useState(false)
   const [colWidths, setColWidths] = useState<FileTableColWidths>({ name: 300, mtime: FM_COL.mtime, size: FM_COL.size })
   const [nameColAuto, setNameColAuto] = useState(true)
+  // 桌面（可 hover）把操作列变成零宽 sticky 的行内悬浮，触屏保留常驻列。
+  // 判据只此一处：样式挂在 `.fm-actions-overlay` 类上，列宽算式用同一个值，
+  // 不再用 @media 各判一次（两处判据漂移会让算式与渲染错位）。
+  const hoverCapable = useHoverCapable()
+  const actionsColWidth = hoverCapable ? 0 : FM_COL.actions
+  // 行级动作菜单（右键 / 长按）：与图标列同一组动作，桌面与触屏共用。
+  const [rowMenu, setRowMenu] = useState<{ point: ContextMenuPoint; items: ContextMenuItem[] } | null>(null)
   const colRefs = useRef<Record<'name' | 'mtime' | 'size', HTMLTableColElement | null>>({
     name: null,
     mtime: null,
@@ -444,7 +455,11 @@ export function FileManager() {
     if (!el) return
     const fit = () =>
       setColWidths((cw) => {
-        const next = fitFileTableColumns(el.clientWidth, downloadMode ? FM_COL_CHECKBOX : 0)
+        const next = fitFileTableColumns(
+          el.clientWidth,
+          downloadMode ? FM_COL_CHECKBOX : 0,
+          actionsColWidth,
+        )
         return cw.name === next.name && cw.mtime === next.mtime && cw.size === next.size
           ? cw
           : next
@@ -453,7 +468,7 @@ export function FileManager() {
     const ro = new ResizeObserver(fit)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [nameColAuto, fileDragTableRef, downloadMode])
+  }, [nameColAuto, fileDragTableRef, downloadMode, actionsColWidth])
 
   // SSE-driven refresh: debounce 防抖，把窗口内多次事件收敛为一次全量刷新
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -611,6 +626,9 @@ export function FileManager() {
   const handleRowClick = (entry: FileEntry, e?: React.MouseEvent) => {
     if (suppressClick.current) return
     if (editingName) return
+    // 长按弹菜单后浏览器会在 touchend 补发一次 click：别让它选中 / 打开文件。
+    // 用事件自带的 timeStamp（同一条时间轴）比对，避免在渲染作用域里调 Date.now()。
+    if (e && e.timeStamp - longPressAtRef.current < LONG_PRESS_CLICK_SUPPRESS_MS) return
     const fullPath = entryPath(entry)
     const idx = files.indexOf(entry)
 
@@ -800,9 +818,14 @@ export function FileManager() {
     gateWrite(() => runFileUpload(Array.from(droppedFiles)))
   }
 
-  const startRename = () => {
-    if (selected.size !== 1) return
-    const path = Array.from(selected)[0]
+  /**
+   * 进入行内改名。`targetPath` 显式传入时直接用它——行内图标与右键菜单都在
+   * 同一个 tick 里先 `setSelected` 再改名，若读 `selected`（上一帧的闭包值）
+   * 会因 `size !== 1` 静默 bail。
+   */
+  const startRename = (targetPath?: string) => {
+    const path = targetPath ?? (selected.size === 1 ? Array.from(selected)[0] : null)
+    if (!path) return
     const name = path.split('/').pop() || ''
     setEditingName(path)
     setEditValue(name)
@@ -888,6 +911,67 @@ export function FileManager() {
     else if (activeWorkspaceId) setWorkspaceDrawerPath(fullPath)
     else addToast('error', t('fm.selectSessionFirst'))
   }
+
+  /**
+   * 行级动作菜单（右键 / 长按）。与图标列同一组动作；不可编辑的行（目录、
+   * 超限文件）不出「编辑」项——原因仍由图标列的禁用态 tooltip 承担，菜单里
+   * 塞一条不可点的长文案只会把菜单撑宽。
+   */
+  const openRowMenu = (point: ContextMenuPoint, entry: FileEntry) => {
+    const fullPath = entryPath(entry)
+    const isDir = isDirEntry(entry.path_type)
+    const items: ContextMenuItem[] = [
+      {
+        id: 'copy',
+        icon: <IconCopy />,
+        label: t('fm.copyPath'),
+        run: () => { void handleCopyPath(fullPath) },
+      },
+    ]
+    if (!isDir && canInlineEdit(entry.size, entry.path_type)) {
+      items.push({
+        id: 'edit',
+        icon: <IconFileEdit />,
+        label: t('fm.edit'),
+        run: () => { setSelected(new Set([fullPath])); handleEditFile(fullPath) },
+      })
+    }
+    items.push(
+      {
+        id: 'rename',
+        icon: <IconPencil />,
+        label: t('fm.rename'),
+        run: () => { setSelected(new Set([fullPath])); startRename(fullPath) },
+      },
+      {
+        id: 'delete',
+        icon: <IconTrash />,
+        label: t('fm.delete'),
+        danger: true,
+        run: () => { setSelected(new Set([fullPath])); handleDelete(new Set([fullPath])) },
+      },
+    )
+    setRowMenu({ point, items })
+  }
+
+  // 长按（触屏）弹同一菜单。hook 是组件级单例，行身份经 ref 传入；
+  // 时间戳存事件自带的 `timeStamp`（与后续 click 事件同一时间轴）。
+  const longPressAtRef = useRef(0)
+  const longPressEntryRef = useRef<FileEntry | null>(null)
+  const {
+    onTouchStart: onRowTouchStart,
+    onTouchMove: onRowTouchMove,
+    onTouchEnd: onRowTouchEnd,
+    onTouchCancel: onRowTouchCancel,
+  } = useLongPress({
+    onLongPress: (point, e) => {
+      const entry = longPressEntryRef.current
+      if (!entry) return
+      longPressAtRef.current = e.timeStamp
+      hapticTap()
+      openRowMenu({ x: point.x, y: point.y }, entry)
+    },
+  })
 
   const handleUpload = () => {
     if (!fmSource) return
@@ -1327,7 +1411,7 @@ export function FileManager() {
                 溢出被 sticky 遮挡，X17）；手动态保持无宽度的 auto 布局，
                 D5 的「调列不互挤」行为不变。 */}
             <table
-              className={nameColAuto ? 'fm-table fm-table-fit' : 'fm-table'}
+              className={`${nameColAuto ? 'fm-table fm-table-fit' : 'fm-table'}${hoverCapable ? ' fm-actions-overlay' : ''}`}
               style={nameColAuto ? { width: '100%' } : undefined}
             >
               <colgroup>
@@ -1335,7 +1419,7 @@ export function FileManager() {
                 <col ref={(el) => { colRefs.current.name = el }} style={{ width: colWidths.name }} />
                 <col ref={(el) => { colRefs.current.mtime = el }} style={{ width: colWidths.mtime }} />
                 <col ref={(el) => { colRefs.current.size = el }} style={{ width: colWidths.size }} />
-                <col style={{ width: FM_COL.actions }} />
+                <col style={{ width: actionsColWidth }} />
               </colgroup>
               <thead>
                 <tr>
@@ -1395,6 +1479,18 @@ export function FileManager() {
                       className={`${isSel ? 'fm-tr-selected' : ''} ${dropTarget === fullPath ? 'fm-drop-target' : ''}`}
                       data-drop-path={isDir ? fullPath : undefined}
                       onClick={(e) => handleRowClick(f, e)}
+                      onContextMenu={(e) => {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        openRowMenu({ x: e.clientX, y: e.clientY }, f)
+                      }}
+                      onTouchStart={(e) => {
+                        longPressEntryRef.current = f
+                        onRowTouchStart(e)
+                      }}
+                      onTouchMove={onRowTouchMove}
+                      onTouchEnd={onRowTouchEnd}
+                      onTouchCancel={onRowTouchCancel}
                       onDoubleClick={() => {
                         if (isDir) navigateTo(fullPath)
                       }}
@@ -1438,14 +1534,20 @@ export function FileManager() {
                       <td className="fm-td-time" title={formatTime(f.mtime)}><bdi dir="ltr">{formatTime(f.mtime)}</bdi></td>
                       <td className="fm-td-size" title={isDir ? undefined : formatSize(f.size)}>{isDir ? '-' : formatSize(f.size)}</td>
                       <td className="fm-td-actions-cell">
-                        <span
-                          className="fm-act-icon"
-                          title={fullPath}
-                          onClick={(e) => { e.stopPropagation(); void handleCopyPath(fullPath) }}
-                        >
-                          <IconCopy />
-                        </span>
-                        {/* 行内编辑入口。三态：
+                        {/* 触屏：常驻列（无 hover，隐藏即不可达）。桌面
+                            （.fm-actions-overlay）：零宽 sticky 单元格，组内图标在
+                            hover / focus-within 时浮在行右缘，宽度全部让给名称列。 */}
+                        <div className="fm-act-group">
+                          <button
+                            type="button"
+                            className="fm-act-icon"
+                            title={fullPath}
+                            aria-label={t('fm.copyPath')}
+                            onClick={(e) => { e.stopPropagation(); void handleCopyPath(fullPath) }}
+                          >
+                            <IconCopy />
+                          </button>
+                          {/* 行内编辑入口。三态：
                             - 可编辑 → 可点图标
                             - 文件但超 MAX_INLINE_EDIT_BYTES → 退让图标 + 说明为何不可用
                             - 目录 → 不渲染（目录没有「内容」可编辑，其 size 语义是条目数；
@@ -1453,38 +1555,47 @@ export function FileManager() {
                             图标用 IconFileEdit（文档+铅笔）而非 rename 的 IconPencil：
                             语义不同（改内容 vs 改文件名），且两者形态必须可分辨
                             ——相邻按钮同形会让用户只能靠 tooltip 区分。 */}
-                        {!isDir && canInlineEdit(f.size, f.path_type) && (
-                          <span
+                          {!isDir && canInlineEdit(f.size, f.path_type) && (
+                            <button
+                              type="button"
+                              className="fm-act-icon"
+                              title={t('fm.edit')}
+                              aria-label={t('fm.edit')}
+                              onClick={(e) => { e.stopPropagation(); setSelected(new Set([fullPath])); handleEditFile(fullPath) }}
+                            >
+                              <IconFileEdit />
+                            </button>
+                          )}
+                          {!isDir && !canInlineEdit(f.size, f.path_type) && (
+                            <span
+                              className="fm-act-icon fm-act-icon-disabled"
+                              title={t('fm.editTooLarge', { size: formatSize(f.size) })}
+                              aria-label={t('fm.editTooLarge', { size: formatSize(f.size) })}
+                              aria-disabled="true"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <IconFileEdit />
+                            </span>
+                          )}
+                          <button
+                            type="button"
                             className="fm-act-icon"
-                            title={t('fm.edit')}
-                            onClick={(e) => { e.stopPropagation(); setSelected(new Set([fullPath])); handleEditFile(fullPath) }}
+                            title={t('fm.rename')}
+                            aria-label={t('fm.rename')}
+                            onClick={(e) => { e.stopPropagation(); setSelected(new Set([fullPath])); startRename(fullPath) }}
                           >
-                            <IconFileEdit />
-                          </span>
-                        )}
-                        {!isDir && !canInlineEdit(f.size, f.path_type) && (
-                          <span
-                            className="fm-act-icon fm-act-icon-disabled"
-                            title={t('fm.editTooLarge', { size: formatSize(f.size) })}
-                            onClick={(e) => e.stopPropagation()}
+                            <IconPencil />
+                          </button>
+                          <button
+                            type="button"
+                            className="fm-act-icon fm-act-icon-danger"
+                            title={t('fm.delete')}
+                            aria-label={t('fm.delete')}
+                            onClick={(e) => { e.stopPropagation(); triggerBump(e.currentTarget); setSelected(new Set([fullPath])); handleDelete(new Set([fullPath])) }}
                           >
-                            <IconFileEdit />
-                          </span>
-                        )}
-                        <span
-                          className="fm-act-icon"
-                          title={t('fm.rename')}
-                          onClick={(e) => { e.stopPropagation(); setSelected(new Set([fullPath])); startRename() }}
-                        >
-                          <IconPencil />
-                        </span>
-                        <span
-                          className="fm-act-icon fm-act-icon-danger"
-                          title={t('fm.delete')}
-                          onClick={(e) => { e.stopPropagation(); triggerBump(e.currentTarget); setSelected(new Set([fullPath])); handleDelete(new Set([fullPath])) }}
-                        >
-                          <IconTrash />
-                        </span>
+                            <IconTrash />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   )
@@ -1526,6 +1637,11 @@ export function FileManager() {
         message={t('fm.outsideConfirmMessage')}
         checkbox={{ label: t('fm.outsideSkipCheckbox') }}
         confirmText={t('fm.outsideConfirm')}
+      />
+      <ContextMenu
+        point={rowMenu?.point ?? null}
+        items={rowMenu?.items ?? []}
+        onClose={() => setRowMenu(null)}
       />
       {/* 删除确认（非越界，取代原 window.confirm） */}
       <ConfirmDialog
