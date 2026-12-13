@@ -51,6 +51,17 @@ export function MobileNav() {
       <nav
         role="tablist"
         aria-label={t('mobile.navLabel')}
+        // 方向键在 tab 间移动（ARIA tab 模式的最小键盘契约）。焦点跟到新 tab，
+        // 与底部 tab 条的视觉切换保持同步。
+        onKeyDown={(e) => {
+          if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+          e.preventDefault()
+          const idx = tabs.findIndex((tab) => tab.id === activeTab)
+          const step = e.key === 'ArrowRight' ? 1 : tabs.length - 1
+          const next = tabs[(idx + step) % tabs.length]
+          setActiveTab(next.id)
+          document.getElementById(next.tabId)?.focus()
+        }}
         style={{
           display: 'flex',
           alignItems: 'center',

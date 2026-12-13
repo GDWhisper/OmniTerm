@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultSessionName, sessionDisplayName } from './sessionDisplayName'
+import { defaultSessionName, sessionDisplayName, titleBarSessionName } from './sessionDisplayName'
 
 const agents = [
   { id: 'a-codebuddy', display_name: 'CodeBuddy' },
@@ -92,5 +92,33 @@ describe('defaultSessionName', () => {
   it('缺 agent 或 created_at 时返回空串（让调用方走下一级兜底）', () => {
     expect(defaultSessionName(undefined, CREATED_AT)).toBe('')
     expect(defaultSessionName(agents[0], undefined)).toBe('')
+  })
+})
+
+
+describe('titleBarSessionName（终端标题栏接线）', () => {
+  const named = { name: 'my-session' }
+  const titled = { agent_title: 'Agent Title' }
+  const bare = {}
+
+  it('prefers the external tmux session name', () => {
+    expect(titleBarSessionName('ext-1', named as never, agents, '未命名')).toBe('ext-1')
+  })
+
+  it('returns null without an active session', () => {
+    expect(titleBarSessionName(null, null, agents, '未命名')).toBeNull()
+    expect(titleBarSessionName(null, undefined, agents, '未命名')).toBeNull()
+  })
+
+  it('uses the user-written name', () => {
+    expect(titleBarSessionName(null, named as never, agents, '未命名')).toBe('my-session')
+  })
+
+  it('falls back to agent_title for unnamed sessions', () => {
+    expect(titleBarSessionName(null, titled as never, agents, '未命名')).toBe('Agent Title')
+  })
+
+  it('falls back to the unnamed label instead of returning an empty string', () => {
+    expect(titleBarSessionName(null, bare as never, agents, '未命名')).toBe('未命名')
   })
 })

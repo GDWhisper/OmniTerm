@@ -89,3 +89,22 @@ export function sessionDisplayNameOf(
 ): string {
   return sessionDisplayName(session, agents, unnamed)
 }
+
+
+/**
+ * 标题栏名称（Terminal 用）：外部 tmux 会话优先，否则交给
+ * `sessionDisplayName` 的同一套优先级。
+ *
+ * 抽成纯函数是为了让「标题栏接线」可单测——Terminal 组件本身要 mock xterm/
+ * WebSocket，成本远高于这条取值规则。ChatView 直接用 `sessionDisplayNameOf`。
+ */
+export function titleBarSessionName(
+  externalName: string | null,
+  session: Session | null | undefined,
+  agents: SessionAgentInfo[],
+  unnamed: string,
+): string | null {
+  if (externalName) return externalName
+  if (!session) return null
+  return sessionDisplayName(session, agents, unnamed)
+}

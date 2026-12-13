@@ -42,6 +42,8 @@ export function Modal({ open, onClose, title, children, maxWidth = 'max-w-md' }:
       ref={backdropRef}
       onClick={handleBackdropClick}
       className="fixed inset-0 z-50 flex items-center justify-center animate-fade-in"
+      // 全局快捷键用它判断「已有模态浮层」——类名会随样式调整漂移，标记不会
+      data-modal-root=""
       style={{ background: 'var(--modal-backdrop)' }}
     >
       <div

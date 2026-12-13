@@ -14,12 +14,15 @@ describe('desktopPopupWidth', () => {
   })
 
   it('scales the floor with uiZoom (480 local px)', () => {
+    expect(desktopPopupWidth(1440, 1.5)).toBe(720)
+    expect(desktopPopupWidth(1440, 2)).toBe(960)
     expect(desktopPopupWidth(1920, 1.5)).toBe(720)
     expect(desktopPopupWidth(1920, 2)).toBe(960)
   })
 
   it('caps the visual width at viewport minus both gaps', () => {
     // 800px 窗口 + 200%：未夹取会是 960px，必须收到 800-16=784
+    expect(desktopPopupWidth(800, 2)).toBeLessThanOrEqual(800 - 2 * GAP)
     expect(desktopPopupWidth(800, 2)).toBe(800 - 2 * GAP)
     expect(desktopPopupWidth(900, 2)).toBe(900 - 2 * GAP)
     expect(desktopPopupWidth(700, 2)).toBe(700 - 2 * GAP)

@@ -306,6 +306,7 @@
   "shortcuts.toggleRightPanel": "开关右侧面板",
   "shortcuts.chatSearch": "会话内搜索",
   "shortcuts.closeOverlay": "关闭此浮层",
+  "shortcuts.rightPanelNote": "macOS 上 Cmd+` 可能被系统窗口切换占用。",
   "shortcuts.hint": "在输入框或终端里输入时快捷键不生效。随时按 ? 重新打开此列表。",
   "tmuxCheatsheet.windows": "窗口 (Windows)",
   "tmuxCheatsheet.newWindow": "新建窗口",

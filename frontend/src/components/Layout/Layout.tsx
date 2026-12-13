@@ -98,6 +98,7 @@ export function Layout() {
   useGlobalShortcuts({
     onToggleHelp: () => setShortcutsHelpOpen((v) => !v),
     helpOpen: shortcutsHelpOpen,
+    blocked: settingsOpen || tmuxCheatsheetOpen || agentHistoryOpen,
   })
 
   // Shared drag-teardown: remove all mouse+touch listeners and reset body styles
@@ -522,9 +523,9 @@ function MobileLayout() {
           onTouchCancel={mobileGestureEnabled ? onSwipeEnd : undefined}
         >
           <div ref={stripRef} style={{ display: 'flex', width: '300%', height: '100%', willChange: 'transform' }}>
-            <div id="pane-sessions" role="tabpanel" aria-labelledby="mobile-tab-sessions" style={PANE_STYLE}><Sidebar /></div>
-            <div id="pane-terminal" role="tabpanel" aria-labelledby="mobile-tab-terminal" style={PANE_STYLE}><SessionView key={sessionViewKey(sessions, activeSessionId, activeExternalSession)} /></div>
-            <div id="pane-files" role="tabpanel" aria-labelledby="mobile-tab-files" style={PANE_STYLE}><RightPanel /></div>
+            <div id="pane-sessions" role="tabpanel" aria-labelledby="mobile-tab-sessions" aria-hidden={activeTab !== 'sessions'} style={PANE_STYLE}><Sidebar /></div>
+            <div id="pane-terminal" role="tabpanel" aria-labelledby="mobile-tab-terminal" aria-hidden={activeTab !== 'terminal'} style={PANE_STYLE}><SessionView key={sessionViewKey(sessions, activeSessionId, activeExternalSession)} /></div>
+            <div id="pane-files" role="tabpanel" aria-labelledby="mobile-tab-files" aria-hidden={activeTab !== 'files'} style={PANE_STYLE}><RightPanel /></div>
           </div>
         </div>
         <MobileNav />

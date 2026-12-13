@@ -5,8 +5,16 @@ import { useGlobalShortcuts, isInputSurface } from './useGlobalShortcuts'
 import { useAppStore } from '../stores/appStore'
 
 /** 无 @testing-library/react（项目惯例），手动挂一个小 harness 让 hook 生效。 */
-function Harness({ onToggleHelp, helpOpen = false }: { onToggleHelp: () => void; helpOpen?: boolean }) {
-  useGlobalShortcuts({ onToggleHelp, helpOpen })
+function Harness({
+  onToggleHelp,
+  helpOpen = false,
+  blocked = false,
+}: {
+  onToggleHelp: () => void
+  helpOpen?: boolean
+  blocked?: boolean
+}) {
+  useGlobalShortcuts({ onToggleHelp, helpOpen, blocked })
   return null
 }
 
@@ -121,15 +129,23 @@ describe('useGlobalShortcuts', () => {
     expect(onToggleHelp).toHaveBeenCalledTimes(2)
   })
 
-  it('does not stack the help overlay on top of another modal', () => {
+  it('does not stack the help overlay on top of a Modal', () => {
     const onToggleHelp = vi.fn()
     act(() => root.render(<Harness onToggleHelp={onToggleHelp} />))
     const modal = document.createElement('div')
-    modal.className = 'fixed inset-0 z-50 flex'
+    modal.setAttribute('data-modal-root', '')
     document.body.appendChild(modal)
     press({ key: '?' })
     expect(onToggleHelp).not.toHaveBeenCalled()
     modal.remove()
+  })
+
+  it('does not stack the help overlay on top of an anchored panel', () => {
+    // 设置 / tmux 速查 / Agent 历史不是 Modal，靠 Layout 的 blocked 传进来。
+    const onToggleHelp = vi.fn()
+    act(() => root.render(<Harness onToggleHelp={onToggleHelp} blocked />))
+    press({ key: '?' })
+    expect(onToggleHelp).not.toHaveBeenCalled()
   })
 
   it('ignores auto-repeat and IME-composing keydowns', () => {

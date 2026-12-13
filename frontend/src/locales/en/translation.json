@@ -306,6 +306,7 @@
   "shortcuts.toggleRightPanel": "Toggle right panel",
   "shortcuts.chatSearch": "Search in chat",
   "shortcuts.closeOverlay": "Close this panel",
+  "shortcuts.rightPanelNote": "On macOS, Cmd+` may be captured by the system.",
   "shortcuts.hint": "Shortcuts are disabled while typing in an input or the terminal. Press ? anytime to reopen this list.",
   "tmuxCheatsheet.windows": "Windows",
   "tmuxCheatsheet.newWindow": "New window",

@@ -24,6 +24,10 @@ describe('fitFileTableColumns', () => {
     expect(fitFileTableColumns(419)).toEqual({ name: 90, mtime: 127, size: 60 })
     // 三列同触底（总宽 90+124+60+132+2=408 > 372-8，横向滚动兜底）
     expect(fitFileTableColumns(372)).toEqual({ name: 90, mtime: 124, size: 60 })
+    // 最小无溢出容器 416：下限之和 274 恰好装下
+    expect(fitFileTableColumns(416)).toEqual({ name: 90, mtime: 124, size: 60 })
+    // 多 1px 时 mtime 抬起 1px（name 仍在下限）
+    expect(fitFileTableColumns(417)).toEqual({ name: 90, mtime: 125, size: 60 })
   })
 
   it('下限之和不满足时保持下限（横向滚动兜底），不为负也不越下限', () => {

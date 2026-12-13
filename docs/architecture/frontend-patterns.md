@@ -688,7 +688,7 @@ ChatMessageView memo 失效」），流式渲染期表现为每帧全量重渲�
     <span>{t('<feature>.title')}</span>
   </div>
   ```
-- 桌面宽度（`max(25vw, 480px)`）需要在 `useAnchorPopup` 同步传像素值给 `width`
+- 桌面宽度（`min(max(25vw, 480px), 视口-2×GAP)`，见 `settingsPopupGeometry.ts`）需要在 `useAnchorPopup` 同步传像素值给 `width`
   参数做水平 clamp（不能只改 CSS——见“注意事项”）
 - 移动尺寸：bottom sheet 全宽，高度 `calc(100dvh - mobileTotal)`
 - 结构：popup 统一 `display: flex; flexDirection: column; overflow: hidden`，
@@ -825,7 +825,7 @@ Section 拆分原则同构（2026-08-03 `Sidebar.tsx` 拆分确立，实施计�
 | 文件 | 做什么 |
 |------|--------|
 | `frontend/src/components/<Feature>/<Feature>.tsx` | 主组件 + sub-components；用 `.settings-layout` flex 容器、tab + content 布局；引入 `CATEGORIES` 配置；用 `ToggleRow` 等公共组件复用开关 UI |
-| `frontend/src/components/<Feature>/<Feature>Popup.tsx` | 照搬 `SettingsPopup`：`useAnchorPopup`（`topAnchorSelector: '.logo-title-bar'`、动态 `width`）；固定 `min(560px, 60vh)` × `max(25vw, 480px)` 桌面 + mobile bottom sheet；`display: flex; flexDirection: column; overflow: hidden`；顶部 `.panel-title-bar`；内层用 `<OverlayScroll style={{ flex: 1, minHeight: 0 }}>` |
+| `frontend/src/components/<Feature>/<Feature>Popup.tsx` | 照搬 `SettingsPopup`：`useAnchorPopup`（`topAnchorSelector: '.logo-title-bar'`、动态 `width`）；固定 `min(560px, 60vh)` × `min(max(25vw, 480px), 视口-2×GAP)` 桌面 + mobile bottom sheet；`display: flex; flexDirection: column; overflow: hidden`；顶部 `.panel-title-bar`；内层用 `<OverlayScroll style={{ flex: 1, minHeight: 0 }}>` |
 | `frontend/src/index.css` | 复用 `.settings-layout` / `.settings-tabs` / `.settings-tab` / `.settings-content` 等已有类（仅 Tab 文本颜色差异可加 modifier）；滚动条由 `<OverlayScroll>` 统一提供 |
 | `frontend/src/stores/appStore.ts` | 加 `xxxOpen: false` + `toggleXxx()`，与现有 toggle 互斥 |
 | `frontend/src/components/Layout/Layout.tsx` | 按钮加 `data-toggle="xxx"`，Desktop + Mobile 双路径条件渲染 `<XxxPopup />` |
@@ -841,3 +841,38 @@ Section 拆分原则同构（2026-08-03 `Sidebar.tsx` 拆分确立，实施计�
 - [ ] 移动端 bottom sheet 全宽，MobileKeyBar 之上
 - [ ] i18n 完整：标题 / tab / section / hint / on-off 全部走 t()
 - [ ] 没引入新依赖、没硬编码颜色（用 CSS 变量）
+
+## 图片大图浮层 (image-lightbox convention)
+
+**适用场景**：抽屉图片预览点击缩略图后的居中放大视图（`FilePreview` →
+`ImageLightbox`）。**下一个人要加「点击看大图」时不要另造一个**，接同一个组件。
+
+**为什么用库而不是手搓**（三条都是实测/源码级理由，不是口味问题）：
+
+1. **portal**：库默认 `createPortal(document.body)`。移动端 300% 宽 strip 带
+   `transform`/`will-change`，`position: fixed` 会以 strip 而非视口为基准，
+   自建浮层必然踩坑（同款坑见 `Modal.tsx` 的 portal 注释）。
+2. **wheel 必须原生非 passive**：React 把 `onWheel` 注册成 passive，
+   `e.preventDefault()` 无效，滚轮会连带滚动下层抽屉；库用原生监听 + 自己夹紧。
+3. **a11y 与交互**：`role="dialog" aria-modal`、Esc、焦点还原、指针锚点缩放、
+   拖拽平移、双击、pinch 全在库里。
+
+**约定**：
+
+- 缩放档位与 `maxZoomPixelRatio` 常量只在 `filePreviewShared.ts`
+  （`LIGHTBOX_MIN_ZOOM` / `LIGHTBOX_MAX_ZOOM` / `LIGHTBOX_MAX_PIXEL_RATIO`），
+  组件里不写字面量。**图片 slide 的上限由 pixelRatio × 自然像素 / 适配尺寸
+  决定，`zoom.maxZoom` 只对非图片 slide 生效**——库默认 pixelRatio=1 会让
+  64px 图标的上限算成 1×（滚轮毫无反应），故显式取 4。
+- 视觉只用 CSS 变量覆盖（`index.css` 的 `.fm-lightbox` / `.fm-lightbox__close`），
+  **不改库的 styles.css**；关闭按钮走 `render.buttonClose` 自绘，与像素硬角一致。
+- **按需加载**：`ImageLightbox` 由 `FilePreview` 用 `React.lazy` 引入，库与其
+  CSS 进独立 chunk，不进首屏。
+- 抽屉缩略图必须包在**确定尺寸**的按钮里（`.fm-preview-image-btn` 的
+  `width/height: 100%`）：img 的 `max-height: 100%` 在不定高父盒上按 `none`
+  处理，高图会撑出抽屉。
+
+**单测边界**：jsdom 没有布局，缩放/平移无法假验证——测试只守接线
+（`FilePreview.lightbox.test.tsx`：缩略图与浮层同一 URL、点击真的打开、✕/Esc
+真的关闭）。缩放行为靠真实浏览器手验（Playwright 实测：192px 图标 fit→`scale(4)`，
+3828px 截图封顶按 native×4，滚轮不滚动下层抽屉）。

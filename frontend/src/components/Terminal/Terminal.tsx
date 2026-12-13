@@ -10,7 +10,7 @@ import { KeyboardIcon } from '../Icons/KeyboardIcon'
 import { MobileKeyBar } from './MobileKeyBar'
 import { READER_FONT } from '../../utils/fonts'
 import { findSessionById } from '../../utils/sessionLookup'
-import { sessionDisplayName } from '../../utils/sessionDisplayName'
+import { titleBarSessionName } from '../../utils/sessionDisplayName'
 import { hapticTap } from '../../utils/haptics'
 import { useKeyboardHeight, useIsLandscape } from '../../hooks/useMediaQuery'
 
@@ -27,15 +27,16 @@ export function Terminal() {
   // 走 `sessionDisplayName` 单一真源（name → agent_title → 默认名 → 未命名）：
   // 未手写名的会话没有 `name`，直接读它会让标题栏空白（2026-12-13 审核）。
   // 选择器返回字符串（原始值），sessions 轮询整体替换不会引发重渲染。
+  // 归档 ACP 会话由 ChatView 渲染，Terminal 不会遇到，故无需 archived 兜底。
   const agents = useAgentStore((s) => s.agents)
-  const activeSessionName = useAppStore((s) => {
-    if (s.activeExternalSession) return s.activeExternalSession
-    const found =
-      findSessionById(s.sessions, s.activeSessionId) ??
-      s.archivedSessions.find((x) => x.id === s.activeSessionId)
-    if (!found) return null
-    return sessionDisplayName(found, agents, t('sidebar.unnamed'))
-  })
+  const activeSessionName = useAppStore((s) =>
+    titleBarSessionName(
+      s.activeExternalSession,
+      findSessionById(s.sessions, s.activeSessionId),
+      agents,
+      t('sidebar.unnamed'),
+    ),
+  )
   const terminalDisconnected = useAppStore((s) => s.terminalDisconnected)
   const isMobile = useAppStore((s) => s.isMobile)
   const fontSize = useAppStore((s) => s.fontSize)

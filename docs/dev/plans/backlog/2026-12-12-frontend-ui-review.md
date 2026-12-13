@@ -73,7 +73,7 @@
 |---|---|---|
 | U01 | en `sidebar.ageNow` `just now`→`now`；zh 已是「刚刚」不动；槽宽保留 44px | 实测 `now` 21.6px、`刚刚` 24px、最宽的 `11个月` 38.4px 均 < 44px，无需加宽槽（加宽会挤占标题宽度） |
 | U02 | `.logo-wordmark` 17→15px | 实测 `scrollWidth 139 = clientWidth 139`，1px 溢出消失；默认侧栏宽 256px 不动（272px 会让所有用户少 16px 主区） |
-| U03 | `.settings-tabs` 92→**176px**（2026-12-13 审核由 162 上调）；弹窗高度 `33vh`→`min(560px, 60vh)`；弹窗宽度 `25vw`→**`min(max(25vw, 480px), calc((100vw - 16px)/zoom))`** | ① 162px 只够无滚动条时的 Silkscreen `NOTIFICATIONS`（实测内容宽 139px vs 需 138.5px，仅 0.5px 余量）；150% 缩放 + 矮窗口下列高溢出会出现纵向滚动条，162px 会重新省略标签。176px = 162 + 细滚动条（`scrollbar-width: thin`）+ `scrollbar-gutter: stable` + 余量，实测 150%/像素字体下无截断；② 导航列加宽必然挤窄内容区（1440 下弹窗 25vw=360px，导航 176px 后内容区只剩 ~194px，而三段式按钮组需 234px），故同时给弹窗宽度加 480px 下限，1440 实测内容区 290px、无横向溢出，1920 行为不变；宽度下限是**本地 px**（不除 uiZoom）；③ 审核发现 480 本地 px 在 uiZoom 200% 下是 960 视觉 px，769–975px 桌面窗口会被推出视口，故加 `min(..., 视口宽 - 2×GAP)` 上限（800×600 @200% 实测弹窗 784px、right=792<800） |
+| U03 | `.settings-tabs` 92→**178px**（2026-12-13 审核由 162 上调）；弹窗高度 `33vh`→`min(560px, 60vh)`；弹窗宽度 `25vw`→**`min(max(25vw, 480px), calc((100vw - 16px)/zoom))`** | ① 162px 只够无滚动条时的 Silkscreen `NOTIFICATIONS`（实测内容宽 139px vs 需 138.5px，仅 0.5px 余量）；150% 缩放 + 矮窗口下列高溢出会出现纵向滚动条，162px 会重新省略标签。178px = 162 + 细滚动条（`scrollbar-width: thin`）+ `scrollbar-gutter: stable` + 经典滚动条回退余量，实测 150%/像素字体下无截断；② 导航列加宽必然挤窄内容区（1440 下弹窗 25vw=360px，导航 178px 后内容区只剩 ~184px，而三段式按钮组需 234px），故同时给弹窗宽度加 480px 下限，1440 实测内容区 288px、无横向溢出，1920 行为不变；宽度下限是**本地 px**（不除 uiZoom）；③ 审核发现 480 本地 px 在 uiZoom 200% 下是 960 视觉 px，769–975px 桌面窗口会被推出视口，故加 `min(..., 视口宽 - 2×GAP)` 上限（800×600 @200% 实测弹窗 784px、right=792<800） |
 | U04 | `FM_COL_MIN.mtime` 80→**124px**（2026-12-13 审核由 116 上调）；收缩顺序 `size→mtime→name` 改为 `size→name→mtime` | td 文字 105.6px + 左内边距 8px + 左边框 1px = 114.6px；审核补测表头 `Last Modified` + 排序箭头 ≈ 123.3px，116px 下窄面板按 mtime 排序时表头仍裁 7px，故取 124px。让 name 承担缺口后 1440 默认面板下 mtime=127px（不省略）、name=90px（触底）。**走查列出的 `.fm-th-mtime { min-width }` 是死规则**——`<th>` 实际不带 `fm-th-*` 类，列宽只由 `colgroup` 决定，该规则已在审核修正中删除 |
 
 副作用与审核修正（2026-12-13 子代理复查后处理）：
@@ -103,7 +103,7 @@
 - **类名**：26 处 `rounded` / `rounded-md` / `rounded-lg` 改为 `rounded-none`（RightPanel、OpenTerminalDialog/ConfirmDialog、ArchivedSessionsSection、DuplicateProjectsDialog、DeleteWorktreeDialog、Sidebar、RepairPathDialog、CreateProjectModal、ExternalSessionsSection、AgentSettings）。
 - **inline 半径**（十余处，按文件重列）：CreateSessionModal 4→0、MobileNav 20/8→0、AgentSettings 6→0、Terminal 重连按钮 6→0、MobileKeyBar 5→0、RepairPathDialog 5/4→0、CreateProjectModal 5/4→0、UpdateBadge 行内代码 2→0、AgentHistory 输入框 / 徽标 2→0、ExternalSessions 徽标 4→0、GitDrawer 关闭按钮 5→0。
 - **保留的例外**：浮层外壳 2px（`Modal` / `SettingsPopup` / `AgentHistoryPopup` / `ChatAttachDrawer` / `UpdateBadge` 弹层 / `TmuxCheatsheetPopup`）、FileEditor 滚动条拇指 2px、状态圆点 `50%`（`Settings` / `ExternalSessionsSection` 的活动点）。
-- **focus-visible**：`CreateSessionModal` 的类型 / 引擎选项原有 inline `outline: none`，键盘用户无焦点回执；改为 `.session-kind-option` 类 + `:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }`（实测 Tab 到选项时 `outline: solid 2px rgb(88,166,255)`）。
+- **focus-visible**：`CreateSessionModal` 的类型 / 引擎选项原有 inline `outline: none`，键盘用户无焦点回执；改为 `.session-kind-option` 类 + `:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px }`（审核后由 `--accent` 改 `--accent-text`：前者在羊皮纸上仅 1.92:1）。
 
 ### U09 GIT 工具栏按钮语言
 
@@ -169,6 +169,18 @@
 - **U13 数据/渲染分离**：键位清单抽到 `ShortcutsHelp/data.ts`，组件只 map（新增快捷键改 data.ts + hook + 两份 locale）。
 - **U14 级联修复**：`.fm-act-icon-disabled` 的基础规则在媒体块之后、同特异性会把 `opacity` 拉回 0.5，导致超限文件的禁用编辑图标在桌面常驻。媒体块内改用 `.fm-act-icon.fm-act-icon-disabled`（双类）压回 0，hover 行时仍按既有规则恢复 0.5。
 - **U12 触控目标**：卡片视觉高度 25px 低于 44px 触控目标。`@media (pointer: coarse)` 下用 `::before` 把命中区上下各扩 10px（视觉不变、命中区约 45px），桌面不扩以免拦掉正文选区。
-- **文档**：本文件 §7/§8/§9 的数据与计数修正见各节；`frontend-patterns` 的快捷键条目补 `select`、worktree 顺序、Modal 探测、平台差异；弹窗模板补 `480 * zoomRatio`、deps `[zoomRatio]`、`left/top/bottom` 除 zoom、移动端不要用 `undefined` 覆盖宽度；`frontend.md` 目录树补 `useGlobalShortcuts` 与 `ShortcutsHelp/`；`ui-style-guide` 更新 176px / 0.92 / 0.5px 字距 / 硬角例外。
+- **文档**：本文件 §7/§8/§9 的数据与计数修正见各节；`frontend-patterns` 的快捷键条目补 `select`、worktree 顺序、Modal 探测、平台差异；弹窗模板补 `480 * zoomRatio`、deps `[zoomRatio]`、`left/top/bottom` 除 zoom、移动端不要用 `undefined` 覆盖宽度；`frontend.md` 目录树补 `useGlobalShortcuts` 与 `ShortcutsHelp/`；`ui-style-guide` 更新 178px / 0.92 / 0.5px 字距 / 硬角例外。
 
-**验证（复查后）**：`tsc -b --force` 无错；前端全量 1597 个测试通过（新增 `settingsPopupGeometry.test.ts`、`sessionNav` 补 3 例、`MobileNav` 补 3 例、`useGlobalShortcuts` 补 2 例、`ChatView.titlebar` 补 2 例）。实机 1440×900 @100%（弹窗 480×540、导航 176 无截断、内容区 290 无溢出）、1440×900 @150% + 像素字体（导航 176 无截断、无纵向滚动）、800×600 @200%（弹窗 784、right 792 < 800）、390×844（弹窗宽 390）、标题栏名称 0.92 / 4.72:1。
+**验证（第一轮复查后）**：`tsc -b --force` 无错；前端全量 1597 个测试通过（新增 `settingsPopupGeometry.test.ts`、`sessionNav` 补 3 例、`MobileNav` 补 3 例、`useGlobalShortcuts` 补 2 例、`ChatView.titlebar` 补 2 例）。实机 1440×900 @100%（弹窗 480×540、导航 178 无截断、内容区 288 无溢出）、1440×900 @150% + 像素字体（导航 178 无截断、rail 实测 sh=ch=325 无纵向滚动）、800×600 @200%（弹窗 784、right 792 < 800）、390×844（弹窗宽 390）、标题栏名称 0.92 / 4.72:1。
+
+### 第二轮复查修正（T3，2026-12-13）
+
+- **`?` 叠层回归（唯一 blocker）**：第一轮修复把「已有浮层」判据换成纯 `.fixed.inset-0.z-50`，只命中 `Modal`，设置 / tmux 速查 / Agent 历史三个锚定浮层失守。现改为 `blocked`（Layout 传三个面板状态）与 `[data-modal-root]`（`Modal` 根节点新增的稳定标记，不再依赖 Tailwind 类串）取并集；实测设置打开时按 `?` 不出现帮助层，关闭后可打开。测试补 blocked 与 data 标记两条。
+- **移动端设置面板取舍（记录）**：390 宽下保留 178px 导航列，内容区 198px，三段式按钮组需横向滚动（`overflow-x: auto`）。隐藏导航会让 9 个分类不可达；保留导航的代价是窄屏横向滚动，按此记录，不再作为遗留。
+- **导航列 176→178**：为不支持 `scrollbar-width: thin` 的浏览器预留经典滚动条（15px）回退余量，避免带滚动条时约 0.5px 的再次截断。
+- **标题栏名称接线补测**：取值规则抽为 `titleBarSessionName()`（external 优先 → 会话记录 → `sessionDisplayName`），补 5 例（external / 无会话 / 手写名 / 仅 agent_title / 未命名），并删除 Terminal 中不可达的 archived 分支（ACP 归档由 ChatView 渲染）。
+- **剩余 accent 文字**：`.git-log-filter-chip`、`.git-status-R/C`、`.git-range-select:focus` 的边框也切到 `--accent-text`；标题栏名称色提为 `--title-bar-session-text` token。
+- **tab 语义**：非当前面板补 `aria-hidden`，nav 补左右方向键移动（焦点跟到新 tab）。仍未实现 roving tabindex（非阻塞）。
+- **文档收尾**：`--danger-text` 进 token 表；焦点框措辞改 `--accent-text`；CHANGELOG 硬角计数 26/17；移动端内容区 padding 对齐代码 14px。
+
+**验证（第二轮复查后）**：`tsc -b --force` 无错；实机复核导航 178（1440 内容区 288 无溢出、`?` 叠层与 tab 方向键生效、移动端内容区可横向滚动）。

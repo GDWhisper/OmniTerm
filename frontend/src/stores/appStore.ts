@@ -300,8 +300,7 @@ export interface AppState {
    * can't displace the session the user actually works in; those slots are
    * claimed only when the session is back in the default list (after
    * manual unarchive) and activated from there.
-   */
-  /**
+   *
    * @param opts.switchTab 移动端点击会话行时传 true：把底部 tab 条切到内容面板。
    *   不传则只换会话、保持当前面板（状态栏滑动等路径依赖这一点）。
    */

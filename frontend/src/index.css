@@ -165,6 +165,8 @@
   --accent-pink: #F778BA;
   --accent-10: rgba(88, 166, 255, 0.10);
   --accent-14: rgba(88, 166, 255, 0.14);
+  /* 深色木条上的次要文字（标题栏会话名）：0.92 奶白，对 wood-dark 4.72:1 */
+  --title-bar-session-text: rgba(250, 242, 222, 0.92);
   --danger: #C85A3A;
   /* 羊皮纸上的危险态文字：--danger 仅 3.2:1，文字用更深一档 */
   --danger-text: #A0452B;
@@ -1915,8 +1917,8 @@ body.parchment-texture {
 
 /* 标题栏里的当前会话名（终端 / 聊天）：次要信息，reader 字体 + 单行省略。
    侧栏收起或滚走时，这里是确认「现在操作的是哪个会话」的唯一线索。
-   奶白色 + 0.92 透明度：亮色标题栏底色是 wood-dark #8B5A2B（0.72 时仅
-   3.55:1，不过 AA；0.92 时约 5:1），暗色底 #2A2520 下更高。 */
+   奶白色 + 0.92 透明度：亮色标题栏底色 wood-dark #8B5A2B 上实测 4.72:1
+   （0.72 时仅 3.55:1），暗色底 #2A2520 上 11.74:1。 */
 .panel-title-bar .title-bar-session-name {
   min-width: 0;
   max-width: 42%;
@@ -1927,7 +1929,7 @@ body.parchment-texture {
   font-size: 12px;
   letter-spacing: 0;
   text-transform: none;
-  color: rgba(250, 242, 222, 0.92);
+  color: var(--title-bar-session-text);
 }
 
 /* ────────────────────────────────────────────────────────────────────
@@ -1984,12 +1986,13 @@ body.parchment-texture {
   font-family: var(--reader-font);
 }
 .settings-tabs {
-  /* 176px = 162（最宽标签 + 内边距）+ 8（细滚动条）+ 余量。
+  /* 178px = 162（最宽标签 + 内边距）+ 16（细滚动条 + 不支持 thin 时的经典
+     滚动条回退余量）。
      经典滚动条（约 15px）在 150% 缩放 + 矮窗口下列高会溢出、出现纵向滚动，
      若不留出滚动条宽度，NOTIFICATIONS 会被重新省略。scrollbar-width: thin
      把占宽压到约 8px；scrollbar-gutter: stable 让是否出现滚动条都不改变内宽
      （避免标签在滚动条出现时二次收缩）。 */
-  width: 176px;
+  width: 178px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -3732,7 +3735,7 @@ select optgroup option {
   cursor: pointer;
 }
 .git-range-select:focus {
-  border-color: var(--accent);
+  border-color: var(--accent-text);
   color: var(--accent-text);
   outline: none;
 }
@@ -3766,7 +3769,7 @@ select optgroup option {
   padding: 2px 4px 2px 6px;
   background: var(--accent-10);
   border: 1px solid var(--accent-14);
-  color: var(--accent);
+  color: var(--accent-text);
   font-family: var(--reader-font);
   font-size: 11px;
 }
@@ -3886,7 +3889,7 @@ select optgroup option {
 .git-status-M, .git-status-T { color: var(--warning); }
 .git-status-A { color: var(--success); }
 .git-status-D { color: var(--danger); }
-.git-status-R, .git-status-C { color: var(--accent); }
+.git-status-R, .git-status-C { color: var(--accent-text); }
 .git-status-\? { color: var(--success); }
 .git-status-conflict, .git-status-U { color: var(--danger); }
 .git-file-path {

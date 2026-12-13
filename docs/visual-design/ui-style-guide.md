@@ -38,6 +38,7 @@ Two themes controlled by `.dark` on `<html>`:
 | `--success` | `#5A8F3A` | Success, running state |
 | `--warning` | `#D4A05A` | Warnings |
 | `--danger` | `#C85A3A` | Destructive actions |
+| `--danger-text` | `#A0452B` | 羊皮纸上的危险态**文字**（`--danger` 作文字仅 3.2:1；项目卡无效路径） |
 
 **强调色分两档，勿混用**：`--accent`（`#58A6FF`）在羊皮纸底上做**文字**只有 1.9–2.2:1（实测 `--bg-elevated` 1.92、`--bg-base` 2.15），不可读；羊皮纸上的文字一律用 `--accent-text`（`#1355B8`，亮底 4.9–5.9:1，过 WCAG AA），描边、填充、图标仍用 `--accent`。暗色主题下两者同值，无需区分。
 
@@ -90,6 +91,7 @@ Two themes controlled by `.dark` on `<html>`:
 | `--accent-text` / `--accent-text-hover` | `#58A6FF` / `#79C0FF`（同 `--accent`，暗底对比度已足够） |
 | `--success` | `#7EE787` |
 | `--danger` | `#FF7B72` |
+| `--danger-text` | `#FF7B72` |
 | `--warning` | `#FFA657` |
 
 **Terminal always stays dark**: even in light theme, xterm viewport uses `#12141A` background + Phase 1 pastel neon ANSI palette.
@@ -924,8 +926,8 @@ All pixel animations use `steps()` for discrete 8-bit feel. Modals and standard 
 | Popup 高度 | 固定 `min(560px, 60vh)`（切 tab 高度不变） | bottom sheet，`calc(100dvh - mobileTotal)` |
 | Popup 宽度 | `min(max(25vw, 480px), calc((100vw - 16px) / zoom))`（480px 下限保证内容区容得下三段式按钮组；`min` 夹取防止高缩放下推出视口） | `100%` |
 | `maxHeight` 安全上限 | `useAnchorPopup` 算出 logo 底→按钮顶距离 | 同桌面 |
-| Tab 列宽 | 176px（固定，覆盖像素字体开启时最长的 `NOTIFICATIONS`，并预留细滚动条 + `scrollbar-gutter: stable`；150% 缩放下列高溢出出现滚动条时标签不再被省略） | 保留 tab 列（与桌面同一布局），bottom sheet 全宽 |
-| 内容区 padding | 12px 14px | 12px 16px |
+| Tab 列宽 | 178px（固定，覆盖像素字体开启时最长的 `NOTIFICATIONS`，并预留细滚动条 + `scrollbar-gutter: stable`；150% 缩放下列高溢出出现滚动条时标签不再被省略） | 保留 tab 列（与桌面同一布局），bottom sheet 全宽 |
+| 内容区 padding | 12px 14px | 12px 14px |
 | Border radius | 2px（挂 `.pixel-float`，见 §6.1） | 2px |
 
 ### Tab 菜单视觉
@@ -1063,7 +1065,7 @@ Before adding any new UI element, verify:
 - [ ] **不可按的状态指示器遵守 §4.1 Status Badge 规范** — 深棕黑底 + 亮色文字，**无 border / 无 box-shadow**（避免看起来像 button）
 - [ ] Hard shadow uses `2px 2px 0` for pressable buttons (`.pixel-press`; not `4px` blur, not glow). Larger offsets (3–4px) are reserved for floating panels/cards
 - [ ] `border-radius: 0` everywhere (modals: `2px` max)；禁止 `rounded-md/lg/xl` / 非零 inline 半径（例外：浮层外壳 2px、状态圆点 `50%`、FileEditor 原生滚动条拇指 2px）
-- [ ] 任何 `outline: none` 必须有 `:focus-visible` 替代回执（既有实现：`.session-kind-option` 的 2px accent 外框；输入框可用 `focus:ring-*`）
+- [ ] 任何 `outline: none` 必须有 `:focus-visible` 替代回执（既有实现：`.session-kind-option` 的 2px `--accent-text` 外框；输入框可用 `focus:ring-*`）
 - [ ] 聊天气泡复用 `.chat-bubble`（§7.8）——圆角只来自 class，不在组件里 inline；气泡内 markdown 代码块/行内代码同样 radius 0，勿引入半径 props
 - [ ] Modal/弹窗标题一律 `.panel-title-bar` 木条（`Modal.tsx` 已内建），遮罩一律 `var(--modal-backdrop)`（§6.2），禁止 `backdrop-blur`
 - [ ] Pixel font (`.font-pixel`) only for display text, not body/code

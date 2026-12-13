@@ -5,12 +5,18 @@ import { nextSessionId, orderedSessionIds } from '../utils/sessionNav'
 interface GlobalShortcutOptions {
   /** 「?」的开关：帮助浮层自身可见时，再按一次应关闭它。 */
   onToggleHelp: () => void
-  /** 帮助浮层是否已经打开（用于允许再按「?」关闭，同时阻止叠在其它 Modal 上）。 */
+  /** 帮助浮层是否已经打开（用于允许再按「?」关闭）。 */
   helpOpen: boolean
+  /**
+   * 非 `Modal` 的锚定浮层（设置 / tmux 速查 / Agent 历史）是否打开。
+   * 这些面板不是 Modal、没有 data-modal-root，必须由 Layout 显式告知；
+   * 漏掉任一个都会让「?」叠在它们上面、一次 Esc 连关两层。
+   */
+  blocked: boolean
 }
 
-/** 任意模态浮层的根节点（`Modal` 组件统一用这组类名，含确认框/编辑框等）。 */
-const MODAL_ROOT_SELECTOR = '.fixed.inset-0.z-50'
+/** 任意 `Modal` 根节点（确认框、编辑框等）：与 `blocked` 一起构成「有浮层」判据。 */
+const MODAL_ROOT_SELECTOR = '[data-modal-root]'
 
 /**
  * 是否落在「会自己消费按键」的输入面上：文本框、可编辑区、终端。
@@ -38,11 +44,13 @@ export function isInputSurface(target: EventTarget | null): boolean {
  * - ?                  打开快捷键帮助（再由 ? 或 Esc 关闭）
  * - Ctrl/Cmd+F         会话内搜索由 useChatShortcuts 负责，不在此重复
  */
-export function useGlobalShortcuts({ onToggleHelp, helpOpen }: GlobalShortcutOptions) {
+export function useGlobalShortcuts({ onToggleHelp, helpOpen, blocked }: GlobalShortcutOptions) {
   const toggleRef = useRef(onToggleHelp)
   toggleRef.current = onToggleHelp
   const helpOpenRef = useRef(helpOpen)
   helpOpenRef.current = helpOpen
+  const blockedRef = useRef(blocked)
+  blockedRef.current = blocked
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -83,9 +91,12 @@ export function useGlobalShortcuts({ onToggleHelp, helpOpen }: GlobalShortcutOpt
       }
 
       if (e.key === '?' || e.key === '？') {
-        // 帮助本身开着时允许再按一次关闭；其它任意 Modal（确认框、编辑框、
-        // 设置等）打开时不再叠一层，避免一次 Esc 连续关两层。
-        if (!helpOpenRef.current && document.querySelector(MODAL_ROOT_SELECTOR)) return
+        // 帮助本身开着时允许再按一次关闭；其它任意浮层（Modal 或锚定面板）
+        // 打开时不再叠一层，避免一次 Esc 连续关两层。
+        if (
+          !helpOpenRef.current &&
+          (blockedRef.current || document.querySelector(MODAL_ROOT_SELECTOR))
+        ) return
         e.preventDefault()
         toggleRef.current()
       }

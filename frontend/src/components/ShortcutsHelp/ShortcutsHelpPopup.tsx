@@ -28,7 +28,7 @@ function Keycap({ children }: { children: ReactNode }) {
   )
 }
 
-function Row({ label, keys }: { label: string; keys: string[] }) {
+function Row({ label, keys, note }: { label: string; keys: string[]; note?: string }) {
   return (
     <div
       style={{
@@ -40,7 +40,14 @@ function Row({ label, keys }: { label: string; keys: string[] }) {
         borderBottom: '1px solid var(--border-subtle)',
       }}
     >
-      <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>{label}</span>
+      <span style={{ minWidth: 0 }}>
+        <span style={{ display: 'block', fontSize: 13, color: 'var(--text-secondary)' }}>{label}</span>
+        {note && (
+          <span style={{ display: 'block', marginTop: 2, fontSize: 11, color: 'var(--text-faint)' }}>
+            {note}
+          </span>
+        )}
+      </span>
       <span style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
         {keys.map((k) => (
           <Keycap key={k}>{k}</Keycap>
@@ -60,7 +67,12 @@ export function ShortcutsHelpPopup({ open, onClose }: ShortcutsHelpPopupProps) {
     <Modal open={open} onClose={onClose} title={t('shortcuts.title')} maxWidth="max-w-sm">
       <div>
         {SHORTCUT_ROWS.map((row) => (
-          <Row key={row.labelKey} label={t(row.labelKey)} keys={row.keys} />
+          <Row
+            key={row.labelKey}
+            label={t(row.labelKey)}
+            keys={row.keys}
+            note={row.noteKey ? t(row.noteKey) : undefined}
+          />
         ))}
       </div>
       <div style={{ marginTop: 10, fontSize: 12, color: 'var(--text-faint)' }}>
