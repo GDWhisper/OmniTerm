@@ -81,11 +81,10 @@
 
 ## Multiplexer 引擎 ⚪
 
-- [ ] **rmux 双引擎支持** — 新增 rmux 作为 tmux 的替代 multiplexer 引擎，逐步过渡为主引擎，tmux 降级为 fallback。
+- [x] **rmux 双引擎支持** — ❌ 不做（2026-12-13 用户裁定毙掉）
   - 项目地址：https://github.com/Helvesec/rmux
-  - 需要抽象出统一的引擎接口（trait），tmux 和 rmux 各自实现
-  - 配置项切换引擎选择
-  - 后续计划：rmux → 主引擎，tmux → fallback
+  - 撤销理由（2026-12-13 裁定）：无需求驱动，而多引擎维护面翻倍——tmux 侧 hook、hook 状态、control-mode / copy-mode 的既有妥协要在 rmux 上重做一遍。tmux 保持唯一 multiplexer 引擎。
+  - 原计划「抽引擎 trait / 配置项切换引擎 / rmux 升主引擎、tmux 降 fallback」一并作废；`src/engine/mod.rs` 的 `SessionEngine` trait 与 `EngineRegistry` 是既有的会话引擎抽象（含 acp / pty），**不是为本需求预留**，不随之改动。
 
 ## Windows 后台服务支持 ⚪
 
