@@ -34,6 +34,7 @@ Two themes controlled by `.dark` on `<html>`:
 | `--accent` | `#58A6FF` | Interactive elements（描边 / 填充 / 图标） |
 | `--accent-text` | `#1355B8` | 羊皮纸背景上的强调**文字**（链接 / 激活 tab / 操作入口） |
 | `--accent-text-hover` | `#0C418F` | 上述文字 hover |
+| `--accent-ink` | `#12141A` | `--accent` 填充上的文字（浅蓝底，两主题同值） |
 | `--accent-pink` | `#F778BA` | Selected/important markers |
 | `--success` | `#5A8F3A` | Success, running state |
 | `--warning` | `#D4A05A` | Warnings |
@@ -89,6 +90,7 @@ Two themes controlled by `.dark` on `<html>`:
 | `--pixel-shadow` | `#090A0D` |
 | `--accent` | `#58A6FF` |
 | `--accent-text` / `--accent-text-hover` | `#58A6FF` / `#79C0FF`（同 `--accent`，暗底对比度已足够） |
+| `--accent-ink` | `#12141A`（同亮色；`--accent` 填充上的文字） |
 | `--success` | `#7EE787` |
 | `--danger` | `#FF7B72` |
 | `--danger-text` | `#FF7B72` |
@@ -865,13 +867,53 @@ ACP 消息流里的 thought 块：一行可点标题 + 展开区。**思考内�
 ### 7.14 「上次输入」悬浮卡片（`.chat-last-prompt-card`）
 
 最近一次已送达的用户输入升出消息区视口顶缘后，单行悬浮展示、点击跳回该气泡
-（显隐三分、滑动淡出见 §11 动画表；开关在 Settings → SESSIONS → Show Last Prompt Card）。
+（显隐三分、滑动淡出见 §11 动画表；开关在 Settings → SESSIONS → Prompt Navigation =
+Top Card）。
 
 | 属性 | 值 | 说明 |
 |---|---|---|
 | 定位 | `top: 12`（移动端 6）、`right: 12 + 滚动条槽宽` | 右缘与用户气泡右缘重合，且不压住滚动条；槽宽运行时按 `offsetWidth - clientWidth` 测量（Chrome `scrollbar-width: thin` 实测约 10px，不能写死 6px） |
 | 宽度 | `fit-content`，`maxWidth: 60%`（移动端 72%） | 超宽 ellipsis，完整内容走 `title` |
 | 层级 | `z-index: 20` | 聊天区浮层（与「回到底部」按钮同层；低于搜索条 30 与 Modal 50） |
+
+### 7.15 桌面提问书签栏（`.chat-prompt-rail`，2026-12-14）
+
+消息列右侧预留 **44px**，栏体绝对定位在预留带内（`right: 滚动条槽宽`），
+不压用户气泡。每条**已送达**用户消息一枚编号书签，默认只显示编号；
+hover / 键盘聚焦向左展开 236px 预览。超过 50 条时栏内滚动，active 自动滚入可视区。
+
+| 元素 | 规格 |
+|------|------|
+| 栏体 | 宽 44px、`--bg-elevated` 底、左缘 1px `--border-subtle`；`z-index: 20`；`overflow: visible`（预览要向左溢出） |
+| 栏头 | `.chat-prompt-rail-head`：pixel 字体 7.5px、`--text-faint`；`+N` 用 `--accent-text`，表示被 50 条上限挡住的更早提问数 |
+| 书签 | 27×23px，`--bg-elevated` 底 + 1px `--border-strong` + `2px 2px 0 --pixel-shadow`；编号 pixel 9.5px；左侧 1px `--border-subtle` 刻度线 |
+| hover / focus | `--bg-surface` 底 + `--accent-text` 字 + 2px `--accent-text` 外框 |
+| active | `--accent` 底 + **`var(--accent-ink)`（#12141A，两主题同值）**（`--accent` 两套主题都是浅蓝，白字对比度不足）；左侧刻度转 `--accent` |
+| 预览 | `.pixel-float`（2px 边框 + 4px 硬投影）+ `--bg-elevated`；236px 宽；头行 `01 / N · HH:mm`、2 行正文、底部「点击跳转并高亮」；`pointer-events: none` |
+| 让位 | 消息 `OverlayScroll` content 加 `paddingRight: 44`；「回到底部」按钮 `right = 44 + 滚动条槽宽`；搜索条 `right = 8 + 44 + 滚动条槽宽` |
+
+### 7.16 移动端提问把手 + 列表（`.chat-prompt-handle` / `.chat-prompt-menu`，2026-12-14）
+
+移动端不预留消息列宽度，只保留 **18×54px** 的右侧短把手（S2）；点按展开
+248px 的提问列表。把手**视觉上**压住气泡右缘约 8px；`::before` 命中区再向左
+扩 10px（总可点宽约 28px），叠加气泡行右缘 padding 后实际覆盖气泡右缘约
+16px——气泡边缘的长按/点按可能先被把手截获。这是换取「常驻占用接近零」的
+刻意取舍。
+
+| 元素 | 规格 |
+|------|------|
+| 把手 | 18×54px，贴右缘 `right: 0; top: 36%`；`--bg-elevated` 底 + 2px `--border-strong` + `2px 2px 0 --pixel-shadow`；右缘无边框；三条 2px 点 + 数量（pixel 7.5px `--accent-text`） |
+| 命中区 | `::before` 向左扩 10px（约 28px 可点宽）；右扩部分出面板被裁 |
+| 展开态 | 把手 `--bg-surface` 底 + 左缘 2px `--accent` 内阴影 |
+| 遮罩 | `.chat-prompt-backdrop`：绝对定位覆盖消息区，`z-index: 22`，透明；点遮罩走 `click`，输入区等外部区域走 document `mousedown`（遮罩本身排除在 mousedown 关闭之外，避免提前卸载遮罩让后续 click 落空） |
+| 列表 | `.chat-prompt-menu`：248px 宽、`right: 26px`、`top: 90px`、`max-height: min(380px, calc(100% - 110px))`；`.pixel-float` + `--bg-elevated`；`z-index: 25` |
+| 头 / 尾 | 头：`◆ 提问 · N` + ✕（pixel 9px / `--text-secondary`）；尾：「点击跳转并高亮」（8.5px `--text-faint`）；50 条截断提示用 `--text-muted` |
+| 行 | 最小高度 44px、`padding: 7px 9px`；编号 pixel 8px `--accent-text`；正文 10.5px / 两行截断；时间 8.5px `--text-faint` |
+| active 行 | `--accent-14` 底 + 左缘 2px `--accent` 内阴影；时间后缀「当前」 |
+| 层级 | 遮罩 22 < 把手 23 < 列表 25 < 搜索条 30 < Modal 50 |
+
+> 三态设置（书签栏 / 顶部卡片 / 关闭）与旧布尔键迁移见
+> `docs/dev/plans/2026-12-14-chat-prompt-nav.md`。
 
 ## 8. Settings Toggles
 
@@ -947,6 +989,7 @@ Game UI elements adapt when `.dark` is present:
 | `.dialogue-toast` entrance | Fade + 8px Y shift | 0.3s steps(3) |
 | `.chat-last-prompt-card.is-scrolling` / `.chat-jump-bottom.is-scrolling` | 用户滑动消息区时两个悬浮件（「上次输入」卡片 / 「回到底部」按钮）淡出至 `--chat-scroll-dim-opacity` 0.35（静止后恢复） | 0.15s ease-out（`--chat-scroll-dim-transition`） |
 | `.sidebar-project-focus-flash` | 项目卡片聚焦回执（cover-conflict「切换到现有项目」）：Y 轴弹跳（复用 `mario-jump`）+ accent ring 淡出（`sidebar-project-focus-ring`，spread 无 blur，§6.1 focus ring 例外） | 弹跳 0.4s steps(6) / ring 1.2s ease-out forwards（`PROJECT_CARD_FLASH_MS`） |
+| `.chat-prompt-menu` entrance | 移动端提问导航列表展开：4px Y 上移 + 淡入（`chat-prompt-menu-in`） | 0.12s ease-out |
 
 All pixel animations use `steps()` for discrete 8-bit feel. Modals and standard UI still use `ease-out`.
 

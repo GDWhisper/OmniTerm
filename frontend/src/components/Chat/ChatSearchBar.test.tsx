@@ -145,6 +145,13 @@ describe('ChatSearchBar', () => {
     expect(container.querySelectorAll('.chat-search-hit')).toHaveLength(0)
   })
 
+  it('reserves the rail gutter without letting max-width overflow the panel', () => {
+    renderBar({ rightOffset: 44 })
+    const bar = container.querySelector<HTMLElement>('.chat-search')!
+    expect(bar.style.right).toBe('52px')
+    expect(bar.style.maxWidth).toBe('calc(100% - 60px)')
+  })
+
   it('Esc 关闭搜索条', async () => {
     const onClose = vi.fn()
     renderBar({ onClose })

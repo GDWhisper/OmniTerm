@@ -31,12 +31,20 @@ interface ChatSearchBarProps {
   onJump: (hit: ChatSearchHit) => void
   /** 关闭搜索条（Esc / 关闭按钮）。 */
   onClose: () => void
+  /** 让开右侧提问书签栏的额外右偏移（px，0 = 保持原有 8px）。 */
+  rightOffset?: number
 }
 
 /** 输入防抖（D12）：照 ChatInput 的 @ 引用搜索口径。 */
 const SEARCH_DEBOUNCE_MS = 200
 
-export function ChatSearchBar({ sessionId, focusRequest = 0, onJump, onClose }: ChatSearchBarProps) {
+export function ChatSearchBar({
+  sessionId,
+  focusRequest = 0,
+  onJump,
+  onClose,
+  rightOffset = 0,
+}: ChatSearchBarProps) {
   const { t } = useTranslation()
   const [query, setQuery] = useState('')
   const [result, setResult] = useState<ChatSearchResponse | null>(null)
@@ -121,7 +129,15 @@ export function ChatSearchBar({ sessionId, focusRequest = 0, onJump, onClose }: 
   }
 
   return (
-    <div className="chat-search pixel-float">
+    <div
+      className="chat-search pixel-float"
+      style={{
+        right: 8 + rightOffset,
+        // 让位后可用宽度同步收窄：只看 right 会让 max-width 仍按整面板算，
+        // 窄桌面面板下搜索条向左越出面板。
+        maxWidth: rightOffset > 0 ? `calc(100% - ${16 + rightOffset}px)` : undefined,
+      }}
+    >
       <div className="chat-search-input-row">
         <span className="chat-search-icon" aria-hidden>
           ⌕

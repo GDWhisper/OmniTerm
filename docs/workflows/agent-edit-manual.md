@@ -151,3 +151,14 @@ Sidebar 底部书本图标按钮 → 弹出 tmux 速查面板。**已完成数�
 - `frontend/src/hooks/useAcpChat.ts` — `replay_start` 的 `!suppressReplay` 分支里清记忆（内容从空白重建；suppress 的连接即重放不清）
 - `frontend/src/components/Chat/ChatView.testUtils.ts` — `resetChatViewStores()` 负责清记忆表（模块级状态跨用例残留，新测试文件依赖它隔离）
 
+**提问导航（2026-12-14，完整决策见 `docs/dev/plans/2026-12-14-chat-prompt-nav.md`）**：桌面右侧书签栏 / 移动端 18×54 把手 + 列表 / 旧顶部卡片三态互斥，改任一项前联读：
+
+- `frontend/src/utils/promptNavMode.ts` — `rail | card | off` 联合类型、选项数组、localStorage 键与旧布尔键迁移；**新增形态只改这里 + 两份 locale**，勿在组件里写字符串白名单
+- `frontend/src/components/Chat/usePromptNav.ts` — 共用数据层：过滤 `role==='user' && !undelivered`、单行预览、`MAX_PROMPT_NAV_ITEMS=50` + `hiddenCount`、35% 视线 active、滚动/ResizeObserver（rAF 节流）
+- `frontend/src/components/Chat/ChatPromptRail.tsx` — 桌面 44px 栏；书签编号 / hover 预览 / active 自动滚入；`CHAT_PROMPT_RAIL_WIDTH_PX` 导出给 ChatView
+- `frontend/src/components/Chat/ChatPromptHandle.tsx` — 移动端 S2 18×54 把手 + 248px 列表；遮罩 / Esc / 外部点击关闭，点行跳转并收起
+- `frontend/src/components/Chat/ChatView.tsx` — 三态分支；**书签栏显示时 content 加 `paddingRight: 44`**，回底按钮 `right = 44 + 滚动条槽宽`、搜索条 `right = 8 + 44 + 滚动条槽宽`，改栏宽必须同步这三处；移动端把手不预留宽度
+- `frontend/src/components/Settings/Settings.tsx` — Settings → 会话的三态分段按钮（顺序与 `PROMPT_NAV_MODES` 同源）
+- `frontend/src/stores/appStore.ts` — `promptNavMode` + `setPromptNavMode`（持久化走 utils，不在 store 里另写键）
+- 跳转复用 `flashMessage`；顶部卡片只在 `card` 形态渲染，`rail/off` 下不做卡片测量但 ResizeObserver 仍要维护滚动条槽宽与贴底重钉
+

@@ -542,31 +542,42 @@ describe('appStore thinking effect (ACP waiting indicator)', () => {
   })
 })
 
-describe('appStore last-prompt card preference', () => {
+describe('appStore prompt navigation preference', () => {
   beforeEach(() => {
     localStorage.clear()
   })
 
-  it('defaults to shown when nothing is stored', async () => {
+  it('defaults to the rail when nothing is stored', async () => {
     vi.resetModules()
     const { useAppStore: freshStore } = await import('./appStore')
-    expect(freshStore.getState().showLastPromptCard).toBe(true)
+    expect(freshStore.getState().promptNavMode).toBe('rail')
+    expect(localStorage.getItem('omniterm_prompt_nav_mode')).toBe('rail')
   })
 
-  it('honours a stored off switch', async () => {
+  it('migrates the legacy off switch to off', async () => {
     localStorage.setItem('omniterm_last_prompt_card', 'false')
     vi.resetModules()
     const { useAppStore: freshStore } = await import('./appStore')
-    expect(freshStore.getState().showLastPromptCard).toBe(false)
+    expect(freshStore.getState().promptNavMode).toBe('off')
+    expect(localStorage.getItem('omniterm_prompt_nav_mode')).toBe('off')
   })
 
-  it('setter writes state and localStorage together', () => {
-    useAppStore.getState().setShowLastPromptCard(false)
-    expect(useAppStore.getState().showLastPromptCard).toBe(false)
-    expect(localStorage.getItem('omniterm_last_prompt_card')).toBe('false')
+  it('migrates the legacy on switch to the new rail default', async () => {
+    localStorage.setItem('omniterm_last_prompt_card', 'true')
+    vi.resetModules()
+    const { useAppStore: freshStore } = await import('./appStore')
+    expect(freshStore.getState().promptNavMode).toBe('rail')
+  })
 
-    useAppStore.getState().setShowLastPromptCard(true)
-    expect(useAppStore.getState().showLastPromptCard).toBe(true)
-    expect(localStorage.getItem('omniterm_last_prompt_card')).toBe('true')
+  it('setter writes state and localStorage together and clears the legacy key', () => {
+    localStorage.setItem('omniterm_last_prompt_card', 'true')
+    useAppStore.getState().setPromptNavMode('card')
+    expect(useAppStore.getState().promptNavMode).toBe('card')
+    expect(localStorage.getItem('omniterm_prompt_nav_mode')).toBe('card')
+    expect(localStorage.getItem('omniterm_last_prompt_card')).toBeNull()
+
+    useAppStore.getState().setPromptNavMode('off')
+    expect(useAppStore.getState().promptNavMode).toBe('off')
+    expect(localStorage.getItem('omniterm_prompt_nav_mode')).toBe('off')
   })
 })

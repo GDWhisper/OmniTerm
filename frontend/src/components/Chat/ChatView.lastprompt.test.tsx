@@ -30,6 +30,8 @@ beforeEach(() => {
   document.body.appendChild(container)
   root = createRoot(container)
   setupChatViewStores()
+  // 本文件专测旧「顶部卡片」形态；书签栏/关闭形态由 ChatView.promptnav.test.tsx 覆盖。
+  useAppStore.setState({ promptNavMode: 'card' })
 })
 
 afterEach(() => {
@@ -83,15 +85,18 @@ describe('ChatView last-prompt card', () => {
     }
   })
 
-  it('hides the card when the setting is off and restores it when on', () => {
+  it('hides the card in off/rail modes and restores it in card mode', () => {
     seedChatMessages([userMsg('m1', 'first question'), assistantMsg('m2', 'answer')])
     renderView()
     expect(lastPromptCard()).toBeTruthy()
 
-    act(() => useAppStore.getState().setShowLastPromptCard(false))
+    act(() => useAppStore.getState().setPromptNavMode('off'))
     expect(lastPromptCard()).toBeNull()
 
-    act(() => useAppStore.getState().setShowLastPromptCard(true))
+    act(() => useAppStore.getState().setPromptNavMode('rail'))
+    expect(lastPromptCard()).toBeNull()
+
+    act(() => useAppStore.getState().setPromptNavMode('card'))
     expect(lastPromptCard()).toBeTruthy()
   })
 

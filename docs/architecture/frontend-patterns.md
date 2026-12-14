@@ -664,6 +664,44 @@ ChatMessageView memo 失效」），流式渲染期表现为每帧全量重渲�
 
 ---
 
+## 提问导航 (prompt-nav convention)
+
+**适用场景**：聊天/消息流需要在消息区边缘提供「按条跳转」的导航（当前案例：
+ACP 聊天的用户提问）。同一份数据要同时服务桌面完整栏与移动端 mini 把手时，
+**数据层必须共用**，只在渲染层分叉。
+
+**契约**（实现见 `components/Chat/usePromptNav.ts` +
+`ChatPromptRail.tsx` + `ChatPromptHandle.tsx` + `utils/promptNavMode.ts`，
+计划 `docs/dev/plans/2026-12-14-chat-prompt-nav.md`）：
+
+- **三态互斥优先于布尔开关**：形态是 `rail | card | off` 的联合类型，
+  单一真源在 `utils/promptNavMode.ts`；旧布尔键只做一次性迁移。新增形态 =
+  联合类型 + 选项数组 + 两份 locale，不在组件里散落 if/else。
+- **数据层共用**：过滤 `role==='user' && !undelivered`、预览单行化、50 条上限、
+  active 判定、滚动/ResizeObserver 监听只在 `usePromptNav` 一份；桌面栏与移动端
+  列表只消费 `items / activeId / hiddenCount / measure`。
+- **上限必须显式**：只列最近 `MAX_PROMPT_NAV_ITEMS = 50` 条，返回 `hiddenCount`；
+  桌面栏头 `+N`、移动端列表底部写明「更早请用搜索」——静默截断会让用户以为
+  导航覆盖了完整会话（§P1）。
+- **active = 视线位置**：消息区顶部往下 35% 处最后一条用户消息；没有则第一条。
+  滚动/内容变化走 rAF 节流，只在 id 变化时 setState，避免流式期间逐帧重渲染。
+- **跳转复用既有高亮通道**：顶部对齐目标气泡 + `flashMessage`，不新造高亮状态。
+- **桌面预留槽 / 移动端覆盖是两种刻意取舍**：桌面 `paddingRight` 让出 44px，
+  栏体绝对定位在预留带内不压气泡；移动端 18px 短把手不预留宽度、轻微压住气泡
+  右缘，点按展开 248px 列表；两种形态的宽度/偏移都从组件常量导出，ChatView
+  的 content padding、回底按钮、搜索条让位必须同步。
+- **预览/列表是浮层**：桌面预览 `.pixel-float` 向左溢出；移动端列表绝对定位在
+  消息区右缘，遮罩只盖消息区 + document `mousedown` 兜底输入区外点击；Esc 关闭。
+
+**已有案例**：ACP 聊天提问导航（2026-12-14，桌面书签栏 / 移动端 S2 把手 + 列表）。
+
+**收益**：新增形态只改数据层/枚举；桌面与移动端的行为（过滤、上限、active、
+跳转、高亮）不会漂移。
+**代价**：桌面预留 44px 会压缩消息列；移动端把手视觉上压住气泡右缘约 8px（`::before` 命中区实际覆盖约 16px）；
+书签只覆盖已加载窗口，更早历史仍需搜索。
+
+---
+
 ## 状态栏游戏风格面板模板 (Game-style Status Bar Panel Template)
 
 **适用场景**：状态栏新增按钮，弹出**复杂面板**——多 section、多分类、

@@ -629,13 +629,13 @@ describe('Settings session display (expand thinking + collapsed mode)', () => {
   })
 })
 
-describe('Settings last-prompt card toggle', () => {
+describe('Settings prompt navigation mode', () => {
   let container: HTMLDivElement
   let root: Root
 
-  const toggleSection = () =>
+  const promptNavSection = () =>
     Array.from(container.querySelectorAll('section')).find((s) =>
-      (s.querySelector('h3')?.textContent || '').includes(i18n.t('settings.showLastPromptCard')),
+      (s.querySelector('h3')?.textContent || '').includes(i18n.t('settings.promptNav')),
     )
 
   const click = (el: Element) =>
@@ -643,9 +643,14 @@ describe('Settings last-prompt card toggle', () => {
       el.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
+  const option = (labelKey: string) =>
+    Array.from(promptNavSection()!.querySelectorAll<HTMLButtonElement>('button')).find(
+      (button) => button.textContent === i18n.t(labelKey),
+    )!
+
   beforeEach(() => {
     localStorage.clear()
-    useAppStore.setState({ showLastPromptCard: true })
+    useAppStore.setState({ promptNavMode: 'rail' })
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -659,19 +664,28 @@ describe('Settings last-prompt card toggle', () => {
     localStorage.clear()
   })
 
-  it('renders the toggle in the sessions tab and persists off/on', () => {
-    const section = toggleSection()
+  it('renders three exclusive options in the sessions tab and persists the selection', () => {
+    const section = promptNavSection()
     expect(section).toBeTruthy()
-    const button = section!.querySelector<HTMLButtonElement>('button')!
-    expect(button.textContent).toBe(i18n.t('settings.on'))
+    expect(
+      Array.from(section!.querySelectorAll('button')).map((button) => button.textContent),
+    ).toEqual([
+      i18n.t('settings.promptNavRail'),
+      i18n.t('settings.promptNavCard'),
+      i18n.t('settings.promptNavOff'),
+    ])
 
-    click(button)
-    expect(useAppStore.getState().showLastPromptCard).toBe(false)
-    expect(localStorage.getItem('omniterm_last_prompt_card')).toBe('false')
-    expect(button.textContent).toBe(i18n.t('settings.off'))
+    click(option('settings.promptNavOff'))
+    expect(useAppStore.getState().promptNavMode).toBe('off')
+    expect(localStorage.getItem('omniterm_prompt_nav_mode')).toBe('off')
+    expect(localStorage.getItem('omniterm_last_prompt_card')).toBeNull()
 
-    click(button)
-    expect(useAppStore.getState().showLastPromptCard).toBe(true)
-    expect(localStorage.getItem('omniterm_last_prompt_card')).toBe('true')
+    click(option('settings.promptNavCard'))
+    expect(useAppStore.getState().promptNavMode).toBe('card')
+    expect(localStorage.getItem('omniterm_prompt_nav_mode')).toBe('card')
+
+    click(option('settings.promptNavRail'))
+    expect(useAppStore.getState().promptNavMode).toBe('rail')
+    expect(localStorage.getItem('omniterm_prompt_nav_mode')).toBe('rail')
   })
 })
