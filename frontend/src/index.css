@@ -2079,7 +2079,8 @@ body.parchment-texture {
 }
 .overlay-scroll-content:hover,
 .overlay-scroll-content:focus-within {
-  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  /* 滚动槽保持透明：谷底铺色会在消息区右缘形成一条常驻色带。 */
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 .overlay-scroll-content::-webkit-scrollbar {
   width: 6px;                             /* WebKit: gutter reserved from first paint */
@@ -2091,10 +2092,6 @@ body.parchment-texture {
 .overlay-scroll-content::-webkit-scrollbar-thumb {
   background: transparent;                /* hidden until hovered/focused */
   border-radius: 0;
-}
-.overlay-scroll-content:hover::-webkit-scrollbar-track,
-.overlay-scroll-content:focus-within::-webkit-scrollbar-track {
-  background: var(--scrollbar-track);
 }
 .overlay-scroll-content:hover::-webkit-scrollbar-thumb,
 .overlay-scroll-content:focus-within::-webkit-scrollbar-thumb {
