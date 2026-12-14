@@ -2700,7 +2700,9 @@ input[type="range"]:active::-webkit-slider-thumb {
   z-index: 20;
   display: flex;
   flex-direction: column;
-  background: var(--bg-elevated);
+  /* 不铺底色：预留槽与消息区同底，书签直接浮在页面背景上，避免整条
+     44px 带读作一列独立面板。分隔只用左缘 1px 细线。 */
+  background: transparent;
   border-left: 1px solid var(--border-subtle);
   /* 预览浮层要向左侧溢出，不能被栏体裁掉。 */
   overflow: visible;

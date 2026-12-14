@@ -884,7 +884,7 @@ hover / 键盘聚焦向左展开 236px 预览。超过 50 条时栏内滚动，a
 
 | 元素 | 规格 |
 |------|------|
-| 栏体 | 宽 44px、`--bg-elevated` 底、左缘 1px `--border-subtle`；`z-index: 20`；`overflow: visible`（预览要向左溢出） |
+| 栏体 | 宽 44px、**透明底**（与消息区同底，书签浮在页面背景上，不读作独立列）、左缘 1px `--border-subtle` 分隔线；`z-index: 20`；`overflow: visible`（预览要向左溢出） |
 | 栏头 | `.chat-prompt-rail-head`：pixel 字体 7.5px、`--text-faint`；`+N` 用 `--accent-text`，表示被 50 条上限挡住的更早提问数 |
 | 书签 | 27×23px，`--bg-elevated` 底 + 1px `--border-strong` + `2px 2px 0 --pixel-shadow`；编号 pixel 9.5px；左侧 1px `--border-subtle` 刻度线 |
 | hover / focus | `--bg-surface` 底 + `--accent-text` 字 + 2px `--accent-text` 外框 |
