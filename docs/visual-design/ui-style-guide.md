@@ -862,6 +862,17 @@ ACP 消息流里的 thought 块：一行可点标题 + 展开区。**思考内�
 距离会自激振荡）。差异只在触发方式：侧栏是 hover 才滚（触屏仅渐隐），配置栏是
 常驻慢滚（模型名是常驻信息，用户随时要读）。
 
+### 7.14 「上次输入」悬浮卡片（`.chat-last-prompt-card`）
+
+最近一次已送达的用户输入升出消息区视口顶缘后，单行悬浮展示、点击跳回该气泡
+（显隐三分、滑动淡出见 §11 动画表；开关在 Settings → SESSIONS → Show Last Prompt Card）。
+
+| 属性 | 值 | 说明 |
+|---|---|---|
+| 定位 | `top: 12`（移动端 6）、`right: 12 + 滚动条槽宽` | 右缘与用户气泡右缘重合，且不压住滚动条；槽宽运行时按 `offsetWidth - clientWidth` 测量（Chrome `scrollbar-width: thin` 实测约 10px，不能写死 6px） |
+| 宽度 | `fit-content`，`maxWidth: 60%`（移动端 72%） | 超宽 ellipsis，完整内容走 `title` |
+| 层级 | `z-index: 20` | 聊天区浮层（与「回到底部」按钮同层；低于搜索条 30 与 Modal 50） |
+
 ## 8. Settings Toggles
 
 Effect toggles in the Settings panel, each persisted to localStorage（下表只列效果类开关，非全量）：

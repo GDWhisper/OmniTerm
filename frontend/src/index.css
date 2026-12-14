@@ -2060,11 +2060,15 @@ body.parchment-texture {
 
 /* ────────────────────────────────────────────────────────────────────
    Overlay scrollbar — backs the <OverlayScroll> component. The native
-   scrollbar reserves a 6px gutter from first paint (no reflow on show/hide)
+   scrollbar reserves a gutter from first paint (no reflow on show/hide)
    but stays visually hidden until the pointer enters / focus lands in the
    container, then themes in. Because it is the real native bar it stays
    fully draggable. Used by the chat message list, the config-toolbar
    dropdown, and the settings/cheatsheet popup panes.
+   Gutter width is UA-dependent: `scrollbar-width: thin` can win over the
+   6px `::-webkit-scrollbar` width below (~10px in Chrome on Linux), so
+   anyone aligning content across the gutter must measure
+   `offsetWidth - clientWidth` at runtime instead of hardcoding a width.
    ──────────────────────────────────────────────────────────────────── */
 .overlay-scroll-content {
   scrollbar-width: thin;                  /* Firefox: thin native bar */
@@ -2648,7 +2652,7 @@ input[type="range"]:active::-webkit-slider-thumb {
   animation: replay-spin 0.7s linear infinite;
 }
 
-/* 「上次输入」悬浮卡片（ChatView 消息区顶部居中）：浮层本体走 .pixel-float
+/* 「上次输入」悬浮卡片（ChatView 消息区顶部靠右）：浮层本体走 .pixel-float
    （2px 边框 + 4px 硬阴影），本类补交互态——hover 提亮一档、按压按 §6 硬阴影
    位移约定（浮层不直接叠 .pixel-press，其 2px 阴影会按文件顺序压掉浮层的 4px）。 */
 .chat-last-prompt-card {

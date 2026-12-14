@@ -541,3 +541,32 @@ describe('appStore thinking effect (ACP waiting indicator)', () => {
     expect(localStorage.getItem('omniterm_thinking_effect')).toBe('spinner')
   })
 })
+
+describe('appStore last-prompt card preference', () => {
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  it('defaults to shown when nothing is stored', async () => {
+    vi.resetModules()
+    const { useAppStore: freshStore } = await import('./appStore')
+    expect(freshStore.getState().showLastPromptCard).toBe(true)
+  })
+
+  it('honours a stored off switch', async () => {
+    localStorage.setItem('omniterm_last_prompt_card', 'false')
+    vi.resetModules()
+    const { useAppStore: freshStore } = await import('./appStore')
+    expect(freshStore.getState().showLastPromptCard).toBe(false)
+  })
+
+  it('setter writes state and localStorage together', () => {
+    useAppStore.getState().setShowLastPromptCard(false)
+    expect(useAppStore.getState().showLastPromptCard).toBe(false)
+    expect(localStorage.getItem('omniterm_last_prompt_card')).toBe('false')
+
+    useAppStore.getState().setShowLastPromptCard(true)
+    expect(useAppStore.getState().showLastPromptCard).toBe(true)
+    expect(localStorage.getItem('omniterm_last_prompt_card')).toBe('true')
+  })
+})

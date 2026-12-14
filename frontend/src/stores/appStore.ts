@@ -250,6 +250,8 @@ export interface AppState {
   thinkingCollapsedMode: ThinkingCollapsedMode
   /** Expand tool-call blocks in chat by default (ON = visible, OFF = collapsed). */
   expandToolCalls: boolean
+  /** 「上次输入」悬浮卡片（消息区顶部靠右）总开关，默认开。 */
+  showLastPromptCard: boolean
   /** Expand all session-hosting worktrees in the sidebar (ON = all expanded, OFF = focused worktree only). */
   expandAllSessions: boolean
 
@@ -328,6 +330,7 @@ export interface AppState {
   setExpandThinking: (v: boolean) => void
   setThinkingCollapsedMode: (v: ThinkingCollapsedMode) => void
   setExpandToolCalls: (v: boolean) => void
+  setShowLastPromptCard: (v: boolean) => void
   setExpandAllSessions: (v: boolean) => void
   setPixelFontEnabled: (v: boolean) => void
 
@@ -447,6 +450,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   expandThinking: localStorage.getItem('omniterm_expand_thinking') === 'true',
   thinkingCollapsedMode: readThinkingCollapsedMode(),
   expandToolCalls: localStorage.getItem('omniterm_expand_tool_calls') === 'true',
+  // 默认开：只有显式存过 'false' 才关闭（同 autoCopySelect / thinkingEffect 口径）。
+  showLastPromptCard: localStorage.getItem('omniterm_last_prompt_card') !== 'false',
   expandAllSessions: localStorage.getItem('omniterm_expand_all_sessions') === 'true',
   parchmentTextureEnabled: localStorage.getItem('omniterm_parchment_texture') !== 'false',
   // Default off: first-run users get the uniform reader font (BETA opt-in).
@@ -556,6 +561,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   setExpandToolCalls: (v) => {
     localStorage.setItem('omniterm_expand_tool_calls', String(v))
     set({ expandToolCalls: v })
+  },
+
+  setShowLastPromptCard: (v) => {
+    localStorage.setItem('omniterm_last_prompt_card', String(v))
+    set({ showLastPromptCard: v })
   },
 
   setExpandAllSessions: (v) => {

@@ -53,6 +53,10 @@ const TOP_LOAD_OVERFLOW_SLACK_PX = 32
 const CHAT_MSG_FLASH_MS = 1500
 /** 「上次输入」悬浮卡片距消息区顶缘的偏移（卡片定位与跳转让位共用）。 */
 const CHAT_PROMPT_CARD_TOP_PX = 12
+/** 卡片距消息区右缘的偏移，与 `.chat-msg-row` 的横向内边距同值；渲染时再叠加
+ *  滚动条预留槽宽（运行时测量，见 `scrollbarGutter`），让卡片右缘与气泡右缘
+ *  重合、且不压住滚动条。 */
+const CHAT_PROMPT_CARD_INSET_PX = 12
 /** 移动端卡片贴顶更紧（小屏上 12px 的空隙太贵），跳转让位必须用同一值。 */
 const CHAT_PROMPT_CARD_TOP_MOBILE_PX = 6
 /** 跳转让位：气泡顶缘与卡片底缘之间再留的呼吸距离。 */
@@ -146,8 +150,12 @@ export function ChatView() {
   const isReplaying = chatState.replaying
 
   const isMobile = useAppStore((s) => s.isMobile)
+  const showLastPromptCard = useAppStore((s) => s.showLastPromptCard)
 
   const scrollRef = useRef<HTMLDivElement | null>(null)
+  /** 消息区滚动条预留的横向槽宽（`offsetWidth - clientWidth`）：卡片靠右定位
+   *  要跨过它才能与气泡右缘对齐。随容器尺寸变化重测。 */
+  const [scrollbarGutter, setScrollbarGutter] = useState(0)
   const [autoStick, setAutoStickState] = useState(true)
   // 贴底态既是渲染依据（「回到底部」按钮显隐），又要被下方 ResizeObserver 回调读到；
   // 回调不能因为订阅了 state 而每次变化重建 observer（hooks 规则 3-b），故 ref 与
@@ -761,6 +769,12 @@ export function ChatView() {
     setLastPromptAbove(isLastPromptAboveViewport())
     const el = scrollRef.current
     if (!el) return
+    const syncScrollbarGutter = () => {
+      const gutter = el.offsetWidth - el.clientWidth
+      setScrollbarGutter((prev) => (prev === gutter ? prev : gutter))
+    }
+    // 首帧就读：卡片在气泡升出视口时就可能渲染，等 RO 第一次回调会晚一拍。
+    syncScrollbarGutter()
     const ro = new ResizeObserver(() => {
       setLastPromptAbove(isLastPromptAboveViewport())
       // 容器尺寸变化不触发 scroll 事件，而浏览器只在滚动容器可见时才替我们保住底缘
@@ -768,6 +782,7 @@ export function ChatView() {
       // 时 todo 看板 / 权限条 / 输入区长高把消息区压矮，底缘会直接掉下去且全程无事件，
       // 贴底态却仍是 true（连「回到底部」按钮都不显示），切回来即「没追底」。跟随中
       // 就在这里自己重钉；用户已上翻（autoStick=false）时不动，阅读位置不受影响。
+      syncScrollbarGutter()
       if (autoStickRef.current) pinToBottom()
     })
     ro.observe(el)
@@ -1291,13 +1306,14 @@ export function ChatView() {
           ))}
         </OverlayScroll>
 
-        {/* 「上次输入」悬浮卡片：消息区顶部居中悬浮、不占布局（与「回到底部」
+        {/* 「上次输入」悬浮卡片：消息区顶部靠右悬浮、不占布局（与「回到底部」
             提示条同一套浮层手法），单行展示最近一次已送达的用户输入——不占满
             顶部（fit-content + 限宽），超宽 ellipsis，完整内容经 title hover 查看；
             点击跳回那个气泡。仅当气泡升出视口顶缘（用户正在阅读其后的回复）时
             渲染；在视口内、或上翻越过它进入更早历史时收起。用户滑动消息区时
-            挂 is-scrolling 淡出，静止后恢复（见 handleScroll 与 index.css）。 */}
-        {lastUserMessage && lastPromptAbove && (
+            挂 is-scrolling 淡出，静止后恢复（见 handleScroll 与 index.css）。
+            可在设置 → 会话（SESSIONS）→ Show Last Prompt Card 关闭。 */}
+        {showLastPromptCard && lastUserMessage && lastPromptAbove && (
           <button
             type="button"
             ref={lastPromptCardRef}
@@ -1308,13 +1324,15 @@ export function ChatView() {
             style={{
               position: 'absolute',
               top: isMobile ? CHAT_PROMPT_CARD_TOP_MOBILE_PX : CHAT_PROMPT_CARD_TOP_PX,
-              left: 0,
-              right: 0,
-              width: 'fit-content',
+              // 靠右对齐消息列右缘：行内边距 + 滚动条预留槽宽（与气泡右缘重合，
+              // 也不压住滚动条）。用户消息气泡本身右对齐，卡片贴着它更易关联。
+              // 槽宽按 offsetWidth - clientWidth 测量（含 border；当前
+              // .overlay-scroll-content 无横向 border/padding，加边框需另计）。
+              right: CHAT_PROMPT_CARD_INSET_PX + scrollbarGutter,
               // 移动端收成一行紧凑标签：悬浮卡会盖住正在阅读的正文首行，
               // 小屏上把内边距与字号都降一档，遮挡高度从 ~34px 降到 ~24px。
               maxWidth: isMobile ? '72%' : '60%',
-              margin: '0 auto',
+              width: 'fit-content',
               zIndex: 20,
               display: 'flex',
               padding: isMobile ? '3px 8px' : '4px 12px',

@@ -708,7 +708,7 @@ function SoundItem({ labelKey, hintKey, value, onToggle, onPreview }: SoundItemP
   )
 }
 
-/** 会话内容展示：聊天面板里默认展开什么。 */
+/** 会话内容展示：聊天面板里默认展开什么，以及「上次输入」悬浮卡片的显隐。 */
 function SessionDisplaySection() {
   const { t } = useTranslation()
   const expandThinking = useAppStore(s => s.expandThinking)
@@ -717,6 +717,8 @@ function SessionDisplaySection() {
   const setExpandThinking = useAppStore(s => s.setExpandThinking)
   const setExpandToolCalls = useAppStore(s => s.setExpandToolCalls)
   const setCollapsedMode = useAppStore(s => s.setThinkingCollapsedMode)
+  const showLastPromptCard = useAppStore(s => s.showLastPromptCard)
+  const setShowLastPromptCard = useAppStore(s => s.setShowLastPromptCard)
 
   return (
     <>
@@ -757,6 +759,12 @@ function SessionDisplaySection() {
         hintKey="settings.expandToolCallsHint"
         value={expandToolCalls}
         onToggle={() => setExpandToolCalls(!expandToolCalls)}
+      />
+      <ToggleRow
+        labelKey="settings.showLastPromptCard"
+        hintKey="settings.showLastPromptCardHint"
+        value={showLastPromptCard}
+        onToggle={() => setShowLastPromptCard(!showLastPromptCard)}
       />
     </>
   )

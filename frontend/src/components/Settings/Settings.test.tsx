@@ -628,3 +628,50 @@ describe('Settings session display (expand thinking + collapsed mode)', () => {
     }
   })
 })
+
+describe('Settings last-prompt card toggle', () => {
+  let container: HTMLDivElement
+  let root: Root
+
+  const toggleSection = () =>
+    Array.from(container.querySelectorAll('section')).find((s) =>
+      (s.querySelector('h3')?.textContent || '').includes(i18n.t('settings.showLastPromptCard')),
+    )
+
+  const click = (el: Element) =>
+    act(() => {
+      el.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+  beforeEach(() => {
+    localStorage.clear()
+    useAppStore.setState({ showLastPromptCard: true })
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    mountSettings(root)
+    clickSessionsTab(container)
+  })
+
+  afterEach(() => {
+    act(() => root.unmount())
+    document.body.removeChild(container)
+    localStorage.clear()
+  })
+
+  it('renders the toggle in the sessions tab and persists off/on', () => {
+    const section = toggleSection()
+    expect(section).toBeTruthy()
+    const button = section!.querySelector<HTMLButtonElement>('button')!
+    expect(button.textContent).toBe(i18n.t('settings.on'))
+
+    click(button)
+    expect(useAppStore.getState().showLastPromptCard).toBe(false)
+    expect(localStorage.getItem('omniterm_last_prompt_card')).toBe('false')
+    expect(button.textContent).toBe(i18n.t('settings.off'))
+
+    click(button)
+    expect(useAppStore.getState().showLastPromptCard).toBe(true)
+    expect(localStorage.getItem('omniterm_last_prompt_card')).toBe('true')
+  })
+})

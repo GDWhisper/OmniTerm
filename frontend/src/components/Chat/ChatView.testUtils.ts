@@ -46,7 +46,7 @@ export function setupChatViewStores() {
  *  浏览位置记忆是模块级状态，跨用例残留会污染后续用例的恢复逻辑，一并清空。 */
 export function resetChatViewStores() {
   useChatStore.setState({ states: {} })
-  useAppStore.setState({ activeSessionId: null, sessions: {} })
+  useAppStore.setState({ activeSessionId: null, sessions: {}, showLastPromptCard: true })
   clearAllChatScrollMemory()
 }
 

@@ -47,6 +47,14 @@ Prefix each entry with the area it affects:
 
 ---
 
+## [Unreleased]
+
+### Changed
+
+- [frontend] 「上次输入」悬浮卡片从消息区顶部居中改为顶部靠右（贴消息列右缘、跨过滚动条槽与用户气泡同侧），并在设置 → 会话（SESSIONS）新增「Show Last Prompt Card」开关（默认开，localStorage 持久化）；关闭后卡片不再渲染 (`frontend/src/components/Chat/ChatView.tsx`、`frontend/src/components/Settings/Settings.tsx`、`frontend/src/stores/appStore.ts`) (2026-12-14 01:30)
+
+---
+
 ## [0.3.8] - 2026-12-13
 
 ### Added
