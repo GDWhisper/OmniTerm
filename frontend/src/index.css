@@ -800,31 +800,58 @@ body.fm-dragging * {
 
 /* ── 常显主题化滚动条（不适用 <OverlayScroll> 的原生滚动容器）──
    文件表格需要横向滚动（.fm-table-scroll 是真实滚动元素，外层 .fm-table-wrap
-   自身 overflow: hidden）、CodeMirror 自带 scroller，两者都不能套 OverlayScroll，
-   共用这一组规则。与 .overlay-scroll-content 的区别是常显（不等 hover）且
-   8px 宽；槽底与 OverlayScroll 一致保持透明，只显示 thumb。改宽度须同步
-   fileTableLayout.ts 的 FM_SCROLLBAR_W。 */
+   自身 overflow: hidden）、CodeMirror 自带 scroller，两者都不能套 OverlayScroll；
+   .settings-tabs / .chat-search-results / .todo-column-body / .audit-list 是既有
+   的裸原生滚动容器；既有组件内联 overflow 的滚动块挂 `.native-scrollbar` 类加入
+   （新增滚动区仍用 OverlayScroll）。以上共用这一组规则：与 .overlay-scroll-content 的区别是
+   常显（不等 hover）且 8px 宽；槽底与 OverlayScroll 一致保持透明，只显示 thumb。
+   改宽度须同步 fileTableLayout.ts 的 FM_SCROLLBAR_W。 */
 .fm-table-scroll,
-.omni-code-editor .cm-scroller {
+.omni-code-editor .cm-scroller,
+.settings-tabs,
+.chat-search-results,
+.todo-column-body,
+.audit-list,
+.native-scrollbar {
   scrollbar-color: var(--scrollbar-thumb) transparent;
   scrollbar-width: thin;
 }
 .fm-table-scroll::-webkit-scrollbar,
-.omni-code-editor .cm-scroller::-webkit-scrollbar {
+.omni-code-editor .cm-scroller::-webkit-scrollbar,
+.settings-tabs::-webkit-scrollbar,
+.chat-search-results::-webkit-scrollbar,
+.todo-column-body::-webkit-scrollbar,
+.audit-list::-webkit-scrollbar,
+.native-scrollbar::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 .fm-table-scroll::-webkit-scrollbar-track,
-.omni-code-editor .cm-scroller::-webkit-scrollbar-track {
+.omni-code-editor .cm-scroller::-webkit-scrollbar-track,
+.settings-tabs::-webkit-scrollbar-track,
+.chat-search-results::-webkit-scrollbar-track,
+.todo-column-body::-webkit-scrollbar-track,
+.audit-list::-webkit-scrollbar-track,
+.native-scrollbar::-webkit-scrollbar-track {
   background: transparent;
 }
 .fm-table-scroll::-webkit-scrollbar-thumb,
-.omni-code-editor .cm-scroller::-webkit-scrollbar-thumb {
+.omni-code-editor .cm-scroller::-webkit-scrollbar-thumb,
+.settings-tabs::-webkit-scrollbar-thumb,
+.chat-search-results::-webkit-scrollbar-thumb,
+.todo-column-body::-webkit-scrollbar-thumb,
+.audit-list::-webkit-scrollbar-thumb,
+.native-scrollbar::-webkit-scrollbar-thumb {
   background: var(--scrollbar-thumb);
   border-radius: 0;
 }
 .fm-table-scroll::-webkit-scrollbar-thumb:hover,
-.omni-code-editor .cm-scroller::-webkit-scrollbar-thumb:hover {
+.omni-code-editor .cm-scroller::-webkit-scrollbar-thumb:hover,
+.settings-tabs::-webkit-scrollbar-thumb:hover,
+.chat-search-results::-webkit-scrollbar-thumb:hover,
+.todo-column-body::-webkit-scrollbar-thumb:hover,
+.audit-list::-webkit-scrollbar-thumb:hover,
+.native-scrollbar::-webkit-scrollbar-thumb:hover {
   background: var(--accent);
 }
 
@@ -2125,8 +2152,9 @@ body.parchment-texture {
   /* 178px = 162（最宽标签 + 内边距）+ 16（细滚动条 + 不支持 thin 时的经典
      滚动条回退余量）。
      经典滚动条（约 15px）在 150% 缩放 + 矮窗口下列高会溢出、出现纵向滚动，
-     若不留出滚动条宽度，NOTIFICATIONS 会被重新省略。scrollbar-width: thin
-     把占宽压到约 8px；scrollbar-gutter: stable 让是否出现滚动条都不改变内宽
+     若不留出滚动条宽度，NOTIFICATIONS 会被重新省略。细滚动条由共享规则
+     （「常显主题化滚动条」的 scrollbar-width: thin）把占宽压到约 8px；
+     scrollbar-gutter: stable 让是否出现滚动条都不改变内宽
      （避免标签在滚动条出现时二次收缩）。 */
   width: 178px;
   flex-shrink: 0;
@@ -2137,7 +2165,6 @@ body.parchment-texture {
   background: var(--bg-surface);
   border-right: 2px solid var(--wood-shadow, #3A2E1F);
   overflow-y: auto;
-  scrollbar-width: thin;
   scrollbar-gutter: stable;
 }
 .settings-tab {

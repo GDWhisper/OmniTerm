@@ -30,7 +30,14 @@
   `.fm-table-scroll`，外层 `.fm-table-wrap` 是 `overflow: hidden` 不滚动）
   ——OverlayScroll 只支持纵向，这类保留主题化原生滚动条；其视觉由 `index.css`
   「常显主题化滚动条」一组共用规则统一（8px 常显、槽底透明；CodeMirror 的
-  `.omni-code-editor .cm-scroller` 也在这组选择器里，勿在组件内另写一份）
+  `.omni-code-editor .cm-scroller` 也在这组选择器里，勿在组件内另写一份）。
+  既有的裸原生滚动容器（`.settings-tabs` / `.chat-search-results` /
+  `.todo-column-body` / `.audit-list`）暂未包 `<OverlayScroll>`，视觉已并入同一组
+  规则；组件内联 `overflow: auto` 的滚动块挂 `.native-scrollbar` 类即加入该组
+  （如聊天内联 diff、Markdown 代码块 / 表格横向滚动、文件图片预览）。
+  Modal 内的纵向列表可直接挂 `.overlay-scroll-content`（`DuplicateProjectsDialog`
+  即此形态；已被 `<OverlayScroll>` 包裹的内容无需重复挂类）。新增滚动区不再照此扩列，仍按上面的
+  OverlayScroll 约定实现
 - **原生表单元素（textarea 等）**：无法被 `<OverlayScroll>` 的 div 包裹，直接在
   元素上挂 `.overlay-scroll-content` 类即可获得同一主题化滚动条
   （窄、pixel 直角、hover/focus 才显现），禁止裸用浏览器默认滚动条

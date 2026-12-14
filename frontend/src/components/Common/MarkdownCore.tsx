@@ -84,6 +84,7 @@ export function FencedCodeBlock({
         style={oneDark}
         language={match?.[1] ?? 'text'}
         PreTag="div"
+        className="native-scrollbar"
         data-x-scroll=""
         customStyle={{ margin: 0, fontSize: '0.923em' }}
       >
@@ -133,7 +134,7 @@ function makeComponents(): Components {
     table({ children }) {
       return (
         // 宽表同样左右滚看全列：同代码块的横向滚动面标记。
-        <div data-x-scroll="" style={{ overflowX: 'auto', margin: '8px 0' }}>
+        <div className="native-scrollbar" data-x-scroll="" style={{ overflowX: 'auto', margin: '8px 0' }}>
           <table style={{ borderCollapse: 'collapse', fontSize: '0.923em', width: '100%' }}>
             {children}
           </table>

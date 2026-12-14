@@ -87,7 +87,7 @@ export function DuplicateProjectsDialog({
             'These projects cover the same git repository. Pick one to keep in each group; the others will be merged into it (their sessions are moved over, and the source projects are removed from the list).'}
         </p>
 
-        <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
+        <div className="space-y-3 max-h-96 overflow-y-auto pr-1 overlay-scroll-content">
           {groups.map((group) => (
             <DuplicateGroupCard
               key={group.group_id}

@@ -1070,17 +1070,19 @@ All pixel animations use `steps()` for discrete 8-bit feel. Modals and standard 
 （窄、pixel 直角、可拖动）。gutter 在首次渲染即预留 6px，thumb 平时透明、
 **鼠标 hover / focus 进容器才显现**，因此显隐不会挤压或 reflow 其他内容；滚动槽
 （track）**始终透明**，不铺底色。不适用 OverlayScroll 的原生滚动容器（FileManager
-表格横向滚动、CodeMirror 编辑器）共用 `index.css`「常显主题化滚动条」规则，
-8px 常显、同样只显示 thumb。视觉 token：
+表格横向滚动、CodeMirror 编辑器，以及既有的设置左栏 `.settings-tabs`、聊天搜索结果
+`.chat-search-results`、看板列 `.todo-column-body`、审计日志 `.audit-list`）以及组件
+内联 `overflow` 的滚动块（挂 `.native-scrollbar` 类，如聊天内联 diff、Markdown 代码块与表格横向滚动、文件图片预览）
+共用 `index.css`「常显主题化滚动条」规则，8px 常显、同样只显示 thumb。视觉 token：
 
 | 元素 | 值 |
 |------|-----|
 | 拇指宽度 | OverlayScroll 6px；常显原生滚动条 8px（声明值，与 `fileTableLayout.ts` 的 `FM_SCROLLBAR_W` 同步；Chromium `scrollbar-width: thin` 实际槽宽可能略宽） |
 | 拇指圆角 | `0`（pixel 直角，两类滚动条一致） |
 | 拇指颜色 | `var(--scrollbar-thumb)` |
-| 拇指 hover | OverlayScroll `var(--scrollbar-thumb-hover)`；常显原生滚动条 `var(--accent)` |
+| 拇指 hover | OverlayScroll `var(--scrollbar-thumb-hover)`；常显原生滚动条在支持 `::-webkit-scrollbar` 的引擎下 `var(--accent)`（Chromium 设置 `scrollbar-color` 后由原生渲染接管，hover 不变色） |
 | 轨道颜色 | **透明**（始终不铺底色） |
-| 显隐 | OverlayScroll 平时透明，hover/focus-within 才上色；文件表格 / 编辑器常显 thumb（原生能力，可拖动，零跳动） |
+| 显隐 | OverlayScroll 平时透明，hover/focus-within 才上色；常显组（文件表格 / 编辑器 / 设置左栏 / 聊天搜索结果 / 看板列 / 审计日志 / `.native-scrollbar` 块）常显 thumb（原生能力，可拖动，零跳动） |
 
 Popup 自身 `overflow: hidden`，滚动交给内层 `.overlay-scroll-content`。
 代码约定（填满型 vs shrink-to-fit 菜单、横向滚动例外）见
