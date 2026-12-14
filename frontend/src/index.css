@@ -750,6 +750,43 @@ body.fm-dragging * {
   flex-shrink: 0;
 }
 
+/* 软链接角标：基线图标（文件夹 / 代码 / 普通文件）保持类型语义，
+   右下角叠一枚链环标记。目录此前与普通目录同形、不可分辨；
+   文件此前整体替换为链环，丢失了代码/普通文件类型。 */
+.fm-symlink-icon {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.fm-symlink-badge {
+  position: absolute;
+  right: -3px;
+  bottom: -1px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 10px;
+  height: 10px;
+  background: var(--bg-base);
+  color: var(--text-secondary);
+  line-height: 0;
+}
+/* 角标底色跟行走，避免在有底色的行上留一块 base 色方块。
+   hover 排除选中行（选中行保持 14%），拖放目标行与 .fm-drop-target td 的 12% 对齐。 */
+.fm-table tr:not(.fm-tr-selected):not(.fm-drop-target):hover .fm-symlink-badge {
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-base));
+}
+.fm-table .fm-tr-selected .fm-symlink-badge {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-base));
+}
+.fm-table tr.fm-drop-target .fm-symlink-badge {
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-base));
+}
+/* 同时选中 + 拖放目标：行本身由 .fm-tr-selected td 的 14% 胜出 */
+.fm-table tr.fm-tr-selected.fm-drop-target .fm-symlink-badge {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-base));
+}
+
 /* ── Table wrapper — horizontal + vertical scroll ── */
 .fm-table-wrap {
   flex: 1 1 auto;

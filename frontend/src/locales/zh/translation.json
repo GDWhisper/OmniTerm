@@ -468,6 +468,7 @@
   "fm.copyPath": "复制绝对路径",
   "fm.copyPathSuccess": "已复制路径",
   "fm.copyPathFailed": "复制路径失败",
+  "fm.symlink": "软链接",
   "fm.listTruncated": "仅显示前 {{shown}} / {{total}} 项",
   "fm.loadAll": "加载全部",
   "fm.backToTerminalDir": "回到终端目录",

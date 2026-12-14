@@ -89,17 +89,27 @@ function isCodeFile(name: string): boolean {
 }
 
 function FileIcon({ entry }: { entry: FileEntry }) {
-  switch (entry.path_type) {
-    case 'Dir':
-    case 'SymlinkDir':
-      return <FolderSprite size={14} />
-    case 'SymlinkFile':
-      return <IconLink style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
-    case 'File':
-      return isCodeFile(entry.name)
-        ? <FileCodeSprite size={14} />
-        : <FileSprite size={14} />
-  }
+  const { t } = useTranslation()
+  const isDir = isDirEntry(entry.path_type)
+  const isSymlink = entry.path_type === 'SymlinkDir' || entry.path_type === 'SymlinkFile'
+  // 基线图标保留真实类型（文件夹 / 代码 / 普通文件）；软链接只叠加角标。
+  // 此前 SymlinkFile 整体替换成链环，丢了文件类型；目录则完全没有软链接标识。
+  const icon = isDir
+    ? <FolderSprite size={14} />
+    : isCodeFile(entry.name)
+      ? <FileCodeSprite size={14} />
+      : <FileSprite size={14} />
+  if (!isSymlink) return icon
+  const label = t('fm.symlink')
+  return (
+    <span className="fm-symlink-icon" title={label}>
+      {icon}
+      <span className="fm-symlink-badge" role="img" aria-label={label}>
+        {/* 显示 8px：viewBox 16 下 strokeWidth 3 ≈ §13.1 的 1.5px 视觉描边 */}
+        <IconLink width={8} height={8} strokeWidth={3} />
+      </span>
+    </span>
+  )
 }
 
 export function FileManager() {

@@ -468,6 +468,7 @@
   "fm.copyPath": "Copy absolute path",
   "fm.copyPathSuccess": "Path copied",
   "fm.copyPathFailed": "Failed to copy path",
+  "fm.symlink": "Symbolic link",
   "fm.listTruncated": "Showing first {{shown}} of {{total}} entries",
   "fm.loadAll": "LOAD ALL",
   "fm.backToTerminalDir": "Go to terminal directory",
