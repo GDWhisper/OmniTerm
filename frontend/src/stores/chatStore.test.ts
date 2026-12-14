@@ -3,13 +3,18 @@ import {
   useChatStore,
   readQueuedFromStorageForSession,
   messagesToSyncPayload,
-  turnToSyncPayload,
+  turnToSyncPayloadByIds,
+  turnSyncMessageIds,
   storedRawRowToSyncPayload,
   buildReplayMessages,
   absorbSystemNotices,
   relocateOrphanSystemMessages,
   dropInlinedSystemMessages,
   MAX_PENDING_PERMISSIONS,
+  MAX_PERSISTED_IMAGE_BYTES,
+  MAX_PERSISTED_IMAGE_BYTES_PER_MESSAGE,
+  MAX_ASSISTANT_IMAGE_FALLBACK_BYTES,
+  MAX_AGENT_IMAGES_PER_MESSAGE,
   type ChatMessage,
   type ConfigOption,
   type ContentBlock,
@@ -315,6 +320,135 @@ describe('chatStore — queued follow-up actions', () => {
     })
   })
 
+  describe('agent output images', () => {
+    it('buildReplayMessages appends image blocks in arrival order', () => {
+      const msgs = buildReplayMessages([
+        { kind: 'appendThought', text: 'thinking' },
+        { kind: 'appendImage', mimeType: 'image/png', data: 'IMG' },
+        { kind: 'appendText', text: 'after' },
+      ])
+      expect(msgs).toHaveLength(1)
+      expect(msgs[0].role).toBe('assistant')
+      expect(msgs[0].blocks).toEqual([
+        { type: 'thought', text: 'thinking' },
+        { type: 'image', mimeType: 'image/png', data: 'IMG' },
+        { type: 'text', text: 'after' },
+      ])
+    })
+
+    it('an image-only turn creates an assistant message instead of a SYSTEM fallback', () => {
+      const msgs = buildReplayMessages([
+        { kind: 'appendImage', mimeType: 'image/png', data: 'IMG' },
+      ])
+      expect(msgs).toHaveLength(1)
+      expect(msgs[0].role).toBe('assistant')
+      expect(msgs[0].blocks).toEqual([{ type: 'image', mimeType: 'image/png', data: 'IMG' }])
+    })
+
+    it('attachImageThumb fills the matching block by imageId without reordering', () => {
+      useChatStore.getState().applyReplayBatch('s1', [
+        { kind: 'appendImage', mimeType: 'image/png', data: 'IMG', imageId: 'i1' },
+        { kind: 'appendText', text: 'after' },
+        { kind: 'attachImageThumb', imageId: 'i1', thumb: { mimeType: 'image/jpeg', data: 'T' } },
+      ])
+      const blocks = useChatStore.getState().states['s1'].messages[0].blocks
+      expect(blocks).toEqual([
+        {
+          type: 'image',
+          mimeType: 'image/png',
+          data: 'IMG',
+          imageId: 'i1',
+          thumb: { mimeType: 'image/jpeg', data: 'T' },
+        },
+        { type: 'text', text: 'after' },
+      ])
+    })
+
+    it('bounds retained images per assistant message (over-limit becomes an explicit placeholder)', () => {
+      const actions: SessionUpdateAction[] = Array.from(
+        { length: MAX_AGENT_IMAGES_PER_MESSAGE + 1 },
+        () => ({ kind: 'appendImage', mimeType: 'image/png', data: 'A' }),
+      )
+      const blocks = buildReplayMessages(actions)[0].blocks
+      expect(blocks).toHaveLength(MAX_AGENT_IMAGES_PER_MESSAGE + 1)
+      expect(blocks[blocks.length - 1]).toEqual({
+        type: 'image',
+        mimeType: 'image/png',
+        data: '',
+        omitted: true,
+        omittedReason: 'limit',
+        omittedCount: 1,
+      })
+    })
+
+    it('coalesces unbounded over-limit frames into one counted placeholder (P1)', () => {
+      // 图片帧数由 agent 决定：超限后不能每帧追加一个占位块，否则块数量无界。
+      const actions: SessionUpdateAction[] = [
+        ...Array.from(
+          { length: MAX_AGENT_IMAGES_PER_MESSAGE },
+          (): SessionUpdateAction => ({ kind: 'appendImage', mimeType: 'image/png', data: 'A' }),
+        ),
+        ...Array.from(
+          { length: 1_000 },
+          (): SessionUpdateAction => ({ kind: 'appendImage', mimeType: 'image/png', data: 'B' }),
+        ),
+      ]
+      const blocks = buildReplayMessages(actions)[0].blocks
+      expect(blocks).toHaveLength(MAX_AGENT_IMAGES_PER_MESSAGE + 1)
+      expect(blocks[blocks.length - 1]).toMatchObject({
+        type: 'image',
+        omitted: true,
+        omittedReason: 'limit',
+        omittedCount: 1_000,
+      })
+    })
+
+    it('coalesces over-limit frames even when text/tool blocks are interleaved', () => {
+      // agent 可以「超限图片 + 文本」交替输出：占位块必须按消息查找，不能只看尾部。
+      const actions: SessionUpdateAction[] = []
+      const pairs = 200
+      for (let i = 0; i < pairs; i++) {
+        actions.push({ kind: 'appendImage', mimeType: 'image/png', data: '', omittedReason: 'limit' })
+        actions.push({ kind: 'appendText', text: `t${i}` })
+      }
+      const blocks = buildReplayMessages(actions)[0].blocks
+      const limitBlocks = blocks.filter(
+        (b) => b.type === 'image' && b.omitted && b.omittedReason === 'limit',
+      )
+      expect(limitBlocks).toHaveLength(1)
+      expect(limitBlocks[0]).toMatchObject({ omittedCount: pairs })
+    })
+
+    it('keeps the omitted count when persisting the merged placeholder', () => {
+      const payload = turnToSyncPayloadByIds(
+        [
+          {
+            id: 'm1',
+            role: 'assistant',
+            text: '',
+            blocks: [
+              { type: 'image', mimeType: 'image/png', data: '', omitted: true, omittedReason: 'limit', omittedCount: 7 },
+            ],
+            createdAt: 1,
+          },
+        ],
+        'row-1',
+        new Set(['m1']),
+      )
+      expect(payload[0].blocks).toContain('"omittedCount":7')
+    })
+
+    it('attachImageThumb for an unknown id is a no-op', () => {
+      useChatStore.getState().applyReplayBatch('s1', [
+        { kind: 'appendImage', mimeType: 'image/png', data: 'IMG', imageId: 'i1' },
+        { kind: 'attachImageThumb', imageId: 'missing', thumb: { mimeType: 'image/jpeg', data: 'T' } },
+      ])
+      expect(useChatStore.getState().states['s1'].messages[0].blocks).toEqual([
+        { type: 'image', mimeType: 'image/png', data: 'IMG', imageId: 'i1' },
+      ])
+    })
+  })
+
   describe('file attachments', () => {
     it('addUserMessage stores file blocks after image blocks', () => {
       useChatStore.getState().addUserMessage(
@@ -522,6 +656,71 @@ describe('messagesToSyncPayload', () => {
     expect(payload[0].blocks).toBe(JSON.stringify(blocks))
   })
 
+  it('persists the image thumbnail instead of the original and drops live-only fields', () => {
+    const msg = mkMsg({
+      role: 'assistant',
+      blocks: [{
+        type: 'image',
+        mimeType: 'image/png',
+        data: 'ORIGINAL',
+        imageId: 'live-1',
+        thumb: { mimeType: 'image/jpeg', data: 'THUMB' },
+      }],
+    })
+    expect(JSON.parse(messagesToSyncPayload([msg])[0].blocks!)).toEqual([
+      { type: 'image', mimeType: 'image/jpeg', data: 'THUMB' },
+    ])
+  })
+
+  it('writes an explicit placeholder for an image over the per-image budget', () => {
+    const msg = mkMsg({
+      role: 'assistant',
+      blocks: [{
+        type: 'image',
+        mimeType: 'image/png',
+        data: 'A'.repeat(MAX_PERSISTED_IMAGE_BYTES + 1),
+      }],
+    })
+    expect(JSON.parse(messagesToSyncPayload([msg])[0].blocks!)).toEqual([
+      { type: 'image', mimeType: 'image/png', data: '', omitted: true, omittedReason: 'size' },
+    ])
+  })
+
+  it('keeps a small no-thumbnail assistant image within the RAW-frame fallback cap', () => {
+    const data = 'A'.repeat(MAX_ASSISTANT_IMAGE_FALLBACK_BYTES)
+    const msg = mkMsg({ role: 'assistant', blocks: [{ type: 'image', mimeType: 'image/png', data }] })
+    expect(JSON.parse(messagesToSyncPayload([msg])[0].blocks!)).toEqual([
+      { type: 'image', mimeType: 'image/png', data },
+    ])
+  })
+
+  it('caps total persisted image bytes per message (later images become placeholders)', () => {
+    const each = Math.floor(MAX_PERSISTED_IMAGE_BYTES * 0.75)
+    const blocks: ContentBlock[] = [0, 1, 2].map(() => ({
+      type: 'image' as const,
+      mimeType: 'image/png',
+      data: 'ORIGINAL',
+      thumb: { data: 'A'.repeat(each), mimeType: 'image/jpeg' },
+    }))
+    const persisted = JSON.parse(
+      messagesToSyncPayload([mkMsg({ role: 'assistant', blocks })])[0].blocks!,
+    ) as ContentBlock[]
+    expect(persisted.map((b) => (b.type === 'image' && b.omitted ? 'omitted' : 'kept'))).toEqual([
+      'kept',
+      'kept',
+      'omitted',
+    ])
+    expect(each * 2).toBeLessThanOrEqual(MAX_PERSISTED_IMAGE_BYTES_PER_MESSAGE)
+  })
+
+  it('keeps the user-image fallback contract (no thumbnail → original, no budget cap)', () => {
+    const big = 'A'.repeat(MAX_PERSISTED_IMAGE_BYTES + 1)
+    const msg = mkMsg({ role: 'user', blocks: [{ type: 'image', mimeType: 'image/png', data: big }] })
+    expect(JSON.parse(messagesToSyncPayload([msg])[0].blocks!)).toEqual([
+      { type: 'image', mimeType: 'image/png', data: big },
+    ])
+  })
+
   it('handles mixed real / undelivered / system messages', () => {
     const msgs = [
       mkMsg({ role: 'user', text: '1' }),
@@ -535,7 +734,10 @@ describe('messagesToSyncPayload', () => {
   })
 })
 
-describe('turnToSyncPayload', () => {
+describe('turnToSyncPayloadByIds', () => {
+  const turnPayload = (messages: readonly ChatMessage[], rowId: string) =>
+    turnToSyncPayloadByIds(messages, rowId, new Set(turnSyncMessageIds(messages)))
+
   function mk(overrides: Partial<ChatMessage> & { role: ChatMessage['role'] }): ChatMessage {
     return {
       id: overrides.id ?? `m-${Math.random()}`,
@@ -553,7 +755,7 @@ describe('turnToSyncPayload', () => {
       mk({ role: 'user', text: 'q' }),
       mk({ role: 'assistant', text: 'a', streaming: true }),
     ]
-    expect(turnToSyncPayload(msgs, 'row-1')).toEqual([
+    expect(turnPayload(msgs, 'row-1')).toEqual([
       {
         id: 'row-1',
         role: 'assistant',
@@ -569,7 +771,7 @@ describe('turnToSyncPayload', () => {
       mk({ role: 'user', text: 'q' }),
       mk({ role: 'assistant', text: 'this turn', streaming: true }),
     ]
-    const payload = turnToSyncPayload(msgs, 'row-1')
+    const payload = turnPayload(msgs, 'row-1')
     expect(payload[0].text).toBe('this turn')
     expect(payload[0].blocks).toBe(JSON.stringify([{ type: 'text', text: 'this turn' }]))
   })
@@ -579,7 +781,7 @@ describe('turnToSyncPayload', () => {
       mk({ role: 'assistant', text: 'part1', streaming: true }),
       mk({ role: 'assistant', text: 'part2', streaming: true }),
     ]
-    const payload = turnToSyncPayload(msgs, 'row-1')
+    const payload = turnPayload(msgs, 'row-1')
     expect(payload).toHaveLength(1)
     expect(payload[0].text).toBe('part1part2')
     expect(payload[0].blocks).toBe(
@@ -594,16 +796,59 @@ describe('turnToSyncPayload', () => {
     const blocks: ContentBlock[] = [
       { type: 'tool_call', toolCallId: 't1', title: 'read', status: 'completed' },
     ]
-    const payload = turnToSyncPayload([mk({ role: 'assistant', blocks, streaming: true })], 'row-1')
+    const payload = turnPayload([mk({ role: 'assistant', blocks, streaming: true })], 'row-1')
     expect(payload).toHaveLength(1)
     expect(payload[0].text).toBe('')
     expect(payload[0].blocks).toBe(JSON.stringify(blocks))
   })
 
+  it('persists the assistant image thumbnail (not the original) on turn write-back', () => {
+    const blocks: ContentBlock[] = [{
+      type: 'image',
+      mimeType: 'image/png',
+      data: 'ORIGINAL',
+      imageId: 'live-1',
+      thumb: { mimeType: 'image/jpeg', data: 'THUMB' },
+    }]
+    const payload = turnPayload(
+      [mk({ role: 'assistant', blocks, streaming: true })],
+      'row-1',
+    )
+    expect(JSON.parse(payload[0].blocks!)).toEqual([
+      { type: 'image', mimeType: 'image/jpeg', data: 'THUMB' },
+    ])
+  })
+
+  it('writes a bounded placeholder when an assistant image has no thumbnail and exceeds the RAW fallback cap', () => {
+    const data = 'A'.repeat(MAX_ASSISTANT_IMAGE_FALLBACK_BYTES + 1)
+    const payload = turnPayload(
+      [mk({ role: 'assistant', blocks: [{ type: 'image', mimeType: 'image/png', data }], streaming: true })],
+      'row-1',
+    )
+    expect(JSON.parse(payload[0].blocks!)).toEqual([
+      { type: 'image', mimeType: 'image/png', data: '', omitted: true, omittedReason: 'size' },
+    ])
+  })
+
+  it('writes a bounded placeholder for an oversized assistant image on turn write-back', () => {
+    const blocks: ContentBlock[] = [{
+      type: 'image',
+      mimeType: 'image/png',
+      data: 'A'.repeat(MAX_PERSISTED_IMAGE_BYTES + 1),
+    }]
+    const payload = turnPayload(
+      [mk({ role: 'assistant', blocks, streaming: true })],
+      'row-1',
+    )
+    expect(JSON.parse(payload[0].blocks!)).toEqual([
+      { type: 'image', mimeType: 'image/png', data: '', omitted: true, omittedReason: 'size' },
+    ])
+  })
+
   it('returns nothing when the turn has no blocks (do not blank out the backend row)', () => {
-    expect(turnToSyncPayload([mk({ role: 'assistant', blocks: [], streaming: true })], 'row-1')).toEqual([])
-    expect(turnToSyncPayload([mk({ role: 'assistant', text: 'done' })], 'row-1')).toEqual([])
-    expect(turnToSyncPayload([], 'row-1')).toEqual([])
+    expect(turnPayload([mk({ role: 'assistant', blocks: [], streaming: true })], 'row-1')).toEqual([])
+    expect(turnPayload([mk({ role: 'assistant', text: 'done' })], 'row-1')).toEqual([])
+    expect(turnPayload([], 'row-1')).toEqual([])
   })
 
   it('keeps mid-turn inline SYSTEM notices in store order', () => {
@@ -619,7 +864,7 @@ describe('turnToSyncPayload', () => {
       }),
       mk({ role: 'assistant', text: 'part2', streaming: true }),
     ]
-    expect(turnToSyncPayload(msgs, 'row-1')).toEqual([
+    expect(turnPayload(msgs, 'row-1')).toEqual([
       {
         id: 'row-1',
         role: 'assistant',
@@ -630,6 +875,32 @@ describe('turnToSyncPayload', () => {
           { type: 'text', text: 'part2' },
         ]),
       },
+    ])
+  })
+
+  it('rebuilds after markDone (streaming cleared) from the id snapshot, keeping multi-message order', () => {
+    const before = [
+      mk({ role: 'user', text: 'q' }),
+      mk({ role: 'assistant', text: 'part1', streaming: true }),
+      mk({
+        role: 'system',
+        text: '[system.permTimeout.auto]',
+        blocks: [{ type: 'system', label: 'system.permTimeout.auto', noticeId: 'n1' }],
+      }),
+      mk({ role: 'assistant', text: 'part2', streaming: true }),
+    ]
+    const ids = new Set(turnSyncMessageIds(before))
+    // markDone 清掉 streaming 后，旧选择器会得到空集；id 快照必须仍能重建整行。
+    const after = before.map((m) =>
+      m.role === 'assistant' ? { ...m, streaming: false } : m,
+    )
+    const payload = turnToSyncPayloadByIds(after, 'row-1', ids)
+    expect(payload).toHaveLength(1)
+    expect(payload[0].text).toBe('part1part2')
+    expect(JSON.parse(payload[0].blocks!)).toEqual([
+      { type: 'text', text: 'part1' },
+      { type: 'system', label: 'system.permTimeout.auto', noticeId: 'n1' },
+      { type: 'text', text: 'part2' },
     ])
   })
 
@@ -644,7 +915,7 @@ describe('turnToSyncPayload', () => {
         blocks: [{ type: 'system', label: 'system.turnFailed.refusal' }],
       }),
     ]
-    expect(turnToSyncPayload(msgs, 'row-1')[0].blocks).toBe(
+    expect(turnPayload(msgs, 'row-1')[0].blocks).toBe(
       JSON.stringify([{ type: 'text', text: 'a' }]),
     )
   })
@@ -1027,7 +1298,7 @@ describe('markDone 落定读数（后端结算载荷）', () => {
 
   it('同一 turn 的多条 streaming 消息：读数只落到最后一条', () => {
     // 一个 turn 会被 system 通知 / 工具卡切成多条 streaming 消息，它们共同对应
-    // 后端同一行（turnToSyncPayload 也按 turn 合并回写）。结算读数逐条写入会让
+    // 后端同一行（turn 回写也按 turn 合并）。结算读数逐条写入会让
     // 「结束于 … · 工具 … · … tok/s」在多条气泡底部重复（2026-10-18 用户报告）。
     useChatStore.getState().hydrate('s1', [
       streamingMsg({ id: 'a1', text: 'first' }),

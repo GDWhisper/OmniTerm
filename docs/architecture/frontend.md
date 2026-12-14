@@ -363,6 +363,51 @@ top-level key (`ToolCall`, `Plan`, `CurrentModeUpdate`, …). Phase 5
 will tighten the types once fixture captures from a real agent exist,
 and render rich cards instead of the current text-only fallback.
 
+**Agent 输出的图片（2026-12-14）**：`AgentMessageChunk` 的 content 也可以是
+`{type:'image', mimeType, data}`（ACP `ContentBlock::Image`，不是用户附件方向）。
+分类器把它转成 `appendImage`，落到 assistant 的 `image` 块，与用户附件共用
+`ImageBlockView`（缩略图 + 点击原图浮层）。两条额外约定：
+
+- **不能被过程容器收进去**：结论边界取「最后一个 text」与「第一个 image」中更早
+  的一个；否则纯图片回复 / 图片在结论文字之前时会被折叠成一行「已工作」。
+- **落库优先缩略图，且有明确容量边界**：live/replay 帧按 `imageId` 异步回填 canvas
+  缩略图（`makeThumbnailFromBase64`；小并发 `MAX_CONCURRENT_THUMBS` + 条数
+  `MAX_QUEUED_THUMBS` + 字节 `MAX_QUEUED_THUMB_BYTES`；单任务 5s 上限，解码卡死
+  不占槽）。live 每 turn 另限 `MAX_AGENT_IMAGES_PER_TURN` /
+  `MAX_AGENT_IMAGE_BYTES_PER_TURN`（计数在 `turn_state active` / prompt 终态重置；
+  按 turn 而非按消息，防止 mid-turn SYSTEM 拆消息后每条重新获得配额。注意重置点是
+  连接/turn 终态事件，重连时 `turn_state active` 会重置计数，故实为「每连接每 turn」；
+  **replay 图片不经过该 turn 预算**，只受 store 的 per-message 上限约束）。
+  `prompt_done` 先取本 turn 的消息 id 快照并立即 `markDone`，随后**立即**用该快照
+  回写 cooked blocks（`syncCompletedTurn`）——不能为等缩略图而延迟：聚焦补拉会把
+  消息换成 DB 行（`id` 变化），延迟写会让快照整体失配、整次回写被跳过。迟到的
+  缩略图按同一快照补写该行（`completedTurnSyncs`，有界）；补偿写回前若发现快照 id
+  已被替换/消失则**不写**（避免残缺 turn 覆盖整行）。此时该行已由首次回写成 cooked，
+  RAW 收敛不会接管，故补偿是 **best-effort**：>64KB 的无缩略图图片会停留在占位块。
+  重放同理：`replay_end` 先 `commitReplay`，再**立即**按本次 replay 的消息 id 快照
+  做对齐/全量写回；迟到缩略图仍按同一快照补写（不另起全量同步，避免绕开对齐写回）。落库策略（`toPersistedBlocks`）：优先 `thumb`；无缩略图
+  时只允许 ≤`MAX_ASSISTANT_IMAGE_FALLBACK_BYTES`（64KB，与后端 RAW 帧上限同档）的
+  原图兜底；单张 >`MAX_PERSISTED_IMAGE_BYTES`、单条消息图片总量
+  >`MAX_PERSISTED_IMAGE_BYTES_PER_MESSAGE` 或单条消息图片张数/总字节超
+  `MAX_AGENT_IMAGES_PER_MESSAGE` / `MAX_AGENT_IMAGE_BYTES_PER_MESSAGE` 时写
+  `{type:'image', data:'', omitted:true, omittedReason:'size'|'limit'}` 占位块
+  （界面按原因显示不同提示）。**超限的 `limit` 占位块在同一 assistant 消息内合并成
+  一个带 `omittedCount` 的块**（从尾向前查找已有占位并累加，文本/工具块交错也合并），
+  不逐帧追加——帧数由 agent 决定，逐帧占位只是把无界增长从 base64 换成块数量（§P1）。
+  跨消息边界（mid-turn SYSTEM 拆分）每条 assistant 消息至多一个；assistant 消息数
+  由 turn 结构与 `pushSystem` 的未知帧兜底决定（后者未单独限界，属既有问题）。
+  live 期间气泡先显示原图，缩略图异步回填后改用缩略图（`imageSrc` 优先 `thumb`）；
+  点击预览用 `data` 里的原图。
+- **已知边界（需后端补存储才能闭环，2026-12-14 明示）**：后端帧窗口的单帧上限
+  （`MAX_FRAME_BYTES` 64KB）会丢弃绝大多数图片帧，`turn_snapshot` 因此拿不到刷新/
+  重连之前的图片；`joinedMidTurn` 又跳过本 turn 的 cooked 回写。`prompt_error`
+  （agent 崩溃 / 发送失败）帧没有 `row_id`，也不触发 cooked 回写。这两条路径下，
+  大图只剩 live 前端内存里的一份，刷新后不可恢复（帧窗口是崩溃恢复而非存档，与
+  其它被驱逐的结构块同一取舍）。正常在线跑完的 turn 由 `prompt_done` 的立即回写
+  + 迟到缩略图补写接管；但补偿是 best-effort：快照失配、或在缩略图完成前切会话/
+  刷新（`thumbGeneration` 拦截旧任务）时，>64KB 图片会停留在历史占位块。要覆盖这些
+  路径需后端提供有界的独立图片存储（或给 error 帧补 row_id 并只解决 error 路径）。
+
 ### Backend-authoritative persistence & reconnect
 
 消息真相源在后端（见 backend.md turn accumulator）：`text` 与消息存在性由累积器权威落库，前端只 hydrate + 无缝续接。**唯一的例外是 `blocks`**——后端落原始帧，只有前端能 cook 成折叠后的结构化 blocks（体积差两个数量级），所以 turn 结束时前端把 cooked blocks 回写到那一行。
@@ -387,7 +432,7 @@ and render rich cards instead of the current text-only fallback.
 
   | 触发 | 发什么 | 定位键 | 为什么 |
   |---|---|---|---|
-  | `prompt_done`（每 turn） | `turnToSyncPayload` 只发**本 turn 一条** | `frame.row_id`（后端行 id） | 全量重写会随会话增长变成 O(m²) 写放大；本 turn 消息靠 `streaming` 标记界定，故**必须在 `markDone` 之前**调用（它会清掉该标记）。载荷按 store 顺序合并**本 turn 的 streaming assistant blocks + 带 `noticeId` 的 live SYSTEM 消息 blocks**——mid-turn 告知已由后端内联进该行的有序帧窗口，不回写就会在 cooked 覆盖时丢失。**中途加入的 turn 跳过**：收到过 `turn_snapshot`（`joinedMidTurn`）说明本端 blocks 只有帧窗口残片，回写会把早期正文缺失固化进 DB——此时保留后端原始帧行（text 列完整，渲染走前缀恢复） |
+  | `prompt_done`（每 turn） | `turnToSyncPayloadByIds` 只发**本 turn 一条**（`markDone` 前先取 `turnSyncMessageIds` 快照） | `frame.row_id`（后端行 id） | 全量重写会随会话增长变成 O(m²) 写放大。本 turn 消息原先靠 `streaming` 标记界定，但图片缩略图是异步的：现先取消息 id 快照并立即 `markDone`，随后**立即**用该快照重建载荷写回（`syncCompletedTurn`，不等待缩略图——延迟窗口会被聚焦补拉的消息 id 替换击穿）。载荷按 store 顺序合并**本 turn 的 assistant blocks + 带 `noticeId` 的 live SYSTEM 消息 blocks**——mid-turn 告知已由后端内联进该行的有序帧窗口，不回写就会在 cooked 覆盖时丢失。迟到的缩略图按 `completedTurnSyncs`（有界）再同步该行；补偿写回前若快照 id 已失配则跳过（残缺 turn 不得覆盖整行；首次回写已完成，补偿 best-effort）。**中途加入的 turn 跳过**：收到过 `turn_snapshot`（`joinedMidTurn`）说明本端 blocks 只有帧窗口残片，回写会把早期正文缺失固化进 DB——此时保留后端原始帧行（text 列完整，渲染走前缀恢复） |
    | `replay_end`（手动 restore） | `alignReplaySyncPayload` 发**带 id 的对齐载荷** | 位置 + 角色 + 文本**前缀**守卫 | 手动恢复刻意不 suppress（DB 快照可能缺 thought/tool 块，必须让重放覆盖），故 `commitReplay` 必然从空白重建 store、hydrate 行的 dbId 全部丢失 → 全量无 id 载荷会被后端文本匹配判失配而 INSERT 重复 assistant 行（幽灵行家族的手动恢复入口，2026-09-19 计划 P1）。故在 `replay_start`（早于 `commitReplay`、与 `replay_end` 同在 `HYDRATE_GATED_FRAMES` 故 hydrate 必已落定）快照基线，把重放消息按「同角色 + 基线 text 是重放 text 的前缀」认回既有行。**指针只在命中时推进** ⇒ 已配对基线下标严格递增（更晚的重放消息不可能配到更早的行）+ 一行只被消费一次 ⇒ 误 UPDATE 不可能。失配一律降级为无 id（= 今天的文本匹配/INSERT），降级粒度是单条消息；整场扫描另有总量预算 `MAX_ALIGN_COMPARISONS`，超限整场降级为全量无 id 写回并 warn（不弹 UI） |
   | **hydrate 落定**（每会话一次） | `storedRawRowToSyncPayload` 只发 RAW 残留行 | `dbId`（hydrate 行的真行 id） | RAW 残留（turn 结束时前端 WS 不在线，`prompt_done` 未送达）停在原始帧包裹态，体积比 cooked 大两个数量级；hydrate 已把包裹解码成 cooked blocks，带 id 回写 → UPDATE 不 INSERT。streaming 行跳过（后端累积器仍在写，`prompt_done` 正常路径接管）。`rawStored` 标记由 `ChatView.toChatMessages` 在 hydrate 时设置（解码失败/为空的 RAW 行不标记——回写纯文本兜底会覆盖不可识别帧） |
 
@@ -399,7 +444,7 @@ and render rich cards instead of the current text-only fallback.
 三项读数的估算**整体在后端**（`src/acp/turn_accumulator.rs`，口径与回归向量见工作时长计划 E23）：流式期经 WS `turn_stats{work_ms, tool_ms?, tps?}` 帧约 1Hz 推送（`TurnEvent::Started` 后立刻一帧、连接时首个 tick 立即就绪），定稿时随 `prompt_done.duration` 下发并落 `chat_messages`（`duration_ms` / `tool_ms` / `tps`），刷新后由 hydrate 逐消息带回。前端退化为纯显示：
 
 - `utils/turnStats.ts`：推送读数的模块级有界缓存（`MAX_TRACKED_SESSIONS` 插入序淘汰）+ 订阅回调；`ChatMessage.tsx` 的流式读数（元信息行 `LiveWorkElapsed`）订阅后直写 DOM，不进 React state——隐藏标签页不受定时器节流影响（驱动源是 WS 帧而非本地 `setInterval`）。**流式读数只挂最后一条 assistant 消息**：`turn_stats` 是会话级读数，同一 turn 可能被 system 通知 / 工具卡切成多条 streaming 消息，逐条渲染会让同一组「工作中 … · 工具 … · … tok/s」重复出现（2026-10-18 修复）。收纳行流式期只显示计数、不显示实时时长；结算后才显示 `durationMs`。
-- 定稿读数渲染 `message.toolMs` / `message.tps`（三态：`undefined`/`null` = 无读数不渲染，`0` 同样不渲染），挂在**各自的消息**上——历史行显示自己那一轮的值，不再有「只挂最后一条 assistant」的全局门控（那是内存快照按会话存的旧规避手段）。但同一 turn 的多条 streaming 消息共同对应后端同一行（`turnToSyncPayload` 按 turn 合并回写），`markDone` 只把结算读数（`durationMs`/`waitMs`/`toolMs`/`tps`/`finishedAt`）落到**该 turn 的最后一条**，避免定稿后在多条气泡底部重复同一组读数。
+- 定稿读数渲染 `message.toolMs` / `message.tps`（三态：`undefined`/`null` = 无读数不渲染，`0` 同样不渲染），挂在**各自的消息**上——历史行显示自己那一轮的值，不再有「只挂最后一条 assistant」的全局门控（那是内存快照按会话存的旧规避手段）。但同一 turn 的多条 streaming 消息共同对应后端同一行（turn 回写按 id 快照合并），`markDone` 只把结算读数（`durationMs`/`waitMs`/`toolMs`/`tps`/`finishedAt`）落到**该 turn 的最后一条**，避免定稿后在多条气泡底部重复同一组读数。
 - 旧 `utils/turnClock.ts`（本地估算）已随 E23 删除；`useAcpChat` 不再做字符计数 / 工具状态喂表，`chatStore` 不再有起表/停表/冻表接线。
 
 

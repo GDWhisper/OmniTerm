@@ -49,6 +49,10 @@ Prefix each entry with the area it affects:
 
 ## [Unreleased]
 
+### Added
+
+- [frontend] ACP 会话支持渲染 agent 侧输出的图片：`AgentMessageChunk` 的 image content block（截图 / 生成图）此前只被当作文本处理，会落到 `[AgentMessageChunk]` SYSTEM 兜底而不显示；现落为 assistant 图片块，与用户附件共用缩略图 + 点击大图预览。图片不会被过程容器折叠；落库优先缩略图（live/replay 异步生成，`prompt_done` / `replay_end` 立即写回，迟到的缩略图会补写该行），无缩略图时仅保留 ≤64KB 原图兜底，其余按单张/单条消息预算写显式占位块（每条 assistant 消息内超限图片合并为一个带计数的占位块）；单条消息另限 64 张 / 32MiB、每 turn 同额、缩略图队列 64 条 / 32MiB (`frontend/src/hooks/useAcpChat.ts`、`frontend/src/stores/chatStore.ts`、`frontend/src/components/Chat/ChatMessage.tsx`、`frontend/src/utils/imageAttachment.ts`) (2026-12-14 03:15)
+
 ### Changed
 
 - [frontend] 「上次输入」悬浮卡片从消息区顶部居中改为顶部靠右（贴消息列右缘、跨过滚动条槽与用户气泡同侧），并在设置 → 会话（SESSIONS）新增「Show Last Prompt Card」开关（默认开，localStorage 持久化）；关闭后卡片不再渲染 (`frontend/src/components/Chat/ChatView.tsx`、`frontend/src/components/Settings/Settings.tsx`、`frontend/src/stores/appStore.ts`) (2026-12-14 01:30)

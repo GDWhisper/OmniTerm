@@ -111,7 +111,8 @@ export interface SystemBlockDetail {
   async_task_summary?: string
 }
 
-// F03 图片附件：用户消息内联 base64 图片（对应 ACP `ContentBlock::Image`）。
+// 图片块：user 气泡是用户附件（F03）；assistant 气泡是 agent 输出里的
+// `ContentBlock::Image`（如截图/生成图）。两处共用同一渲染与落库口径。
 export interface ImageBlock {
   type: 'image'
   mimeType: string
@@ -119,6 +120,15 @@ export interface ImageBlock {
   data: string
   /** 缩略图（落库/渲染用）；无则渲染原图（旧数据或后端回退存了原图）。 */
   thumb?: ImageThumb
+  /** live 帧的块定位 id（异步回填缩略图用）；落库时丢弃。 */
+  imageId?: string
+  /** 落库超限，只保留占位：历史行显示提示而不是图片，避免原图撑爆分页预算。 */
+  omitted?: boolean
+  /** 占位原因（决定提示文案）：`size` = 落库体积超限；`limit` = 本轮图片数量/总量超限。 */
+  omittedReason?: 'size' | 'limit'
+  /** 被合并进这一个占位块的超限图片数（`limit` 占位用）。超限后**不再逐帧追加块**：
+   *  帧数由 agent 决定，逐帧占位等于把无界增长从图片数据换成块数量（§P1）。 */
+  omittedCount?: number
 }
 
 // 文件附件：用户消息的普通文件（对应 ACP `ContentBlock::Resource` 的 blob 形态）。
@@ -166,6 +176,16 @@ export interface PendingPermission {
  *  并发审批数远小于此值，触发即上游异常，保留已展示的旧项比静默丢新项更安全。 */
 export const MAX_PENDING_PERMISSIONS = 16
 
+/**
+ * 单个 assistant 消息内保留的 agent 图片张数上限。图片张数/总体积由 agent 决定
+ * （performance-and-safety §P1/P4：不能只限单张），超限的图片以显式占位块落地，
+ * 不让一条消息无限持有原图 base64。实践中一轮输出远小于此值。
+ */
+export const MAX_AGENT_IMAGES_PER_MESSAGE = 64
+
+/** 单个 assistant 消息内保留的 agent 图片 base64 总字节上限（ASCII 字符数）。 */
+export const MAX_AGENT_IMAGE_BYTES_PER_MESSAGE = 32 * 1024 * 1024
+
 // --- Replay batching ---
 //
 // 重放（replay）期间后端会把历史记录逐帧以大批量 `session_update` 推回。若前端�?
@@ -177,6 +197,11 @@ export const MAX_PENDING_PERMISSIONS = 16
 export type SessionUpdateAction =
   | { kind: 'appendText'; text: string }
   | { kind: 'appendThought'; text: string }
+  /** agent 输出的图片（ACP `AgentMessageChunk` 的 image content block）。
+   *  `omittedReason:'limit'` = 调用方已判定本轮图片预算超限，仅落占位块。 */
+  | { kind: 'appendImage'; mimeType: string; data: string; imageId?: string; thumb?: ImageThumb; omittedReason?: 'limit' }
+  /** live 图片的缩略图异步回填（只用于落库，按 `imageId` 定位）。 */
+  | { kind: 'attachImageThumb'; imageId: string; thumb: ImageThumb }
   | { kind: 'setMode'; mode: string }
   | { kind: 'upsertTool'; toolCallId: string; title?: string; status?: string; toolKind?: string; content?: string; locations?: string[] }
   | { kind: 'setPlan'; entries: PlanEntry[] }
@@ -899,6 +924,104 @@ const applyActionsToMessages = (
       next = appendProseToMessages(next, 'text', action.text, settled)
     } else if (action.kind === 'appendThought') {
       next = appendProseToMessages(next, 'thought', action.text, settled)
+    } else if (action.kind === 'appendImage') {
+      const last = next[next.length - 1]
+      const attachable = canAttachToTail(last, settled)
+      const target = attachable ? last.blocks : []
+      // 单条消息的张数/总量上限：超限只落占位块（显式告知，不静默丢内容）。
+      let imageCount = 0
+      let imageBytes = 0
+      for (const b of target) {
+        if (b.type !== 'image') continue
+        imageCount += 1
+        imageBytes += b.data.length
+      }
+      const overLimit =
+        action.omittedReason === 'limit' ||
+        imageCount >= MAX_AGENT_IMAGES_PER_MESSAGE ||
+        imageBytes + action.data.length > MAX_AGENT_IMAGE_BYTES_PER_MESSAGE
+      if (!overLimit) {
+        const block: ImageBlock = {
+          type: 'image',
+          mimeType: action.mimeType,
+          data: action.data,
+          ...(action.imageId ? { imageId: action.imageId } : null),
+          ...(action.thumb ? { thumb: action.thumb } : null),
+        }
+        if (attachable) {
+          next[next.length - 1] = { ...last, blocks: [...last.blocks, block] }
+        } else {
+          next.push({
+            id: genId(),
+            role: 'assistant',
+            text: '',
+            blocks: [block],
+            createdAt: Date.now(),
+            streaming: !settled,
+          })
+        }
+      } else {
+        // 超限：合并到消息内**已有**的 limit 占位块，而不是每帧追加一个。图片帧
+        // 数由 agent 决定，逐帧占位只是把无界增长从 base64 换成块数量（P1）。
+        // 不能只看尾部：agent 可以「图片 + 文本/工具」交错输出，夹了其它块后尾部
+        // 不再是占位块，每帧仍会新建占位。故在**整条消息内**从尾向前找。
+        let limitIdx = -1
+        if (attachable) {
+          for (let i = last.blocks.length - 1; i >= 0; i--) {
+            const b = last.blocks[i]
+            if (b.type === 'image' && b.omitted && b.omittedReason === 'limit') {
+              limitIdx = i
+              break
+            }
+          }
+        }
+        if (limitIdx >= 0) {
+          const blocks = [...last.blocks]
+          const prev = blocks[limitIdx] as ImageBlock
+          blocks[limitIdx] = {
+            ...prev,
+            omittedCount: (prev.omittedCount ?? 1) + 1,
+          }
+          next[next.length - 1] = { ...last, blocks }
+        } else {
+          const block: ImageBlock = {
+            type: 'image',
+            mimeType: action.mimeType,
+            data: '',
+            omitted: true,
+            omittedReason: 'limit',
+            omittedCount: 1,
+          }
+          if (attachable) {
+            next[next.length - 1] = { ...last, blocks: [...last.blocks, block] }
+          } else {
+            next.push({
+              id: genId(),
+              role: 'assistant',
+              text: '',
+              blocks: [block],
+              createdAt: Date.now(),
+              streaming: !settled,
+            })
+          }
+        }
+      }
+    } else if (action.kind === 'attachImageThumb') {
+      // 从尾部向前找：图片通常在当前 turn 的 assistant 行里，但缩略图异步完成时
+      // 可能已经过了一次工具卡（同一行仍是尾行）；跨行也接受，找不到就静默
+      // no-op（消息可能已随会话切换被清掉）。
+      for (let i = next.length - 1; i >= 0; i--) {
+        const m = next[i]
+        if (m.role !== 'assistant') continue
+        const idx = m.blocks.findIndex(
+          (b) => b.type === 'image' && b.imageId === action.imageId,
+        )
+        if (idx < 0) continue
+        const blocks = [...m.blocks]
+        blocks[idx] = { ...(blocks[idx] as ImageBlock), thumb: action.thumb }
+        next[i] = { ...m, blocks }
+        break
+      }
     } else if (action.kind === 'upsertTool') {
       // ADR-4: 编辑类工具完成 → 提示 git 面板刷新
       if (action.status === 'completed') {
@@ -1433,7 +1556,7 @@ export const useChatStore = create<ChatStore>((set, getStore) => ({
     set((state) => {
       const current = get(state, sessionId)
       // 同一 turn 可能被 system 通知 / 工具卡切成多条 streaming 消息（它们共同
-      // 对应后端同一行，`turnToSyncPayload` 也是按 turn 合并回写的）。结算读数
+      // 对应后端同一行，turn 回写也是按 turn 合并的）。结算读数
       // 属于整个 turn，只落到最后一条：逐条写入会让同一组「结束于 … · 工具 … ·
       // … tok/s」在多条气泡底部重复显示（2026-10-18 用户报告截图）。
       let lastStreamingIdx = -1
@@ -1808,18 +1931,77 @@ export interface SyncMessagePayload {
  *   local id would match no row and silently drop the write.
  */
 /**
- * 落库形态的 blocks：图片只保留缩略图。
+ * 单张图片的落库预算（base64 字符数，ASCII 故等于字节数）。
  *
  * 原图不进库——历史气泡的显示尺寸只有 240×200，存原图会让分页预算和首屏为一张图
- * 付出上百倍体积。后端落库同样只存缩略图（见 src/ws/acp.rs），这里保证前端回写
- * （hydrate 后的 cooked blocks）不会把原图再塞回去。
+ * 付出上百倍体积。两条来源都优先用缩略图（用户附件在前端生成；agent 图片 live 时
+ * 异步生成后按 `imageId` 回填）。缩略图缺失且原图超过本预算时写**占位块**
+ * （`omitted`），而不是把原图塞进 DB：`GET /messages` 单页预算 2MiB，一张原图就能
+ * 吃满一页。占位是显式的（前端渲染「未保存」提示），不静默丢内容。
  */
-function toPersistedBlocks(blocks: readonly ContentBlock[]): ContentBlock[] {
+export const MAX_PERSISTED_IMAGE_BYTES = 512 * 1024
+
+/**
+ * 单条消息的图片落库总预算。图片数量由 agent 决定（一轮可能输出几十张截图），
+ * 只限单张等于没限；超预算的后缀图片写占位块（不静默丢弃）。
+ */
+export const MAX_PERSISTED_IMAGE_BYTES_PER_MESSAGE = 1024 * 1024
+
+/**
+ * assistant 图片在没有缩略图时的原图兜底上限。只在「原图本来就有界」的场景成立：
+ * 后端 RAW 帧窗口的单帧上限（`MAX_FRAME_BYTES` 64KB）决定 hydrate 解出的历史图片
+ * 不会超过这个量级；live 大图则等缩略图回填，回填失败/超时一律写占位块。
+ * 与单张预算分开命名，避免把「帧上限兜底」误读成「允许存 512KB 原图」。
+ */
+export const MAX_ASSISTANT_IMAGE_FALLBACK_BYTES = 64 * 1024
+
+/**
+ * 落库形态的 blocks：图片只保留缩略图（或超限占位），并丢弃仅 live 使用的定位 id。
+ *
+ * 预算只作用于 **assistant**（agent 输出，体积由对端决定）：user 图片是用户自己选的，
+ * 且历史契约是「缩略图生成失败时回退存原图」（`ImageAttachment.thumb` 缺省语义），
+ * 这里不改写该契约，避免既有原图行在重放回写时被占位符不可逆替换。
+ */
+function toPersistedBlocks(
+  blocks: readonly ContentBlock[],
+  role: ChatMessage['role'],
+): ContentBlock[] {
+  let imageBudget = MAX_PERSISTED_IMAGE_BYTES_PER_MESSAGE
   return blocks.map((b) => {
     if (b.type !== 'image') return b
-    return b.thumb
-      ? { type: 'image', mimeType: b.thumb.mimeType, data: b.thumb.data }
-      : { type: 'image', mimeType: b.mimeType, data: b.data }
+    // 已是占位块：原样保留（丢掉 omitted 会让历史行重新渲染成空 src 的坏图，
+    // 丢掉 reason 会让「数量超限」误显示为「体积超限」）。
+    if (b.omitted) {
+      return {
+        type: 'image',
+        mimeType: b.mimeType,
+        data: '',
+        omitted: true,
+        ...(b.omittedReason ? { omittedReason: b.omittedReason } : null),
+        ...(b.omittedCount ? { omittedCount: b.omittedCount } : null),
+      }
+    }
+    if (role === 'user') {
+      return b.thumb
+        ? { type: 'image', mimeType: b.thumb.mimeType, data: b.thumb.data }
+        : { type: 'image', mimeType: b.mimeType, data: b.data }
+    }
+    // assistant：优先缩略图；无缩略图时只保留 ≤64KB 的原图兜底（RAW 帧窗口上限），
+    // 更大的原图宁可先写占位也不进库——缩略图生成完成后会触发该行重同步，把占位
+    // 换成缩略图（见 useAcpChat 的迟到回填补偿）。
+    const source = b.thumb ?? { data: b.data, mimeType: b.mimeType }
+    if (
+      source.data.length === 0 ||
+      source.data.length > MAX_PERSISTED_IMAGE_BYTES ||
+      source.data.length > imageBudget
+    ) {
+      return { type: 'image', mimeType: b.mimeType, data: '', omitted: true, omittedReason: 'size' }
+    }
+    if (!b.thumb && source.data.length > MAX_ASSISTANT_IMAGE_FALLBACK_BYTES) {
+      return { type: 'image', mimeType: b.mimeType, data: '', omitted: true, omittedReason: 'size' }
+    }
+    imageBudget -= source.data.length
+    return { type: 'image', mimeType: source.mimeType, data: source.data }
   })
 }
 
@@ -1835,7 +2017,7 @@ export function messagesToSyncPayload(
       entry.id = m.dbId
     }
     if (m.blocks.length) {
-      entry.blocks = JSON.stringify(toPersistedBlocks(m.blocks))
+      entry.blocks = JSON.stringify(toPersistedBlocks(m.blocks, m.role))
     }
     payload.push(entry)
   }
@@ -1984,7 +2166,7 @@ export function alignReplaySyncPayload(
     // 谎报 id 只会静默命中零行。
     if (matched && matched.dbId) entry.id = matched.dbId
     if (m.blocks.length) {
-      entry.blocks = JSON.stringify(toPersistedBlocks(m.blocks))
+      entry.blocks = JSON.stringify(toPersistedBlocks(m.blocks, m.role))
     }
     payload.push(entry)
   }
@@ -2008,26 +2190,27 @@ export function alignReplaySyncPayload(
  * - Empty `blocks` → empty payload: nothing to converge, and a blank write would only
  *   destroy the raw frames the backend already stored.
  */
-export function turnToSyncPayload(
-  messages: readonly ChatMessage[],
+/** 本 turn 的起点 = 最后一条 user 消息之后。 */
+function turnStartIndex(messages: readonly ChatMessage[]): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === 'user') return i + 1
+  }
+  return 0
+}
+
+/** turn 行的一部分：assistant 消息，或带 noticeId 的 mid-turn SYSTEM 告知。 */
+function isTurnSyncMessage(m: ChatMessage): boolean {
+  return (
+    m.role === 'assistant' ||
+    (m.role === 'system' && m.blocks.some((b) => b.type === 'system' && b.noticeId))
+  )
+}
+
+/** 把一组属于同一 turn 的消息合并成一条 DB 行载荷（一个 turn 一行）。 */
+function buildTurnSyncPayload(
+  relevant: readonly ChatMessage[],
   rowId: string,
 ): SyncMessagePayload[] {
-  // 本 turn 的起点 = 最后一条 user 消息。turn 内可能被 mid-turn SYSTEM 告知切成
-  // 多条 streaming assistant 消息；告知 live 时是独立 system 消息（reaper 的
-  // system_message 帧创建），必须按 store 里的实际顺序一起并回同一条 DB 行——
-  // 否则 prompt_done 的 cooked 回写会把后端刚内联进帧窗口的告知覆盖掉。
-  let turnStart = 0
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].role === 'user') {
-      turnStart = i + 1
-      break
-    }
-  }
-  const relevant = messages.slice(turnStart).filter(
-    (m) =>
-      (m.role === 'assistant' && m.streaming) ||
-      (m.role === 'system' && m.blocks.some((b) => b.type === 'system' && b.noticeId)),
-  )
   const blocks = relevant.flatMap((m) => m.blocks)
   if (blocks.length === 0) return []
   return [
@@ -2035,9 +2218,44 @@ export function turnToSyncPayload(
       id: rowId,
       role: 'assistant',
       text: relevant.filter((m) => m.role === 'assistant').map((m) => m.text).join(''),
-      blocks: JSON.stringify(blocks),
+      blocks: JSON.stringify(toPersistedBlocks(blocks, 'assistant')),
     },
   ]
+}
+
+/**
+ * 本 turn 参与回写的消息 id 快照（在 `markDone` 之前取）。
+ *
+ * 为什么要它：图片缩略图是异步生成的，`prompt_done` 不能一直阻塞等它（会拖住
+ * markDone / 排队续发 / 通知）。改为先标记完成，再用这份 id 快照在稍后重建
+ * 载荷——此时 `streaming` 已被清掉，不能再用它识别本 turn。
+ */
+export function turnSyncMessageIds(messages: readonly ChatMessage[]): string[] {
+  return messages
+    .slice(turnStartIndex(messages))
+    .filter(
+      (m) =>
+        (m.role === 'assistant' && m.streaming) ||
+        (m.role === 'system' && m.blocks.some((b) => b.type === 'system' && b.noticeId)),
+    )
+    .map((m) => m.id)
+}
+
+/**
+ * 按 id 快照重建 turn 回写载荷（供 `prompt_done` 的延迟同步 / 迟到缩略图补偿）。
+ *
+ * 识别本 turn 的依据是调用方给的 id 集合，而不是 `streaming` 标记——`markDone`
+ * 已清掉标记后仍可安全重建；调用方须保证快照完整命中（缺一条就不写，避免残缺行）。
+ */
+export function turnToSyncPayloadByIds(
+  messages: readonly ChatMessage[],
+  rowId: string,
+  ids: ReadonlySet<string>,
+): SyncMessagePayload[] {
+  return buildTurnSyncPayload(
+    messages.filter((m) => ids.has(m.id) && isTurnSyncMessage(m)),
+    rowId,
+  )
 }
 
 /**
@@ -2049,9 +2267,9 @@ export function turnToSyncPayload(
  *
  * Skipped cases:
  * - streaming rows — the backend accumulator is still writing raw frames for the
- *   in-progress turn; `prompt_done`'s `turnToSyncPayload` covers them once it ends.
+ *   in-progress turn; `prompt_done`'s turn write-back covers them once it ends.
  * - empty cooked `blocks` — a blank write would only destroy the raw frames (same
- *   rule as `turnToSyncPayload`).
+ *   rule as the turn write-back).
  */
 export function storedRawRowToSyncPayload(m: ChatMessage): SyncMessagePayload | null {
   if (!m.rawStored || !m.dbId) return null
@@ -2061,6 +2279,6 @@ export function storedRawRowToSyncPayload(m: ChatMessage): SyncMessagePayload | 
     id: m.dbId,
     role: m.role,
     text: m.text,
-    blocks: JSON.stringify(toPersistedBlocks(m.blocks)),
+    blocks: JSON.stringify(toPersistedBlocks(m.blocks, m.role)),
   }
 }

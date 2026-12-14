@@ -160,6 +160,15 @@ function renderImages(
   const parts: string[] = []
   images.forEach((block, i) => {
     const index = i + 1
+    // 落库时超预算的图片只有占位块（没有 data）：导出侧必须沿用「未导出」标记，
+    // 不能拼出 `data:image/...;base64,` 这种空图。`omit` 档仍然整段不渲染
+    // （单条复制的既有语义：图片一律不进剪贴板）。
+    const source = block.thumb ?? { data: block.data, mimeType: block.mimeType }
+    if (block.omitted || source.data.length === 0) {
+      if (decide(index, 0) === 'omit') return
+      parts.push(`> ${markers.imageOmitted(index)}`)
+      return
+    }
     const md = inlineImage(index, block, markers)
     // 解析器拿到的是「内联渲染」的字节数——它据此判断装不装得下；
     // 决策为 placeholder 时实际占用的是占位符的字节数（由调用方自行核算）。

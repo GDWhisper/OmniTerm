@@ -31,9 +31,32 @@ export interface ImageThumb {
 const THUMB_MAX_DIMENSION = 480
 const THUMB_JPEG_QUALITY = 0.7
 
-/** 只判断「是不是图片」，不判断 agent 会不会接受——那是 agent 自己的事。 */
+/**
+ * 为 agent 侧内联图片生成缩略图时的输入上限（base64 字符数）。
+ *
+ * 图片内容由 agent 决定（AGENTS §8 / performance-and-safety §P4）：几十 MB 的
+ * 单帧在传输层是允许的，但再为它 fork 一份 `fetch(data:)` → Blob → ImageBitmap
+ * 只会把峰值内存翻倍。超过上限直接放弃缩略图，让落库侧按超限策略写占位符——
+ * live 渲染不受影响（那份原图已经在消息里）。
+ */
+export const MAX_THUMBNAIL_SOURCE_BYTES = 8 * 1024 * 1024
+
+/** `type/subtype` 形式的 MIME（大小写不敏感；可带 `; param`，按 RFC 忽略参数）。
+ *  子类型取 RFC 6838 restricted-name 的安全子集：排除 `#`（会被 `data:` URI 当作
+ *  fragment 起始，截断 MIME 与 base64）以及 `;`/`,`/空白/`%`，其余少见但合法的
+ *  字符保留，不把实现差异挡掉。 */
+const IMAGE_MIME_TOKEN = /^image\/[a-z0-9][a-z0-9!$&^_.+-]*$/i
+
+/** 只判断「是不是图片」，不判断 agent 会不会接受——那是 agent 自己的事。
+ *  同时用于 agent 图片的 ContentBlock 解析：该值会被拼进 `data:` URI，故走
+ *  白名单 token 而不是宽泛的 `startsWith('image/')`（S1）。 */
 export function isImageMime(mime: string): boolean {
-  return mime.startsWith('image/')
+  return IMAGE_MIME_TOKEN.test(mime.split(';', 1)[0].trim())
+}
+
+/** 图片附件的本地唯一 id（用户附件与 agent live/replay 图片共用）。 */
+export function newImageId(): string {
+  return `img-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 }
 
 export type ImageProcessError = 'not_image' | 'read_failed'
@@ -85,6 +108,13 @@ function drawToJpeg(source: ImageBitmap, maxDimension: number, quality: number):
   return canvas.toDataURL('image/jpeg', quality)
 }
 
+/** 已解码位图 → JPEG 缩略图（落库与历史渲染共用的唯一编码口径）。 */
+function thumbnailFromBitmap(bitmap: ImageBitmap): ImageThumb | null {
+  const dataUrl = drawToJpeg(bitmap, THUMB_MAX_DIMENSION, THUMB_JPEG_QUALITY)
+  const parsed = dataUrl ? dataUrlToAttachment(dataUrl, '') : null
+  return parsed ? { data: parsed.data, mimeType: parsed.mimeType } : null
+}
+
 /**
  * 生成缩略图（仅用于落库与历史渲染）。失败返回 null——缩略图是优化，不是发送的前置条件。
  *
@@ -94,10 +124,40 @@ async function makeThumbnail(file: File): Promise<ImageThumb | null> {
   let bitmap: ImageBitmap | undefined
   try {
     bitmap = await createImageBitmap(file)
-    const dataUrl = drawToJpeg(bitmap, THUMB_MAX_DIMENSION, THUMB_JPEG_QUALITY)
-    const parsed = dataUrl ? dataUrlToAttachment(dataUrl, '') : null
-    return parsed ? { data: parsed.data, mimeType: parsed.mimeType } : null
+    return thumbnailFromBitmap(bitmap)
   } catch {
+    return null
+  } finally {
+    bitmap?.close()
+  }
+}
+
+/**
+ * 为 **agent 侧**内联图片（ACP `ContentBlock::Image`）生成落库缩略图。
+ *
+ * 与用户附件用同一套缩略图口径：live 气泡优先缩略图、点击预览原图，落库只存
+ * 缩略图（历史气泡 240×200 的显示尺寸不值得为原图付出百倍体积）。失败/超限
+ * 返回 null——缩略图是持久化优化，不是实时渲染的前置条件。
+ *
+ * 输入 `data` 是 base64（不含 data URI 前缀），与 `ImageBlock.data` 同形态。
+ */
+export async function makeThumbnailFromBase64(
+  data: string,
+  mimeType: string,
+): Promise<ImageThumb | null> {
+  // base64 是 ASCII，字符数即字节数；先按大小闸门挡掉明显不值得解码的输入。
+  if (data.length === 0 || data.length > MAX_THUMBNAIL_SOURCE_BYTES) return null
+  let bitmap: ImageBitmap | undefined
+  try {
+    const res = await fetch(`data:${mimeType};base64,${data}`)
+    const blob = await res.blob()
+    bitmap = await createImageBitmap(blob)
+    return thumbnailFromBitmap(bitmap)
+  } catch (err) {
+    // 缩略图是可选的持久化优化；失败时保留可诊断证据（不弹 UI）。
+    if (import.meta.env.DEV) {
+      console.debug('[image] thumbnail generation failed', mimeType, data.length, err)
+    }
     return null
   } finally {
     bitmap?.close()
@@ -112,7 +172,7 @@ export async function processImageFile(file: File): Promise<ImageAttachment> {
   if (!isImageMime(file.type)) {
     throw new ImageAttachmentError('not_image')
   }
-  const id = `img-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  const id = newImageId()
 
   const dataUrl = await readAsDataUrl(file).catch(() => null)
   const attachment = dataUrl ? dataUrlToAttachment(dataUrl, id) : null

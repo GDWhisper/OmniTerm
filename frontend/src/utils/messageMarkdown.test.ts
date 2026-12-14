@@ -135,6 +135,24 @@ describe('messageToMarkdown 图片渲染', () => {
     expect(seen[0][1]).toBe(expected)
   })
 
+  it('落库超限的占位图片在 inline 模式下导出为占位符，不生成空 data URI', () => {
+    const md = messageToMarkdown(
+      msg('assistant', [image({ data: '', omitted: true })]),
+      { now: NOW, images: 'inline' },
+    )
+    expect(md).toContain('> [图片 1：未导出（超出体积上限）]')
+    expect(md).not.toContain('data:image')
+  })
+
+  it('omit 模式对占位图片同样不输出（单条复制语义不变）', () => {
+    const md = messageToMarkdown(
+      msg('assistant', [image({ data: '', omitted: true })]),
+      { now: NOW },
+    )
+    expect(md).not.toContain('未导出')
+    expect(md).not.toContain('data:image')
+  })
+
   it('多张图片按序编号', () => {
     const md = messageToMarkdown(msg('user', [image(), image()]), { now: NOW, images: 'inline' })
     expect(md).toContain('![图片 1]')
