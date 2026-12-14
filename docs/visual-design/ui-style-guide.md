@@ -1067,17 +1067,20 @@ All pixel animations use `steps()` for discrete 8-bit feel. Modals and standard 
 ### 滚动条（OverlayScroll 原生主题化）
 
 所有纵向滚动区域统一用 `<OverlayScroll>` 组件：保留**原生滚动条**并做主题化
-（窄、pixel 直角、可拖动）。gutter 在首次渲染即预留 6px，thumb/track 平时透明、
-**鼠标 hover / focus 进容器才显现**，因此显隐不会挤压或 reflow 其他内容。视觉 token：
+（窄、pixel 直角、可拖动）。gutter 在首次渲染即预留 6px，thumb 平时透明、
+**鼠标 hover / focus 进容器才显现**，因此显隐不会挤压或 reflow 其他内容；滚动槽
+（track）**始终透明**，不铺底色。不适用 OverlayScroll 的原生滚动容器（FileManager
+表格横向滚动、CodeMirror 编辑器）共用 `index.css`「常显主题化滚动条」规则，
+8px 常显、同样只显示 thumb。视觉 token：
 
 | 元素 | 值 |
 |------|-----|
-| 拇指宽度 | 6px |
-| 拇指圆角 | OverlayScroll：`0`（pixel 直角）；FileEditor 走原生滚动条，2px |
+| 拇指宽度 | OverlayScroll 6px；常显原生滚动条 8px（声明值，与 `fileTableLayout.ts` 的 `FM_SCROLLBAR_W` 同步；Chromium `scrollbar-width: thin` 实际槽宽可能略宽） |
+| 拇指圆角 | `0`（pixel 直角，两类滚动条一致） |
 | 拇指颜色 | `var(--scrollbar-thumb)` |
-| 拇指 hover | `var(--scrollbar-thumb-hover)` |
-| 轨道颜色 | `var(--scrollbar-track)` |
-| 显隐 | 平时透明，hover/focus-within 才上色（原生能力，可拖动，零跳动） |
+| 拇指 hover | OverlayScroll `var(--scrollbar-thumb-hover)`；常显原生滚动条 `var(--accent)` |
+| 轨道颜色 | **透明**（始终不铺底色） |
+| 显隐 | OverlayScroll 平时透明，hover/focus-within 才上色；文件表格 / 编辑器常显 thumb（原生能力，可拖动，零跳动） |
 
 Popup 自身 `overflow: hidden`，滚动交给内层 `.overlay-scroll-content`。
 代码约定（填满型 vs shrink-to-fit 菜单、横向滚动例外）见
@@ -1145,7 +1148,7 @@ Before adding any new UI element, verify:
 - [ ] **背景色遵守 §1.2 「禁止纯白」规则** — R > G > B 且 R-B ≥ 25，明显黄调羊皮纸
 - [ ] **不可按的状态指示器遵守 §4.1 Status Badge 规范** — 深棕黑底 + 亮色文字，**无 border / 无 box-shadow**（避免看起来像 button）
 - [ ] Hard shadow uses `2px 2px 0` for pressable buttons (`.pixel-press`; not `4px` blur, not glow). Larger offsets (3–4px) are reserved for floating panels/cards
-- [ ] `border-radius: 0` everywhere (modals: `2px` max)；禁止 `rounded-md/lg/xl` / 非零 inline 半径（例外：浮层外壳 2px、状态圆点 `50%`、FileEditor 原生滚动条拇指 2px）
+- [ ] `border-radius: 0` everywhere (modals: `2px` max)；禁止 `rounded-md/lg/xl` / 非零 inline 半径（例外：浮层外壳 2px、状态圆点 `50%`）
 - [ ] 任何 `outline: none` 必须有 `:focus-visible` 替代回执（既有实现：`.session-kind-option` 的 2px `--accent-text` 外框；输入框可用 `focus:ring-*`）
 - [ ] 聊天气泡复用 `.chat-bubble`（§7.8）——圆角只来自 class，不在组件里 inline；气泡内 markdown 代码块/行内代码同样 radius 0，勿引入半径 props
 - [ ] Modal/弹窗标题一律 `.panel-title-bar` 木条（`Modal.tsx` 已内建），遮罩一律 `var(--modal-backdrop)`（§6.2），禁止 `backdrop-blur`

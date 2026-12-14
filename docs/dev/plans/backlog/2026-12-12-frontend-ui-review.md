@@ -102,7 +102,8 @@
 
 - **类名**：26 处 `rounded` / `rounded-md` / `rounded-lg` 改为 `rounded-none`（RightPanel、OpenTerminalDialog/ConfirmDialog、ArchivedSessionsSection、DuplicateProjectsDialog、DeleteWorktreeDialog、Sidebar、RepairPathDialog、CreateProjectModal、ExternalSessionsSection、AgentSettings）。
 - **inline 半径**（十余处，按文件重列）：CreateSessionModal 4→0、MobileNav 20/8→0、AgentSettings 6→0、Terminal 重连按钮 6→0、MobileKeyBar 5→0、RepairPathDialog 5/4→0、CreateProjectModal 5/4→0、UpdateBadge 行内代码 2→0、AgentHistory 输入框 / 徽标 2→0、ExternalSessions 徽标 4→0、GitDrawer 关闭按钮 5→0。
-- **保留的例外**：浮层外壳 2px（`Modal` / `SettingsPopup` / `AgentHistoryPopup` / `ChatAttachDrawer` / `UpdateBadge` 弹层 / `TmuxCheatsheetPopup`）、FileEditor 滚动条拇指 2px、状态圆点 `50%`（`Settings` / `ExternalSessionsSection` 的活动点）。
+- **保留的例外**：浮层外壳 2px（`Modal` / `SettingsPopup` / `AgentHistoryPopup` / `ChatAttachDrawer` / `UpdateBadge` 弹层 / `TmuxCheatsheetPopup`）、状态圆点 `50%`（`Settings` / `ExternalSessionsSection` 的活动点）。
+  - 勘误（2026-12-14）：FileEditor 滚动条拇指圆角已随滚动条统一规则改为 `0`，原「2px」例外作废。
 - **focus-visible**：`CreateSessionModal` 的类型 / 引擎选项原有 inline `outline: none`，键盘用户无焦点回执；改为 `.session-kind-option` 类 + `:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px }`（审核后由 `--accent` 改 `--accent-text`：前者在羊皮纸上仅 1.92:1）。
 
 ### U09 GIT 工具栏按钮语言

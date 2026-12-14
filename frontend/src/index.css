@@ -193,7 +193,6 @@
   --pixel-shadow-light: #8B7755;
   --scrollbar-thumb: #8B7755;
   --scrollbar-thumb-hover: #6B5A3E;
-  --scrollbar-track: #EBE0C4;
   --modal-backdrop: rgba(58, 46, 31, 0.45);
   color-scheme: light;
 }
@@ -236,7 +235,6 @@
   /* scrollbar */
   --scrollbar-thumb: #484F58;
   --scrollbar-thumb-hover: #58A6FF;
-  --scrollbar-track: #12141A;
   --modal-backdrop: rgba(9, 10, 13, 0.6);
   color-scheme: dark;
 }
@@ -800,25 +798,33 @@ body.fm-dragging * {
   flex-direction: column;
 }
 
-/* 内层滚动容器（真正滚动的元素；.fm-table-wrap 自身 overflow: hidden）。
-   主题化滚动条 8px 常显——自适应列宽算式按同值扣预算
-   （fileTableLayout.ts 的 FM_SCROLLBAR_W），改宽度须两处同步。 */
-.fm-table-scroll {
-  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+/* ── 常显主题化滚动条（不适用 <OverlayScroll> 的原生滚动容器）──
+   文件表格需要横向滚动（.fm-table-scroll 是真实滚动元素，外层 .fm-table-wrap
+   自身 overflow: hidden）、CodeMirror 自带 scroller，两者都不能套 OverlayScroll，
+   共用这一组规则。与 .overlay-scroll-content 的区别是常显（不等 hover）且
+   8px 宽；槽底与 OverlayScroll 一致保持透明，只显示 thumb。改宽度须同步
+   fileTableLayout.ts 的 FM_SCROLLBAR_W。 */
+.fm-table-scroll,
+.omni-code-editor .cm-scroller {
+  scrollbar-color: var(--scrollbar-thumb) transparent;
   scrollbar-width: thin;
 }
-.fm-table-scroll::-webkit-scrollbar {
+.fm-table-scroll::-webkit-scrollbar,
+.omni-code-editor .cm-scroller::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
-.fm-table-scroll::-webkit-scrollbar-track {
-  background: var(--scrollbar-track);
+.fm-table-scroll::-webkit-scrollbar-track,
+.omni-code-editor .cm-scroller::-webkit-scrollbar-track {
+  background: transparent;
 }
-.fm-table-scroll::-webkit-scrollbar-thumb {
+.fm-table-scroll::-webkit-scrollbar-thumb,
+.omni-code-editor .cm-scroller::-webkit-scrollbar-thumb {
   background: var(--scrollbar-thumb);
   border-radius: 0;
 }
-.fm-table-scroll::-webkit-scrollbar-thumb:hover {
+.fm-table-scroll::-webkit-scrollbar-thumb:hover,
+.omni-code-editor .cm-scroller::-webkit-scrollbar-thumb:hover {
   background: var(--accent);
 }
 

@@ -28,7 +28,9 @@
     内容少时自适应高度、超出 maxHeight 才滚动（详见组件 docstring）
 - **唯一例外**：需要**横向**滚动的容器（如 FileManager 表格的真实滚动元素
   `.fm-table-scroll`，外层 `.fm-table-wrap` 是 `overflow: hidden` 不滚动）
-  ——OverlayScroll 只支持纵向，这类保留主题化原生滚动条
+  ——OverlayScroll 只支持纵向，这类保留主题化原生滚动条；其视觉由 `index.css`
+  「常显主题化滚动条」一组共用规则统一（8px 常显、槽底透明；CodeMirror 的
+  `.omni-code-editor .cm-scroller` 也在这组选择器里，勿在组件内另写一份）
 - **原生表单元素（textarea 等）**：无法被 `<OverlayScroll>` 的 div 包裹，直接在
   元素上挂 `.overlay-scroll-content` 类即可获得同一主题化滚动条
   （窄、pixel 直角、hover/focus 才显现），禁止裸用浏览器默认滚动条
