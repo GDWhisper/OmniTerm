@@ -393,6 +393,14 @@ X18① 管「**归档**会话数有界」（超限 → 归档区也要截断/清
 
 **翻盘条件**：若实测出现单条 live 帧即数十 MB（当前确证的是 codebuddy 4.5KB/帧量级的重复 `rawInput`），正确修法是在后端 live 转发侧加帧帽（与 `MAX_FRAME_BYTES` 同源），而非在前端缓冲里裁——届时本勘误对应的「峰值 = 一条」取舍随之取消。
 
+> **勘误（2026-12-14）— A 回写门控改为按快照 `complete` 决定**
+>
+> **触发**：ACP agent 输出图片补后端支持时，帧窗口单帧上限（`MAX_FRAME_BYTES` 64KB）会丢弃大图帧，刷新/重连后的 `turn_snapshot` 拿不到之前的图片；`prompt_error` 也不带 `row_id`、不触发 cooked 回写。
+>
+> **修复**：① 后端累积器新增有界图片侧存（`MAX_TURN_IMAGES=64` / `MAX_TURN_IMAGE_BYTES=32MiB` data 字节 + 单帧包装余量 64KiB，见 backend.md），`turn_snapshot.blocks` 按 seq 合并侧存图片（不进防抖落库）；② `turn_snapshot` 增 `complete`：只有非图片结构帧被超限丢弃/驱逐时才为 false，前端改为 `complete !== true` 才置 `joinedMidTurn` 跳过回写——完整快照可正常 cooked 回写，图片缩略图随后补写；③ `prompt_error` 增 `row_id`（send 失败与崩溃看护），前端错误路径共用 `syncCompletedTurnOnTerminal` 立即回写，并对两路并发产生的先后两条错误（后者可能缺 row_id）缓存消息 id 以补回写。A 门控的**原意（残缺快照不得覆盖整轮）保留**，只是不再把「收到快照」等同于「残缺」。
+>
+> **仍保留的边界**：`complete=false` 的残缺 turn 仍跳过回写；图片侧存仅在活跃 turn 内存中，turn 在无前端连接时结束时 DB 原始行仍不含超 64KB 原图（见 frontend.md「剩余已知边界」）。
+
 ## 文档闭环
 
 | 文档 | 更新触发 |

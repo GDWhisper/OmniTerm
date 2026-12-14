@@ -144,14 +144,20 @@ async function makeThumbnail(file: File): Promise<ImageThumb | null> {
 export async function makeThumbnailFromBase64(
   data: string,
   mimeType: string,
+  signal?: AbortSignal,
 ): Promise<ImageThumb | null> {
   // base64 是 ASCII，字符数即字节数；先按大小闸门挡掉明显不值得解码的输入。
-  if (data.length === 0 || data.length > MAX_THUMBNAIL_SOURCE_BYTES) return null
+  if (signal?.aborted || data.length === 0 || data.length > MAX_THUMBNAIL_SOURCE_BYTES) return null
   let bitmap: ImageBitmap | undefined
   try {
-    const res = await fetch(`data:${mimeType};base64,${data}`)
+    const res = await fetch(`data:${mimeType};base64,${data}`, signal ? { signal } : undefined)
+    if (signal?.aborted) return null
     const blob = await res.blob()
+    if (signal?.aborted) return null
     bitmap = await createImageBitmap(blob)
+    // createImageBitmap 不接收 AbortSignal；超时后到手的位图直接丢弃，不再做
+    // canvas 绘制/编码（5s 超时至少能取消 fetch 与耗时的缩略图编码）。
+    if (signal?.aborted) return null
     return thumbnailFromBitmap(bitmap)
   } catch (err) {
     // 缩略图是可选的持久化优化；失败时保留可诊断证据（不弹 UI）。

@@ -204,7 +204,14 @@ enum AcpServerMessage<'a> {
         abnormal: bool,
     },
     #[serde(rename = "prompt_error")]
-    PromptError { message: &'a str },
+    PromptError {
+        message: &'a str,
+        /// 刚定稿 turn 的 DB 行 id（`None` = 未折叠可见帧/无行可写，字段省略）。
+        /// 前端据此在错误路径也立即回写 cooked blocks（含图片缩略图），刷新后
+        /// 不丢 live 内存里的图片；与 `prompt_done.row_id` 同源同义。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        row_id: Option<&'a str>,
+    },
     /// 后端主动产生的系统通知（如权限超时回收告知）：在聊天流里以 system
     /// 消息显示，与 agent 崩溃（`prompt_error`）语义区分。`detail` 为可选
     /// 结构化详情（权限超时行动说明"错过了什么"，见 `SystemNotice`）。
@@ -261,10 +268,22 @@ enum AcpServerMessage<'a> {
     #[serde(rename = "turn_state")]
     TurnState { active: bool },
     /// 连接时下发进行中 turn 的快照，供重连客户端无缝续接（仅 active 且已折叠过帧时）。
-    /// `blocks` 是 `{"v":1,"frames":[...]}` 原始帧包裹；`seq` 为已折叠进该行的最高水位，
-    /// 后续 live 帧 seq 大于它才应用（见 useAcpChat 对账）。
+    /// `blocks` 是 `{"v":1,"frames":[...]}` 原始帧包裹（含图片侧存合并回来的大图帧）；
+    /// `seq` 为已折叠进该行的最高水位，后续 live 帧 seq 大于它才应用（见 useAcpChat
+    /// 对账）。`complete` 为 true 表示快照覆盖整轮结构（无结构帧被驱逐/丢弃），前端
+    /// 可以正常做 cooked 回写；false/缺省则只持有残片，须跳过回写。
     #[serde(rename = "turn_snapshot")]
-    TurnSnapshot { row_id: String, text: String, blocks: String, seq: u64 },
+    TurnSnapshot {
+        row_id: String,
+        text: String,
+        blocks: String,
+        seq: u64,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        complete: bool,
+        /// 被后端图片预算拒收的图片张数（0 省略）；前端据此恢复合并 limit 占位块。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        omitted_images: Option<usize>,
+    },
     /// 进行中 turn 的实时读数（工作 / 工具耗时 / 估算速度），后端结算、前端只显示。
     /// turn 激活期间按秒推送（`TurnEvent::Started` 后立刻推一帧，连接时若 turn
     /// 活跃也由首个 tick 立即推）；`tool_ms` = 0 或字段缺省在前端同样不渲染。
@@ -404,9 +423,12 @@ async fn spawn_turn_event_task(
                         })
                         .unwrap_or_default()
                     }
-                    Ok(TurnEvent::Error { message }) => {
-                        serde_json::to_string(&AcpServerMessage::PromptError { message: &message })
-                            .unwrap_or_default()
+                    Ok(TurnEvent::Error { message, row_id }) => {
+                        serde_json::to_string(&AcpServerMessage::PromptError {
+                            message: &message,
+                            row_id: row_id.as_deref(),
+                        })
+                        .unwrap_or_default()
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
@@ -434,17 +456,19 @@ async fn spawn_turn_event_task(
 /// 使用户能看到崩溃原因而非仅连接断开。
 async fn spawn_crash_task(
     session_id: &str,
-    mut rx: tokio::sync::broadcast::Receiver<String>,
+    mut rx: tokio::sync::broadcast::Receiver<client::CrashEvent>,
     notify_tx: tokio::sync::mpsc::Sender<Message>,
 ) {
     let session_id = session_id.to_string();
     tokio::spawn(async move {
         loop {
             match rx.recv().await {
-                Ok(reason) => {
-                    let msg =
-                        serde_json::to_string(&AcpServerMessage::PromptError { message: &reason })
-                            .unwrap_or_default();
+                Ok(event) => {
+                    let msg = serde_json::to_string(&AcpServerMessage::PromptError {
+                        message: &event.message,
+                        row_id: event.row_id.as_deref(),
+                    })
+                    .unwrap_or_default();
                     if notify_tx.send(Message::Text(msg.into())).await.is_err() {
                         break;
                     }
@@ -944,7 +968,9 @@ async fn dispatch_prompt(
             } else {
                 "会话进程已释放，请重新发送以自动恢复连接".to_string()
             };
-            c.notify_turn_event(TurnEvent::Error { message });
+            // 错误同样带本 turn 行 id：前端据此回写 live 内存里的 cooked blocks
+            // （图片缩略图/占位），刷新后不丢图。定稿后 row_id 仍可读（同 Done）。
+            c.notify_turn_event(TurnEvent::Error { message, row_id: c.turn_row_id() });
         }
     }
 }
@@ -1164,12 +1190,14 @@ async fn handle_acp_ws(socket: WebSocket, session_id: String, state: AppState) {
             let turn_event_rx = c.turn_event_subscribe();
             // 快照与 turn 帧必须先经 notify_tx 入队，再 spawn_notify_task 转发 live 帧；
             // notify_tx 为 FIFO 单消费者，故快照帧保证先于任何 live 帧到达前端。
-            let snap = c.turn_snapshot();
+            // 先用轻量 active 查询跳过空闲会话的完整快照构造（无需序列化 text/帧窗）。
+            let snap = c.is_turn_active().then(|| c.turn_snapshot());
+            let active = snap.as_ref().is_some_and(|s| s.active);
             let ts_msg =
-                serde_json::to_string(&AcpServerMessage::TurnState { active: snap.active })
-                    .unwrap_or_default();
+                serde_json::to_string(&AcpServerMessage::TurnState { active }).unwrap_or_default();
             let _ = notify_tx.send(Message::Text(ts_msg.into())).await;
-            if snap.active
+            if let Some(snap) = snap
+                && snap.active
                 && let Some(row_id) = snap.row_id
             {
                 let snap_msg = serde_json::to_string(&AcpServerMessage::TurnSnapshot {
@@ -1177,6 +1205,8 @@ async fn handle_acp_ws(socket: WebSocket, session_id: String, state: AppState) {
                     text: snap.text,
                     blocks: snap.blocks,
                     seq: snap.seq,
+                    complete: snap.complete,
+                    omitted_images: (snap.omitted_images > 0).then_some(snap.omitted_images),
                 })
                 .unwrap_or_default();
                 let _ = notify_tx.send(Message::Text(snap_msg.into())).await;
@@ -1375,6 +1405,7 @@ async fn handle_acp_ws(socket: WebSocket, session_id: String, state: AppState) {
                                 if !images.is_empty() && !live.supports_image() {
                                     let msg = serde_json::to_string(&AcpServerMessage::PromptError {
                                         message: "agent does not support image input",
+                                        row_id: None,
                                     }).unwrap_or_default();
                                     let _ = ws_tx.send(Message::Text(msg.into())).await;
                                     continue;
@@ -1385,6 +1416,7 @@ async fn handle_acp_ws(socket: WebSocket, session_id: String, state: AppState) {
                                 if !files.is_empty() && !live.supports_embedded_context() {
                                     let msg = serde_json::to_string(&AcpServerMessage::PromptError {
                                         message: "agent does not support file attachments (embedded context)",
+                                        row_id: None,
                                     }).unwrap_or_default();
                                     let _ = ws_tx.send(Message::Text(msg.into())).await;
                                     continue;
@@ -1693,6 +1725,50 @@ mod tests {
             json,
             r#"{"type":"prompt_done","stop_reason":"end_turn","duration":{"work_ms":10,"wait_ms":0,"finished_at":"2026-10-16T08:00:00+00:00"}}"#
         );
+    }
+
+    #[test]
+    fn prompt_error_carries_optional_row_id() {
+        let with_row = serde_json::to_string(&AcpServerMessage::PromptError {
+            message: "boom",
+            row_id: Some("row-err"),
+        })
+        .unwrap();
+        assert_eq!(with_row, r#"{"type":"prompt_error","message":"boom","row_id":"row-err"}"#);
+
+        let without_row =
+            serde_json::to_string(&AcpServerMessage::PromptError { message: "boom", row_id: None })
+                .unwrap();
+        assert_eq!(without_row, r#"{"type":"prompt_error","message":"boom"}"#);
+    }
+
+    #[test]
+    fn turn_snapshot_omits_complete_when_false_and_serializes_true() {
+        let complete = serde_json::to_string(&AcpServerMessage::TurnSnapshot {
+            row_id: "row-1".into(),
+            text: "hi".into(),
+            blocks: "{\"v\":1,\"frames\":[]}".into(),
+            seq: 7,
+            complete: true,
+            omitted_images: Some(2),
+        })
+        .unwrap();
+        assert_eq!(
+            complete,
+            r#"{"type":"turn_snapshot","row_id":"row-1","text":"hi","blocks":"{\"v\":1,\"frames\":[]}","seq":7,"complete":true,"omitted_images":2}"#
+        );
+
+        let incomplete = serde_json::to_string(&AcpServerMessage::TurnSnapshot {
+            row_id: "row-1".into(),
+            text: "hi".into(),
+            blocks: "{\"v\":1,\"frames\":[]}".into(),
+            seq: 7,
+            complete: false,
+            omitted_images: None,
+        })
+        .unwrap();
+        assert!(!incomplete.contains("complete"), "false 省略以保持旧前端兼容: {incomplete}");
+        assert!(!incomplete.contains("omitted_images"), "0 省略: {incomplete}");
     }
 
     // ── AcpClientMessage::Prompt 反序列化（§8 向后兼容） ──────────────
@@ -2111,13 +2187,27 @@ while IFS= read -r line; do
         # 这样才能测到「真有一次 agent 回复且它被定稿落库」，而不是只测一个空
         # turn 的收尾。
         printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"dispatch-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"正文一句话"}}}}\n'
+      elif [ "@PUSH@" = "prose_error" ]; then
+        # 先推一条可见正文（开行）再回 JSON-RPC 错误：覆盖 dispatch_prompt 的
+        # Err 分支携带 row_id 的路径。等测试写 ack 文件确认通知已被宿主折叠后
+        # 才回错误（确定性同步，不靠 sleep）；上限 100×0.05s 防测试失败时挂死。
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"dispatch-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"部分正文"}}}}\n'
+        n=0
+        while [ ! -f "$FAKE_ACK_FILE" ] && [ "$n" -lt 100 ]; do
+          n=$((n + 1))
+          sleep 0.05
+        done
       elif [ "@PUSH@" = "bookkeeping" ]; then
         printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"dispatch-session","update":{"sessionUpdate":"session_info_update","_meta":{"piAcp":{"queueDepth":0,"running":true}}}}}\n'
         printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"dispatch-session","update":{"sessionUpdate":"usage_update","used":21692,"size":512000}}}\n'
         printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"dispatch-session","update":{"sessionUpdate":"session_info_update","_meta":{"piAcp":{"queueDepth":0,"running":false}}}}}\n'
       fi
       id=$(printf '%s' "$line" | sed -n 's/.*"id":"\([0-9a-f-][0-9a-f-]*\)".*/\1/p')
-      printf '{"jsonrpc":"2.0","id":"%s","result":{"stopReason":"@STOP_REASON@"}}\n' "$id"
+      if [ "@PUSH@" = "prose_error" ]; then
+        printf '{"jsonrpc":"2.0","id":"%s","error":{"code":-32603,"message":"prompt failed"}}\n' "$id"
+      else
+        printf '{"jsonrpc":"2.0","id":"%s","result":{"stopReason":"@STOP_REASON@"}}\n' "$id"
+      fi
       ;;
   esac
 done
@@ -2246,6 +2336,8 @@ exit 0
         Prose,
         /// 只有 `session_info_update` + `usage_update`：实测空气泡形态。
         Bookkeeping,
+        /// 推一条正文后回 JSON-RPC 错误：驱动 dispatch_prompt 的 Err 分支。
+        ProseError,
     }
 
     impl Pushed {
@@ -2253,6 +2345,7 @@ exit 0
             match self {
                 Self::Prose => "prose",
                 Self::Bookkeeping => "bookkeeping",
+                Self::ProseError => "prose_error",
             }
         }
     }
@@ -2283,6 +2376,10 @@ exit 0
             AgentEnvVar {
                 key: "FAKE_EVENTS_FILE".into(),
                 value: events.to_string_lossy().to_string(),
+            },
+            AgentEnvVar {
+                key: "FAKE_ACK_FILE".into(),
+                value: dir.join("dispatch-ack").to_string_lossy().to_string(),
             },
         ];
         let agent = Agent {
@@ -2958,6 +3055,94 @@ exit 0
 
         assert_eq!(agent_title_of(&db).await.as_deref(), Some("反查得到的标题"));
         assert_eq!(list_rpc_count(&dir), 1, "RPC 照发（门控已放开）");
+
+        client.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 崩溃事件转发：`CrashEvent.row_id` 必须透传到 `prompt_error` 帧。
+    #[tokio::test]
+    async fn crash_task_forwards_row_id_into_prompt_error() {
+        let (crash_tx, crash_rx) =
+            tokio::sync::broadcast::channel::<crate::acp::client::CrashEvent>(4);
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<axum::extract::ws::Message>(4);
+        super::spawn_crash_task("s-crash", crash_rx, tx).await;
+        let _ = crash_tx.send(crate::acp::client::CrashEvent {
+            message: "boom".into(),
+            row_id: Some("row-c".into()),
+        });
+        let msg = tokio::time::timeout(Duration::from_secs(1), rx.recv())
+            .await
+            .expect("crash task 超时未转发")
+            .expect("crash task 通道关闭");
+        let axum::extract::ws::Message::Text(text) = msg else {
+            panic!("期望文本帧，得到 {msg:?}");
+        };
+        let json: serde_json::Value = serde_json::from_str(&text).expect("合法 JSON");
+        assert_eq!(json["type"], "prompt_error");
+        assert_eq!(json["message"], "boom");
+        assert_eq!(json["row_id"], "row-c");
+    }
+
+    /// 真实链路：`send_prompt` 失败（agent 回 JSON-RPC 错误）走 `dispatch_prompt`
+    /// 的 Err 分支时必须广播 `TurnEvent::Error{row_id: Some(..)}`（与定稿行的
+    /// row_id 同源），前端才能回写 live 图片缩略图/占位。
+    #[tokio::test]
+    async fn dispatch_prompt_error_carries_turn_row_id() {
+        let _guard = spawn_test_lock_async().await;
+        let db = fresh_db().await;
+        let dir = unique_dir("dispatch-error");
+        bind_agent_session(&db, "dispatch-session").await;
+        let client = dispatch_client(
+            &dir,
+            &stop_reason_wire(&StopReason::EndTurn),
+            Pushed::ProseError,
+            db.clone(),
+        )
+        .await;
+        let mut rx = client.turn_event_subscribe();
+        let c = client.clone();
+        let db_for_task = db.clone();
+        let task = tokio::spawn(async move {
+            dispatch_prompt(
+                c,
+                db_for_task,
+                SESSION.to_string(),
+                "帮我做件事".to_string(),
+                vec![],
+                vec![],
+                vec![],
+            )
+            .await;
+        });
+
+        // 等正文通知被宿主折叠出 row_id 后再放行 fake agent 回错误（确定性同步）。
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let row_id = loop {
+            if let Some(id) = client.turn_row_id() {
+                break id;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "等待通知折叠出 row_id 超时");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
+        std::fs::write(dir.join("dispatch-ack"), "ok").expect("write ack");
+
+        let event = loop {
+            match tokio::time::timeout(DISPATCH_EVENT_TIMEOUT, rx.recv()).await {
+                Ok(Ok(TurnEvent::Started)) => continue,
+                Ok(Ok(event)) => break event,
+                Ok(Err(e)) => panic!("turn_event 广播接收失败: {e}"),
+                Err(_) => panic!("dispatch_prompt 未在限时内广播 turn 结束事件"),
+            }
+        };
+        task.await.expect("dispatch_prompt task panicked");
+        match event {
+            TurnEvent::Error { message, row_id: emitted } => {
+                assert!(!message.is_empty(), "错误文案不得为空");
+                assert_eq!(emitted, Some(row_id), "错误帧必须带本 turn 的 row_id");
+            }
+            other => panic!("该路径必须广播 Error 帧，得到: {other:?}"),
+        }
 
         client.shutdown().await;
         let _ = std::fs::remove_dir_all(&dir);

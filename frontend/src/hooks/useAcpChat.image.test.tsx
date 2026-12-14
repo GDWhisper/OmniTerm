@@ -6,6 +6,7 @@ import {
   decodeStoredBlocks,
   consumeTurnImageBudget,
   thumbnailQueueHasRoom,
+  MAX_BLOCKS_FRAMES,
   MAX_QUEUED_THUMBS,
   MAX_QUEUED_THUMB_BYTES,
 } from './useAcpChat'
@@ -362,6 +363,391 @@ describe('ACP agent image output', () => {
     const lastBlocks = syncs.at(-1)!.body.messages[0].blocks!
     expect(lastBlocks).toContain('REPLAY_LATE_THUMB')
     expect(lastBlocks.length).toBeLessThan(original.length)
+  })
+
+  it('writes back cooked blocks on prompt_error when row_id is present and re-syncs thumbnails', async () => {
+    thumbState.data = 'ERR_THUMB'
+    thumbState.delayMs = 60
+    const posts: Array<{ url: string; body: { messages: Array<{ id?: string; blocks?: string }> } }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        posts.push({
+          url: String(input),
+          body: init?.body ? JSON.parse(String(init.body)) : null,
+        })
+        return { ok: true } as Response
+      }),
+    )
+    const ws = mount()
+    act(() => {
+      useChatStore.getState().beginPrompt('s1')
+      ws.onmessage?.({
+        data: JSON.stringify({
+          type: 'session_update',
+          data: {
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'image', mimeType: 'image/png', data: 'ERR_ORIGINAL' },
+            },
+          },
+        }),
+      })
+    })
+    flushRaf()
+    act(() => {
+      ws.onmessage?.({ data: JSON.stringify({ type: 'prompt_error', message: 'boom', row_id: 'row-err' }) })
+    })
+    const msg = useChatStore.getState().states['s1'].messages[0]
+    expect(msg.streaming).toBe(false)
+    expect(msg.dbId).toBe('row-err')
+    expect(useChatStore.getState().states['s1'].error).toBe('boom')
+    const firstSyncs = posts.filter((p) => p.url.includes('/messages/sync'))
+    expect(firstSyncs.length).toBeGreaterThan(0)
+    expect(firstSyncs[0].body.messages[0].id).toBe('row-err')
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 800))
+    })
+    const syncs = posts.filter((p) => p.url.includes('/messages/sync'))
+    expect(syncs.length).toBeGreaterThanOrEqual(2)
+    const lastBlocks = syncs[syncs.length - 1].body.messages[0].blocks!
+    expect(lastBlocks).toContain('ERR_THUMB')
+    expect(lastBlocks).not.toContain('ERR_ORIGINAL')
+  })
+
+  it('backfills the cooked row when a duplicate prompt_error later carries row_id', async () => {
+    const posts: Array<{ url: string; body: { messages: Array<{ id?: string; blocks?: string }> } }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        posts.push({
+          url: String(input),
+          body: init?.body ? JSON.parse(String(init.body)) : null,
+        })
+        return { ok: true } as Response
+      }),
+    )
+    const ws = mount()
+    act(() => {
+      useChatStore.getState().beginPrompt('s1')
+      ws.onmessage?.({
+        data: JSON.stringify({
+          type: 'session_update',
+          data: {
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'image', mimeType: 'image/png', data: 'RACE_ORIGINAL' },
+            },
+          },
+        }),
+      })
+    })
+    flushRaf()
+    act(() => {
+      ws.onmessage?.({
+        data: JSON.stringify({ type: 'prompt_error', message: 'crash (losing terminator)' }),
+      })
+      ws.onmessage?.({
+        data: JSON.stringify({ type: 'prompt_error', message: 'crash', row_id: 'row-race' }),
+      })
+    })
+    const syncs = posts.filter((p) => p.url.includes('/messages/sync'))
+    expect(syncs.length).toBeGreaterThanOrEqual(1)
+    expect(syncs[syncs.length - 1].body.messages[0].id).toBe('row-race')
+    expect(syncs[syncs.length - 1].body.messages[0].blocks).toContain('RACE_ORIGINAL')
+    expect(useChatStore.getState().states['s1'].messages[0].dbId).toBe('row-race')
+  })
+
+  it('prompt_error without row_id does not write back', () => {
+    const posts: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        posts.push(String(input))
+        return { ok: true } as Response
+      }),
+    )
+    const ws = mount()
+    act(() => {
+      useChatStore.getState().beginPrompt('s1')
+      ws.onmessage?.({
+        data: JSON.stringify({
+          type: 'session_update',
+          data: {
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'image', mimeType: 'image/png', data: 'NO_ROW' },
+            },
+          },
+        }),
+      })
+    })
+    flushRaf()
+    act(() => {
+      ws.onmessage?.({ data: JSON.stringify({ type: 'prompt_error', message: 'boom' }) })
+    })
+    expect(posts.filter((u) => u.includes('/messages/sync'))).toHaveLength(0)
+  })
+
+  it('prepares snapshot images with ids/thumbnails and writes back when the snapshot is complete', async () => {
+    thumbState.data = 'SNAP_THUMB'
+    thumbState.delayMs = 60
+    const posts: Array<{ url: string; body: { messages: Array<{ id?: string; blocks?: string }> } }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        posts.push({
+          url: String(input),
+          body: init?.body ? JSON.parse(String(init.body)) : null,
+        })
+        return { ok: true } as Response
+      }),
+    )
+    const ws = mount()
+    act(() => {
+      ws.onmessage?.({
+        data: JSON.stringify({
+          type: 'turn_snapshot',
+          row_id: 'row-snap',
+          text: '',
+          blocks: JSON.stringify({
+            v: 1,
+            frames: [
+              {
+                sessionUpdate: 'agent_message_chunk',
+                content: { type: 'image', mimeType: 'image/png', data: 'SNAP_ORIGINAL' },
+              },
+            ],
+          }),
+          seq: 5,
+          complete: true,
+        }),
+      })
+    })
+    const snapMsg = useChatStore.getState().states['s1'].messages[0]
+    expect(snapMsg.id).toBe('row-snap')
+    expect(snapMsg.blocks[0]).toMatchObject({ type: 'image', data: 'SNAP_ORIGINAL' })
+    expect((snapMsg.blocks[0] as { imageId?: string }).imageId).toBeTruthy()
+
+    act(() => {
+      ws.onmessage?.({ data: JSON.stringify({ type: 'prompt_done', row_id: 'row-snap' }) })
+    })
+    // complete=true 的快照覆盖整轮结构 → 照常立即回写（不再因中途加入被跳过）。
+    const firstSyncs = posts.filter((p) => p.url.includes('/messages/sync'))
+    expect(firstSyncs.length).toBeGreaterThan(0)
+    expect(firstSyncs[0].body.messages[0].id).toBe('row-snap')
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 800))
+    })
+    const syncs = posts.filter((p) => p.url.includes('/messages/sync'))
+    expect(syncs.length).toBeGreaterThanOrEqual(2)
+    expect(syncs[syncs.length - 1].body.messages[0].blocks).toContain('SNAP_THUMB')
+  })
+
+  it('keeps an in-flight thumbnail for the old session after switching sessions', async () => {
+    thumbState.data = 'OLD_SESSION_THUMB'
+    thumbState.delayMs = 80
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true }) as Response))
+    const el = document.createElement('div')
+    document.body.appendChild(el)
+    root = createRoot(el)
+    const renderWith = (sid: string) => {
+      act(() => {
+        root!.render(
+          <AttentionContext.Provider value={fakeAttention}>
+            <Harness sessionId={sid} />
+          </AttentionContext.Provider>,
+        )
+      })
+    }
+    renderWith('s1')
+    const ws = MockWebSocket.instances[0]
+    act(() => {
+      ws.onopen?.()
+      useChatStore.getState().setHydrated('s1', true)
+    })
+    act(() => {
+      useChatStore.getState().beginPrompt('s1')
+      ws.onmessage?.({
+        data: JSON.stringify({
+          type: 'session_update',
+          data: {
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'image', mimeType: 'image/png', data: 'OLD_ORIGINAL' },
+            },
+          },
+        }),
+      })
+    })
+    flushRaf()
+    renderWith('s2')
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 500))
+    })
+    const thumb = useChatStore.getState().states['s1'].messages[0].blocks[0]
+    expect(thumb).toMatchObject({
+      type: 'image',
+      thumb: { data: 'OLD_SESSION_THUMB', mimeType: 'image/jpeg' },
+    })
+  })
+
+  it('resyncs the old turn row on late thumbnail without flushing the new session buffer into it', async () => {
+    thumbState.data = 'SWITCH_THUMB'
+    thumbState.delayMs = 80
+    const posts: Array<{ url: string; body: { messages: Array<{ id?: string; blocks?: string }> } }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        posts.push({
+          url: String(input),
+          body: init?.body ? JSON.parse(String(init.body)) : null,
+        })
+        return { ok: true } as Response
+      }),
+    )
+    const el = document.createElement('div')
+    document.body.appendChild(el)
+    root = createRoot(el)
+    const renderWith = (sid: string) => {
+      act(() => {
+        root!.render(
+          <AttentionContext.Provider value={fakeAttention}>
+            <Harness sessionId={sid} />
+          </AttentionContext.Provider>,
+        )
+      })
+    }
+    renderWith('s1')
+    const ws1 = MockWebSocket.instances[0]
+    act(() => {
+      ws1.onopen?.()
+      useChatStore.getState().setHydrated('s1', true)
+      useChatStore.getState().beginPrompt('s1')
+      ws1.onmessage?.({
+        data: JSON.stringify({
+          type: 'session_update',
+          data: {
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'image', mimeType: 'image/png', data: 'S1_ORIGINAL' },
+            },
+          },
+        }),
+      })
+    })
+    flushRaf()
+    act(() => {
+      ws1.onmessage?.({ data: JSON.stringify({ type: 'prompt_done', row_id: 'row-s1' }) })
+    })
+
+    renderWith('s2')
+    act(() => {
+      useChatStore.getState().setHydrated('s2', true)
+      MockWebSocket.instances[1]?.onopen?.()
+      MockWebSocket.instances[1]?.onmessage?.({
+        data: JSON.stringify({
+          type: 'session_update',
+          data: {
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: 'S2_PENDING' },
+            },
+          },
+        }),
+      })
+    })
+    // s2 动作仍在 rAF 缓冲里（未 flush），旧会话定时器不能把它错投进 s1。
+    expect(useChatStore.getState().states['s2'].messages).toHaveLength(0)
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600))
+    })
+    const rowSyncs = posts.filter(
+      (p) => p.url.includes('/messages/sync') && p.body.messages[0]?.id === 'row-s1',
+    )
+    expect(rowSyncs.length).toBeGreaterThanOrEqual(1)
+    expect(rowSyncs[rowSyncs.length - 1].body.messages[0].blocks).toContain('SWITCH_THUMB')
+    expect(useChatStore.getState().states['s1'].messages.some((m) => m.text.includes('S2_PENDING'))).toBe(false)
+
+    flushRaf()
+    expect(
+      useChatStore.getState().states['s2'].messages.some((m) => m.text.includes('S2_PENDING')),
+    ).toBe(true)
+  })
+
+  it('decodes snapshots up to the backend total frame bound (window + pinned + sidecar images)', () => {
+    const frames = [
+      {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'image', mimeType: 'image/png', data: 'EARLY_SIDECAR' },
+      },
+      ...Array.from({ length: MAX_BLOCKS_FRAMES - 1 }, () => ({
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: '' },
+      })),
+    ]
+    const blocks = decodeStoredBlocks(JSON.stringify({ v: 1, frames })) ?? []
+    expect(blocks.some((b) => b.type === 'image' && b.data === 'EARLY_SIDECAR')).toBe(true)
+  })
+
+  it('restores backend-omitted image count as a merged limit placeholder', () => {
+    const ws = mount()
+    act(() => {
+      ws.onmessage?.({
+        data: JSON.stringify({
+          type: 'turn_snapshot',
+          row_id: 'row-omitted',
+          text: '',
+          blocks: JSON.stringify({
+            v: 1,
+            frames: [
+              {
+                sessionUpdate: 'agent_message_chunk',
+                content: { type: 'image', mimeType: 'image/png', data: 'KEPT' },
+              },
+            ],
+          }),
+          seq: 3,
+          complete: true,
+          omitted_images: 3,
+        }),
+      })
+    })
+    const blocks = useChatStore.getState().states['s1'].messages[0].blocks
+    expect(blocks).toHaveLength(2)
+    expect(blocks[1]).toMatchObject({
+      type: 'image',
+      omitted: true,
+      omittedReason: 'limit',
+      omittedCount: 3,
+    })
+
+    // 后端预算已耗尽 → 本连接新图同样落进同一个合并占位块。
+    act(() => {
+      ws.onmessage?.({
+        data: JSON.stringify({
+          type: 'session_update',
+          seq: 4,
+          data: {
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'image', mimeType: 'image/png', data: 'LATE' },
+            },
+          },
+        }),
+      })
+    })
+    flushRaf()
+    const after = useChatStore.getState().states['s1'].messages[0].blocks
+    const limitBlocks = after.filter(
+      (b) => b.type === 'image' && b.omitted && b.omittedReason === 'limit',
+    )
+    expect(limitBlocks).toHaveLength(1)
+    expect(limitBlocks[0]).toMatchObject({ omittedCount: 4 })
   })
 
   it('accepts the SDK value form ({Image:{...}}) and snake_case mime_type', () => {

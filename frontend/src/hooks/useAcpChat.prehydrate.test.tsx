@@ -5,6 +5,7 @@ import { useAcpChat } from './useAcpChat'
 import { AttentionContext } from '../hooks/useAttention'
 import type { AttentionContextValue } from '../components/Attention/AttentionProvider'
 import { useChatStore } from '../stores/chatStore'
+import { LIVE_BUFFER_MAX_BYTES } from '../utils/liveBuffer'
 import '../i18n'
 
 // preHydrateBuffer 限界 + cleanup flush 的会话归属（2026-10-10 计划 ⑨）：
@@ -158,6 +159,81 @@ describe('useAcpChat preHydrateBuffer 限界与 flush 会话归属（2026-10-10 
     const st = useChatStore.getState().states['s1']
     expect(st?.error).toBeNull()
     expect(st?.mode).toBe('after')
+    expect(st?.needsCatchUp).toBe(true)
+  })
+
+  it('单帧超过字节上限仍保留最新一帧（turn_snapshot 大图不得被整帧丢弃）', () => {
+    const hugeData = 'A'.repeat(LIVE_BUFFER_MAX_BYTES + 64)
+    send({
+      type: 'turn_snapshot',
+      row_id: 'row-huge',
+      text: '',
+      blocks: JSON.stringify({
+        v: 1,
+        frames: [
+          {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'image', mimeType: 'image/png', data: hugeData },
+          },
+        ],
+      }),
+      seq: 7,
+      complete: true,
+    })
+    // 后续小帧不能把超限 turn_snapshot 从缓冲里挤掉。
+    send(modeFrame('after-snapshot'))
+
+    act(() => {
+      useChatStore.getState().setHydrated('s1', true)
+    })
+    act(() => {
+      vi.advanceTimersByTime(1000)
+    })
+    const st = useChatStore.getState().states['s1']
+    expect(st?.messages).toHaveLength(1)
+    expect(st?.messages[0].blocks[0]).toMatchObject({
+      type: 'image',
+      data: hugeData,
+    })
+    // 小帧因字节预算被丢 → 置 needsCatchUp 走补拉找回；超限 snapshot 本身保留。
+    expect(st?.needsCatchUp).toBe(true)
+  })
+
+  it('超大 turn_snapshot 不挤掉 turn_state / 终态控制帧', () => {
+    const hugeData = 'B'.repeat(LIVE_BUFFER_MAX_BYTES + 64)
+    send({ type: 'turn_state', active: true })
+    send({
+      type: 'turn_snapshot',
+      row_id: 'row-huge',
+      text: '',
+      blocks: JSON.stringify({
+        v: 1,
+        frames: [
+          {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'image', mimeType: 'image/png', data: hugeData },
+          },
+        ],
+      }),
+      seq: 7,
+      complete: true,
+    })
+    send({
+      type: 'session_update',
+      seq: 8,
+      data: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'after' } } },
+    })
+    send({ type: 'prompt_done', stop_reason: 'end_turn', row_id: 'row-huge' })
+
+    act(() => {
+      useChatStore.getState().setHydrated('s1', true)
+    })
+    const st = useChatStore.getState().states['s1']
+    expect(st?.messages).toHaveLength(1)
+    expect(st?.messages[0].blocks[0]).toMatchObject({ type: 'image', data: hugeData })
+    // 终态帧保留并生效：消息定稿而非停在 streaming；被丢的 session_update 走补拉。
+    expect(st?.messages[0].streaming).toBe(false)
+    expect(st?.sending).toBe(false)
     expect(st?.needsCatchUp).toBe(true)
   })
 

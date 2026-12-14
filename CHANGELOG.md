@@ -58,6 +58,11 @@ Prefix each entry with the area it affects:
 - [frontend] ACP 聊天新增「提问导航」：桌面右侧 44px 书签栏（每条已送达用户消息一枚编号书签，hover 预览，点击跳回并高亮；只列最近 50 条并用 `+N` 显式标注更早数量），移动端 18×54px 短把手点按展开提问列表；设置 → 会话改为「书签栏 / 顶部卡片 / 关闭」三态（默认书签栏，旧 `omniterm_last_prompt_card` 自动迁移：`true`→书签栏、`false`→关闭），顶部「上次输入」卡片保留为 `Top Card` 形态 (`frontend/src/components/Chat/ChatPromptRail.tsx`、`ChatPromptHandle.tsx`、`usePromptNav.ts`、`frontend/src/utils/promptNavMode.ts`、`frontend/src/components/Chat/ChatView.tsx`、`frontend/src/components/Settings/Settings.tsx`、`frontend/src/stores/appStore.ts`) (2026-12-14 03:14)
 - [frontend] 「上次输入」悬浮卡片从消息区顶部居中改为顶部靠右（贴消息列右缘、跨过滚动条槽与用户气泡同侧），并在设置 → 会话（SESSIONS）新增「Show Last Prompt Card」开关（默认开，localStorage 持久化）；关闭后卡片不再渲染 (`frontend/src/components/Chat/ChatView.tsx`、`frontend/src/components/Settings/Settings.tsx`、`frontend/src/stores/appStore.ts`) (2026-12-14 01:30)
 
+### Fixed
+
+- [backend] ACP turn 累积器为 agent 输出图片增加有界侧存（64 张 / 32MiB 原始帧字节，超限拒新）：超 `MAX_FRAME_BYTES` 或被帧窗口驱逐的图片帧不再丢失，按原 seq 合并进 `turn_snapshot`，同时不下沉进防抖落库的 `blocks`（避免每 tick 重写 MB 级行）；`turn_snapshot` 增 `complete` 标记（非图片结构帧未被驱逐才为 true）。`prompt_error` 帧补可选 `row_id`（`send_prompt` 失败与崩溃看护两条路径），被图片预算拒收的张数随 `turn_snapshot.omitted_images` 下发，空闲会话连接不构造完整快照，前端据此在错误路径同样回写 cooked blocks (`src/acp/turn_accumulator.rs`、`src/acp/client.rs`、`src/ws/acp.rs`) (2026-12-14 07:22)
+- [frontend] 接住后端快照图片与错误回写：`turn_snapshot` 图片补 `imageId`/缩略图并重置 turn 图片预算，`complete=true` 的正常回写不再被中途加入门控跳过；`prompt_error{row_id}` 触发立即 cooked 回写 + 迟到缩略图补写并把 `rowId` 落到 `dbId`（崩溃/失败并发两条错误乱序时迟到的 `row_id` 仍能补回写）；同时修复 5s 超时未取消底层缩略图解码（AbortSignal）、切会话丢弃在途缩略图、交错超限流反复全量扫描占位块（批内缓存 + 合并占位移至最新位置）与 Markdown 导出不显示合并计数 (`frontend/src/hooks/useAcpChat.ts`、`frontend/src/stores/chatStore.ts`、`frontend/src/utils/imageAttachment.ts`、`frontend/src/utils/messageMarkdown.ts`、`frontend/src/locales/{en,zh}/translation.json`) (2026-12-14 07:22)
+
 ---
 
 ## [0.3.8] - 2026-12-13

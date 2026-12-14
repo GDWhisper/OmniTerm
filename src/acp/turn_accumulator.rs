@@ -107,6 +107,28 @@ const MAX_FRAME_BYTES: usize = 64 * 1024;
 // eviction loop below could drain the window down to nothing on every fold.
 const _: () = assert!(MAX_FRAME_BYTES <= MAX_BLOCKS_BYTES);
 
+/// Per-turn agent image sidecar bounds (count + raw-frame bytes). Images are far
+/// larger than [`MAX_FRAME_BYTES`] and would otherwise be dropped from the frame
+/// window, so a reconnecting client's `turn_snapshot` (or a prompt_error write-back)
+/// would lose every earlier image. The sidecar keeps admitted images out of the
+/// normal flush window (so debounced DB writes stay bounded) while `turn_snapshot`
+/// merges them back in seq order. Sized to mirror the frontend's per-turn image
+/// budgets (`MAX_AGENT_IMAGES_PER_MESSAGE` / `MAX_AGENT_IMAGE_BYTES_PER_MESSAGE`):
+/// the first N images win, later ones are dropped (same semantics as the frontend's
+/// turn budget; bounded on both axes per performance-and-safety.md §P1).
+const MAX_TURN_IMAGES: usize = 64;
+/// 图片预算按 `ContentBlock::Image.data` 字节计（与前端 `MAX_AGENT_IMAGE_BYTES_*`
+/// 同口径）；每帧原始 JSON 包装/元数据另限 [`MAX_TURN_IMAGE_FRAME_SLACK_BYTES`]，
+/// 故侧存内存上界 = 32MiB data + 64 × 64KiB 包装余量（常量级）。
+const MAX_TURN_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+/// 单张图片帧除 `data` 外的包装/元数据（mimeType、annotations、JSON 外壳）余量上限：
+/// 防止小 data + 超大 mime/annotations 绕过 §P1 的体积上界。
+const MAX_TURN_IMAGE_FRAME_SLACK_BYTES: usize = 64 * 1024;
+// One admitted image must fit the turn budget, and at least one oversized image
+// (> MAX_FRAME_BYTES) must fit — otherwise the sidecar could never hold what the
+// frame window cannot.
+const _: () = assert!(MAX_TURN_IMAGE_BYTES > MAX_FRAME_BYTES);
+
 /// Pinned-frame budget: mid-turn SYSTEM notices (host-injected `session_info_update`
 /// frames carrying `_meta.omnitermSystem`) must not be evicted by the regular window,
 /// or the frontend loses the `noticeId` evidence it needs to fold the durable
@@ -197,8 +219,21 @@ const MAX_TURN_TOOL_ID_UTF16: usize = 1024;
 /// One retained window entry: the pre-serialized frame plus its pinned flag
 /// (host SYSTEM notices are exempt from regular eviction — see [`MAX_PINNED_NOTICES`]).
 struct FrameEntry {
+    /// Turn-local sequence assigned at fold time; used to merge the image sidecar
+    /// back into `turn_snapshot` at the original position.
+    seq: u64,
     raw: Box<RawValue>,
     pinned: bool,
+    /// Image frames evicted by the regular window move to the bounded image sidecar
+    /// instead of being dropped (see [`MAX_TURN_IMAGES`]).
+    is_image: bool,
+}
+
+/// An admitted image frame parked outside the regular window (oversized on arrival
+/// or evicted from the window later). Stored in ascending `seq` order.
+struct ImageEntry {
+    seq: u64,
+    raw: Box<RawValue>,
 }
 
 /// 序列化委托给帧本体：窗口包裹里的元素就是原始 `SessionUpdate` JSON，pinned 标志
@@ -279,6 +314,27 @@ struct TurnState {
     /// ([`MAX_PINNED_NOTICES`] / [`MAX_PINNED_BYTES`]), see that constant's docs.
     pinned_count: usize,
     pinned_bytes: usize,
+    /// Bounded sidecar for agent image frames (oversized on arrival or evicted from
+    /// the frame window). Merged into `turn_snapshot` only; never written by the
+    /// debounced flush (which would re-serialize megabytes every tick).
+    images: Vec<ImageEntry>,
+    /// Per-turn admitted image count/bytes (raw frame bytes). All admitted images
+    /// live either in `frames` or in `images`, never both; once the budget is spent
+    /// new image frames are dropped from both (same first-N-wins semantics as the
+    /// frontend turn image budget).
+    image_count: usize,
+    image_bytes: usize,
+    /// Images rejected after the per-turn image budget was spent. Surfaced in
+    /// `turn_snapshot.omitted_images` so a reconnecting client can restore the merged
+    /// placeholder block and exhaust its own image budget instead of silently losing
+    /// the omission count.
+    rejected_images: usize,
+    /// True once any non-image structural frame was dropped/evicted (or a pinned
+    /// notice was evicted), i.e. the frame window no longer covers the whole turn.
+    /// `turn_snapshot.complete = !truncated` lets the frontend skip the cooked
+    /// write-back only when the snapshot really is a fragment; image-only evictions
+    /// (moved to the sidecar) do not set this.
+    truncated: bool,
     /// Accumulated agent message text (for the NOT NULL `text` column and as a
     /// plain-text fallback). Only `AgentMessageChunk` text is collected here.
     /// Bounded by [`MAX_TEXT_BYTES`] — see [`BoundedText`].
@@ -659,15 +715,30 @@ struct FlushSnapshot {
 ///
 /// `fold` 的 agent 帧与 [`TurnAccumulator::append_host_update`] 的宿主告知帧共用；
 /// 单帧超预算时不入窗口（`text` 已另行累积，被驱逐的只是结构化恢复窗口）。
+/// 图片帧是唯一例外：超限 / 被驱逐的图片移入 [`TurnState::images`] 有界侧存，
+/// 由 `turn_snapshot` 合并回原位，避免刷新/重连丢图。
 ///
 /// `pinned=true`（宿主 SYSTEM 告知）时豁免常规驱逐、按 [`MAX_PINNED_NOTICES`] /
 /// [`MAX_PINNED_BYTES`] 独立预算淘汰最旧 pinned；常规驱逐跳过 pinned 条目（最多
 /// 扫过 `pinned_count` 项即找到可删项，故扫描成本也被 pin 预算 bound 住）。全窗口
 /// 都是 pinned 时常规驱逐直接停——总量上界 = 常规预算 + pin 预算。
-fn push_frame(st: &mut TurnState, frame: Box<serde_json::value::RawValue>, pinned: bool) {
+fn push_frame(
+    st: &mut TurnState,
+    seq: u64,
+    frame: Box<serde_json::value::RawValue>,
+    pinned: bool,
+    is_image: bool,
+) {
     let bytes = frame.get().len();
     if bytes > MAX_FRAME_BYTES {
-        tracing::debug!(bytes, "dropping oversized session update frame from turn window");
+        // 图片帧已在调用方按 per-turn 预算入选；超限图片直接进侧存。其余大帧不入窗
+        // 并标记快照不完整（避免前端把残缺快照当完整 turn 回写固化）。
+        if is_image {
+            store_image_entry(st, seq, frame);
+        } else {
+            st.truncated = true;
+            tracing::debug!(bytes, "dropping oversized session update frame from turn window");
+        }
         return;
     }
     if pinned {
@@ -677,6 +748,7 @@ fn push_frame(st: &mut TurnState, frame: Box<serde_json::value::RawValue>, pinne
                     let old = st.frames.remove(idx).expect("position 刚找到的下标必须存在");
                     st.pinned_count -= 1;
                     st.pinned_bytes -= old.raw.get().len();
+                    st.truncated = true;
                     tracing::warn!(
                         dropped = old.raw.get().len(),
                         "pinned SYSTEM notice budget exceeded; oldest notice evicted (standalone row fallback covers it)"
@@ -690,16 +762,52 @@ fn push_frame(st: &mut TurnState, frame: Box<serde_json::value::RawValue>, pinne
     } else {
         st.frames_bytes += bytes;
     }
-    st.frames.push_back(FrameEntry { raw: frame, pinned });
+    st.frames.push_back(FrameEntry { seq, raw: frame, pinned, is_image });
     while st.frames.len() - st.pinned_count > MAX_FRAMES || st.frames_bytes > MAX_BLOCKS_BYTES {
         match st.frames.iter().position(|e| !e.pinned) {
             Some(idx) => {
                 let old = st.frames.remove(idx).expect("position 刚找到的下标必须存在");
                 st.frames_bytes -= old.raw.get().len();
+                if old.is_image {
+                    store_image_entry(st, old.seq, old.raw);
+                } else {
+                    st.truncated = true;
+                }
             }
             None => break,
         }
     }
+}
+
+/// 图片帧入侧存（按 seq 升序插入）。调用方已通过 per-turn 图片预算确认入选，因此
+/// 这里不会超预算；`Vec` 至多 [`MAX_TURN_IMAGES`] 项（64），顺序插入成本可忽略。
+fn store_image_entry(st: &mut TurnState, seq: u64, frame: Box<serde_json::value::RawValue>) {
+    let pos = st.images.partition_point(|e| e.seq < seq);
+    st.images.insert(pos, ImageEntry { seq, raw: frame });
+}
+
+/// 图片帧是否入选本 turn 的图片预算（条数 + image data 字节双轴，先到先得）。
+fn admit_image_frame(st: &mut TurnState, data_bytes: usize) -> bool {
+    if st.image_count >= MAX_TURN_IMAGES
+        || st.image_bytes.saturating_add(data_bytes) > MAX_TURN_IMAGE_BYTES
+    {
+        return false;
+    }
+    st.image_count += 1;
+    st.image_bytes += data_bytes;
+    true
+}
+
+/// 取 agent 输出图片块的 `data` 字节长度（非图片更新返回 None）。识别范围与
+/// 前端分类器 `extractContentImage` 一致；用 data 长度而非整帧 JSON 长度是为了与
+/// 前端每 turn 图片预算（`action.data.length`）保持同一口径。
+fn agent_image_data_len(update: &SessionUpdate) -> Option<usize> {
+    if let SessionUpdate::AgentMessageChunk(chunk) = update
+        && let ContentBlock::Image(img) = &chunk.content
+    {
+        return Some(img.data.len());
+    }
+    None
 }
 
 impl TurnAccumulator {
@@ -735,6 +843,11 @@ impl TurnAccumulator {
             st.frames_bytes = 0;
             st.pinned_count = 0;
             st.pinned_bytes = 0;
+            st.images.clear();
+            st.image_count = 0;
+            st.image_bytes = 0;
+            st.rejected_images = 0;
+            st.truncated = false;
             st.text.clear();
             st.dirty = false;
             st.reset_stats();
@@ -759,6 +872,7 @@ impl TurnAccumulator {
             // （2026-10-19 正式库会话 `rowid=939` 的实测形态）。首个可见帧到达时
             // 才开行；此前已折叠的帧仍在窗口里，随首次快照一起落库。
             // 记账只在第一次命中时做一次匹配；一旦置真就永久为真（本 turn 内不再判定）。
+            let seq = st.seq;
             if !st.output_seen {
                 st.output_seen = update_is_visible_output(&notification.update);
             }
@@ -775,14 +889,35 @@ impl TurnAccumulator {
             } else if let Some((id, status)) = tool_status_update(&notification.update) {
                 st.stats_on_tool(id, status, Instant::now());
             }
+            let image_data_len = agent_image_data_len(&notification.update);
             match serde_json::value::to_raw_value(&notification.update) {
-                Ok(frame) => push_frame(&mut st, frame, false),
+                Ok(frame) => {
+                    if let Some(data_len) = image_data_len {
+                        let frame_len = frame.get().len();
+                        let wrapper_slack = frame_len.saturating_sub(data_len);
+                        if wrapper_slack <= MAX_TURN_IMAGE_FRAME_SLACK_BYTES
+                            && admit_image_frame(&mut st, data_len)
+                        {
+                            // 超限图片由 push_frame 分流到侧存（与窗口驱逐同一入口）。
+                            push_frame(&mut st, seq, frame, false, true);
+                        } else {
+                            st.rejected_images += 1;
+                            tracing::debug!(
+                                data_len,
+                                frame_len,
+                                "dropping agent image frame beyond per-turn image budget"
+                            );
+                        }
+                    } else {
+                        push_frame(&mut st, seq, frame, false, false);
+                    }
+                }
                 Err(e) => {
                     tracing::warn!("failed to serialize session update for persistence: {}", e)
                 }
             }
             st.dirty = true;
-            st.seq
+            seq
         };
         self.send_cmd(WriterCmd::Flush);
         Some(seq)
@@ -804,19 +939,20 @@ impl TurnAccumulator {
                 return None;
             }
             st.seq += 1;
+            let seq = st.seq;
             if st.row_id.is_none() {
                 st.row_id = Some(Uuid::new_v4().to_string());
             }
             let row_id = st.row_id.clone()?;
             match serde_json::value::to_raw_value(update) {
-                Ok(frame) => push_frame(&mut st, frame, true),
+                Ok(frame) => push_frame(&mut st, seq, frame, true, false),
                 Err(e) => {
                     tracing::warn!("failed to serialize host update for persistence: {}", e);
                     return None;
                 }
             }
             st.dirty = true;
-            (st.seq, row_id)
+            (seq, row_id)
         };
         self.send_cmd(WriterCmd::Flush);
         Some((seq, row_id))
@@ -918,6 +1054,13 @@ impl TurnAccumulator {
                 row_id: st.row_id.clone(),
             };
             st.last_timing = Some(timing.clone());
+            // 图片侧存只服务活跃 turn 的 turn_snapshot：定稿后不再需要（DB 落库
+            // 的 snapshot() 从不含侧存），立刻释放最多 32MiB 的内存并复位图片状态。
+            st.images.clear();
+            st.image_count = 0;
+            st.image_bytes = 0;
+            st.rejected_images = 0;
+            st.truncated = false;
             timing
         };
         self.send_end_turn(timing.clone());
@@ -1003,6 +1146,15 @@ impl TurnAccumulator {
         Some(st.stats_at(Instant::now()))
     }
 
+    /// 轻量查询是否有活跃 turn：WS 连接路径据此跳过空闲会话的完整快照构造
+    /// （`turn_snapshot()` 会克隆全量 text 与整个帧窗口，活跃时可达数 MB）。
+    pub fn is_turn_active(&self) -> bool {
+        match self.inner.lock() {
+            Ok(st) => st.active,
+            Err(poisoned) => poisoned.into_inner().active,
+        }
+    }
+
     /// Snapshot the live turn state for a freshly-connected WS client (reconnect
     /// reconciliation). Always reports `active` and the current `seq` high-water mark;
     /// `row_id` is `None` until the first frame is folded. See the WS `turn_snapshot`
@@ -1015,8 +1167,10 @@ impl TurnAccumulator {
             active: st.active,
             row_id: st.row_id.clone(),
             text: st.text.render(),
-            blocks: wrap_frames(&st.frames),
+            blocks: wrap_snapshot_frames(&st),
             seq: st.seq,
+            complete: !st.truncated,
+            omitted_images: st.rejected_images,
         }
     }
 }
@@ -1025,10 +1179,53 @@ impl TurnAccumulator {
 /// (`{"v":1,"frames":[...]}`, see module docs). Frames are already serialized
 /// ([`RawValue`]) so this only concatenates bytes — no re-formatting per flush.
 fn wrap_frames(frames: &VecDeque<FrameEntry>) -> String {
+    let refs: Vec<&RawValue> = frames.iter().map(|e| &*e.raw).collect();
+    wrap_raw_frames(&refs)
+}
+
+/// `turn_snapshot` 专用：把常规帧窗口与图片侧存按原始 seq 归并（去重同 seq）。
+/// 侧存图片不进入防抖落库（[`TurnAccumulator::snapshot`] 仍只序列化 `frames`），
+/// 所以 DB 原始行与快照的字节量各守各的预算。
+fn wrap_snapshot_frames(st: &TurnState) -> String {
+    let mut refs: Vec<&RawValue> = Vec::with_capacity(st.frames.len() + st.images.len());
+    let mut frames = st.frames.iter().peekable();
+    let mut images = st.images.iter().peekable();
+    loop {
+        match (frames.peek(), images.peek()) {
+            (Some(f), Some(i)) => {
+                if f.seq < i.seq {
+                    refs.push(&f.raw);
+                    frames.next();
+                } else if i.seq < f.seq {
+                    refs.push(&i.raw);
+                    images.next();
+                } else {
+                    // 图片入窗期间不进侧存，理论上不会同 seq；防御性去重保证快照
+                    // 不全量重复渲染同一张图。
+                    refs.push(&f.raw);
+                    frames.next();
+                    images.next();
+                }
+            }
+            (Some(f), None) => {
+                refs.push(&f.raw);
+                frames.next();
+            }
+            (None, Some(i)) => {
+                refs.push(&i.raw);
+                images.next();
+            }
+            (None, None) => break,
+        }
+    }
+    wrap_raw_frames(&refs)
+}
+
+fn wrap_raw_frames(frames: &[&RawValue]) -> String {
     #[derive(Serialize)]
     struct Wrapper<'a> {
         v: u64,
-        frames: &'a VecDeque<FrameEntry>,
+        frames: &'a [&'a RawValue],
     }
     match serde_json::to_string(&Wrapper { v: RAW_FRAMES_VERSION, frames }) {
         Ok(s) => s,
@@ -1050,6 +1247,12 @@ pub struct TurnSnapshot {
     pub text: String,
     pub blocks: String,
     pub seq: u64,
+    /// `true` = 帧窗口与图片侧存合起来覆盖了本轮全部结构帧（没有非图片帧被驱逐/
+    /// 丢弃），前端可以正常做 cooked 回写；`false` = 只持有窗口残片，前端须跳过
+    /// 回写避免把残缺 blocks 固化进 DB。
+    pub complete: bool,
+    /// 本 turn 被图片预算拒收的张数（前端补合并占位块并耗尽本连接图片预算）。
+    pub omitted_images: usize,
 }
 
 impl Default for TurnAccumulator {
@@ -1259,8 +1462,8 @@ async fn flush_once(acc: &Arc<TurnAccumulator>, db: &SqlitePool, session_id: &st
 mod tests {
     use super::*;
     use agent_client_protocol::schema::v1::{
-        ConfigOptionUpdate, ContentChunk, Plan, SessionId, SessionInfoUpdate, TextContent,
-        ToolCall, ToolCallUpdate, ToolCallUpdateFields, UsageUpdate,
+        ConfigOptionUpdate, ContentChunk, ImageContent, Plan, SessionId, SessionInfoUpdate,
+        TextContent, ToolCall, ToolCallUpdate, ToolCallUpdateFields, UsageUpdate,
     };
     use serde_json::Value;
 
@@ -1634,6 +1837,173 @@ mod tests {
             "blocks 列应被字节预算钉住，得到 {} 字节",
             snap.blocks.len()
         );
+    }
+
+    fn image_chunk(sid: &SessionId, data: impl Into<String>) -> SessionNotification {
+        SessionNotification::new(
+            sid.clone(),
+            SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Image(
+                ImageContent::new(data.into(), "image/png"),
+            ))),
+        )
+    }
+
+    /// 超大图片帧（> MAX_FRAME_BYTES）不进常规帧窗口（不拖垮 DB 防抖写），但必须留在
+    /// 图片侧存里随 `turn_snapshot` 下发，否则中途刷新/重连者看不到之前的截图。
+    #[test]
+    fn oversized_image_frame_survives_turn_snapshot_only() {
+        let acc = TurnAccumulator::new();
+        let _ = capture_cmds(&acc);
+        let sid = SessionId::new("s-img");
+        acc.begin_turn();
+        let big = "A".repeat(MAX_FRAME_BYTES);
+        acc.fold(&image_chunk(&sid, big.clone()));
+
+        let snap = acc.turn_snapshot();
+        let frames = parse_frames(&snap.blocks);
+        assert_eq!(frames.len(), 1, "侧存图片必须出现在快照里");
+        assert_eq!(frames[0]["content"]["data"], big.as_str());
+        assert!(snap.complete, "图片进入侧存不算结构缺失（仍可安全回写）");
+        assert!(retained_frames(&acc).0 == 0, "超大图片帧不得挤占常规帧窗口");
+
+        let flush = acc.snapshot().expect("图片可见帧应已开行");
+        assert!(
+            parse_frames(&flush.blocks).is_empty(),
+            "防抖落库窗口不得包含超限图片（否则每个 tick 重写 MB 级行）"
+        );
+
+        // 定稿后侧存立即释放；空闲/已定稿快照不再序列化 blocks（WS 层只读 active）。
+        let timing = acc.finalize_turn().expect("定稿应赢得跃迁");
+        assert!(timing.row_id.is_some());
+        {
+            let st = acc.inner.lock().expect("lock");
+            assert!(st.images.is_empty(), "定稿后图片侧存应释放");
+        }
+        let inactive = acc.turn_snapshot();
+        assert!(!inactive.active);
+        assert!(
+            !acc.is_turn_active(),
+            "定稿后 is_turn_active=false（WS 连接据此跳过完整快照构造）"
+        );
+        assert!(
+            parse_frames(&inactive.blocks).iter().all(|f| f["content"]["data"] != big.as_str()),
+            "定稿后侧存已释放，快照不再含超限图片"
+        );
+
+        // 新 turn 重置侧存与预算。
+        acc.begin_turn();
+        let fresh = acc.turn_snapshot();
+        assert!(parse_frames(&fresh.blocks).is_empty());
+    }
+
+    /// 小图片帧仍在常规窗口（DB RAW 兜底）里，且快照不会因侧存重复出现同一帧。
+    #[test]
+    fn small_image_frame_stays_in_window_and_is_not_duplicated_in_snapshot() {
+        let acc = TurnAccumulator::new();
+        let sid = SessionId::new("s-img-small");
+        acc.begin_turn();
+        acc.fold(&image_chunk(&sid, "QUJD"));
+
+        assert_eq!(retained_frames(&acc).0, 1);
+        let snap = acc.turn_snapshot();
+        assert_eq!(parse_frames(&snap.blocks).len(), 1, "快照不得重复同一图片帧");
+        let flush = acc.snapshot().expect("开行");
+        assert_eq!(parse_frames(&flush.blocks).len(), 1);
+    }
+
+    /// 被窗口驱逐的图片帧移入侧存：快照仍按原 seq 位置保留它（与前后文本帧顺序
+    /// 一致），同时 `complete=false`（非图片帧确实被驱逐，回写须跳过）。
+    #[test]
+    fn evicted_image_frame_moves_to_sidecar_in_order() {
+        let acc = TurnAccumulator::new();
+        let sid = SessionId::new("s-img-evict");
+        acc.begin_turn();
+        acc.fold(&image_chunk(&sid, "IMG1"));
+        for _ in 0..80 {
+            acc.fold(&text_chunk(&sid, "x".repeat(2048)));
+        }
+        assert!(retained_frames(&acc).0 > 0);
+        let snap = acc.turn_snapshot();
+        let frames = parse_frames(&snap.blocks);
+        assert_eq!(frames[0]["content"]["data"], "IMG1", "被驱逐的图片应按原 seq 排在前面");
+        assert!(!snap.complete, "文本帧被驱逐 → 快照不完整");
+        let flush = acc.snapshot().expect("开行");
+        let flushed_frames = parse_frames(&flush.blocks);
+        assert!(
+            flushed_frames.iter().all(|f| f["content"]["data"] != "IMG1"),
+            "已移入侧存的图片不应再出现在落库窗口"
+        );
+    }
+
+    /// 图片侧存双轴预算（§P1）：条数先到先得、字节轴同样拒绝新帧（后到图片不可
+    /// 挤掉已保留的图，与前端每 turn 图片预算语义一致）。
+    #[test]
+    fn image_sidecar_enforces_per_turn_count_and_byte_budgets() {
+        let acc = TurnAccumulator::new();
+        let sid = SessionId::new("s-img-budget");
+        acc.begin_turn();
+        for _ in 0..MAX_TURN_IMAGES {
+            acc.fold(&image_chunk(&sid, "QUJD"));
+        }
+        acc.fold(&image_chunk(&sid, "QUJD"));
+        let snap = acc.turn_snapshot();
+        let frames = parse_frames(&snap.blocks);
+        assert_eq!(frames.len(), MAX_TURN_IMAGES, "第 N+1 张图片必须被拒");
+        assert_eq!(snap.omitted_images, 1, "被拒图片数须随快照下发（前端恢复合并占位）");
+
+        let acc2 = TurnAccumulator::new();
+        acc2.begin_turn();
+        {
+            let mut st = acc2.inner.lock().expect("lock");
+            st.image_bytes = MAX_TURN_IMAGE_BYTES;
+        }
+        acc2.fold(&image_chunk(&sid, "QUJD"));
+        assert!(
+            parse_frames(&acc2.turn_snapshot().blocks).is_empty(),
+            "图片字节预算耗尽后新图片必须被拒"
+        );
+    }
+
+    /// 单张图片除 data 外的包装/元数据超过 [`MAX_TURN_IMAGE_FRAME_SLACK_BYTES`] 时
+    /// 必须拒收：否则小 data + 超大 mimeType/annotations 可绕过 §P1 体积上界。
+    #[test]
+    fn image_frame_with_oversized_metadata_is_rejected() {
+        let acc = TurnAccumulator::new();
+        let sid = SessionId::new("s-img-meta");
+        acc.begin_turn();
+        let huge_mime = format!("image/png;{}", "x".repeat(MAX_TURN_IMAGE_FRAME_SLACK_BYTES + 64));
+        let notif = SessionNotification::new(
+            sid,
+            SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Image(
+                ImageContent::new("QUJD", huge_mime),
+            ))),
+        );
+        acc.fold(&notif);
+        let snap = acc.turn_snapshot();
+        assert!(parse_frames(&snap.blocks).is_empty(), "超限元数据帧不得入窗/侧存");
+        assert_eq!(snap.omitted_images, 1, "拒绝须计入 omitted_images");
+        assert_eq!(retained_frames(&acc), (0, 0));
+    }
+
+    /// 帧窗口结构完整 = `complete=true`；一旦非图片帧因超限/驱逐丢失则 false。
+    #[test]
+    fn snapshot_complete_flags_structural_truncation() {
+        let acc = TurnAccumulator::new();
+        let sid = SessionId::new("s-complete");
+        acc.begin_turn();
+        acc.fold(&text_chunk(&sid, "hello"));
+        acc.fold(&image_chunk(&sid, "A".repeat(MAX_FRAME_BYTES)));
+        assert!(acc.turn_snapshot().complete, "文本 + 侧存图片仍覆盖整轮");
+
+        acc.begin_turn();
+        acc.fold(&text_chunk(&sid, "y".repeat(MAX_FRAME_BYTES + 1)));
+        assert!(!acc.turn_snapshot().complete, "超限文本帧丢弃 → 快照不完整");
+
+        acc.begin_turn();
+        for _ in 0..80 {
+            acc.fold(&text_chunk(&sid, "x".repeat(2048)));
+        }
+        assert!(!acc.turn_snapshot().complete, "结构帧被驱逐 → 快照不完整");
     }
 
     /// 单帧自身超过 [`MAX_FRAME_BYTES`]（agent 把整份文件塞进一帧）时不得入窗，否则它

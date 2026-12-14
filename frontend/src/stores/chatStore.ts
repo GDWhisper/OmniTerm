@@ -442,7 +442,7 @@ interface ChatActions {
    *  they tried to send. Not persisted to DB; cleared on session remount. */
   addUndeliveredMessage: (sessionId: string, text: string) => void
   markDone: (sessionId: string, timing?: TurnDuration, rowId?: string) => void
-  markError: (sessionId: string, message: string) => void
+  markError: (sessionId: string, message: string, rowId?: string, rowIds?: readonly string[]) => void
   beginPrompt: (sessionId: string) => void
   /** Store the next user message in the N=1 queue slot. Trimmed; empty text is a no-op.
    *  Mirrored to sessionStorage. */
@@ -919,6 +919,16 @@ const applyActionsToMessages = (
 ): ChatMessage[] => {
   // 浅拷贝一次兜底：非 prose 分支就地改 `next`，prose 分支则整段替换为新数组。
   let next = [...messages]
+  // 尾部消息的图片统计缓存（同一条消息在单次批处理内多次交错图片/文本时复用）：
+  // 每次 over-limit 都全量扫描 blocks 查找占位块是 O(块数) 的 CPU 放大（极端
+  // 数千次交错可感知）；其它分支只追加/原地更新尾部块，不改变既有图片块下标，
+  // 故缓存仅在尾消息 id 变化时重建、图片分支内增量维护。
+  let tailImageStats: {
+    msgId: string
+    count: number
+    bytes: number
+    limitIdx: number
+  } | null = null
   for (const action of actions) {
     if (action.kind === 'appendText') {
       next = appendProseToMessages(next, 'text', action.text, settled)
@@ -927,15 +937,23 @@ const applyActionsToMessages = (
     } else if (action.kind === 'appendImage') {
       const last = next[next.length - 1]
       const attachable = canAttachToTail(last, settled)
-      const target = attachable ? last.blocks : []
-      // 单条消息的张数/总量上限：超限只落占位块（显式告知，不静默丢内容）。
-      let imageCount = 0
-      let imageBytes = 0
-      for (const b of target) {
-        if (b.type !== 'image') continue
-        imageCount += 1
-        imageBytes += b.data.length
+      if (attachable && (!tailImageStats || tailImageStats.msgId !== last.id)) {
+        let count = 0
+        let bytes = 0
+        let limitIdx = -1
+        for (let i = 0; i < last.blocks.length; i++) {
+          const b = last.blocks[i]
+          if (b.type !== 'image') continue
+          count += 1
+          bytes += b.data.length
+          if (b.omitted && b.omittedReason === 'limit') limitIdx = i
+        }
+        tailImageStats = { msgId: last.id, count, bytes, limitIdx }
       }
+      const stats = attachable ? tailImageStats : null
+      const imageCount = stats?.count ?? 0
+      const imageBytes = stats?.bytes ?? 0
+      // 单条消息的张数/总量上限：超限只落占位块（显式告知，不静默丢内容）。
       const overLimit =
         action.omittedReason === 'limit' ||
         imageCount >= MAX_AGENT_IMAGES_PER_MESSAGE ||
@@ -950,39 +968,40 @@ const applyActionsToMessages = (
         }
         if (attachable) {
           next[next.length - 1] = { ...last, blocks: [...last.blocks, block] }
+          if (stats) {
+            stats.count += 1
+            stats.bytes += action.data.length
+          }
         } else {
+          const id = genId()
           next.push({
-            id: genId(),
+            id,
             role: 'assistant',
             text: '',
             blocks: [block],
             createdAt: Date.now(),
             streaming: !settled,
           })
+          tailImageStats = {
+            msgId: id,
+            count: 1,
+            bytes: action.data.length,
+            limitIdx: -1,
+          }
         }
       } else {
         // 超限：合并到消息内**已有**的 limit 占位块，而不是每帧追加一个。图片帧
         // 数由 agent 决定，逐帧占位只是把无界增长从 base64 换成块数量（P1）。
-        // 不能只看尾部：agent 可以「图片 + 文本/工具」交错输出，夹了其它块后尾部
-        // 不再是占位块，每帧仍会新建占位。故在**整条消息内**从尾向前找。
-        let limitIdx = -1
-        if (attachable) {
-          for (let i = last.blocks.length - 1; i >= 0; i--) {
-            const b = last.blocks[i]
-            if (b.type === 'image' && b.omitted && b.omittedReason === 'limit') {
-              limitIdx = i
-              break
-            }
-          }
-        }
-        if (limitIdx >= 0) {
-          const blocks = [...last.blocks]
-          const prev = blocks[limitIdx] as ImageBlock
-          blocks[limitIdx] = {
-            ...prev,
-            omittedCount: (prev.omittedCount ?? 1) + 1,
-          }
+        // 占位块随最新一次超限图片移到尾部（保持「丢失发生位置」的时间序）——
+        // 交错文本/工具后旧占位块若留在首次超限处，读起来像是在那之前就被丢弃。
+        const limitIdx = attachable && stats ? stats.limitIdx : -1
+        if (attachable && stats && limitIdx >= 0) {
+          const prev = last.blocks[limitIdx] as ImageBlock
+          const blocks = last.blocks.slice()
+          blocks.splice(limitIdx, 1)
+          blocks.push({ ...prev, omittedCount: (prev.omittedCount ?? 1) + 1 })
           next[next.length - 1] = { ...last, blocks }
+          stats.limitIdx = blocks.length - 1
         } else {
           const block: ImageBlock = {
             type: 'image',
@@ -993,16 +1012,23 @@ const applyActionsToMessages = (
             omittedCount: 1,
           }
           if (attachable) {
-            next[next.length - 1] = { ...last, blocks: [...last.blocks, block] }
+            const blocks = [...last.blocks, block]
+            next[next.length - 1] = { ...last, blocks }
+            if (stats) {
+              stats.count += 1
+              stats.limitIdx = blocks.length - 1
+            }
           } else {
+            const id = genId()
             next.push({
-              id: genId(),
+              id,
               role: 'assistant',
               text: '',
               blocks: [block],
               createdAt: Date.now(),
               streaming: !settled,
             })
+            tailImageStats = { msgId: id, count: 1, bytes: 0, limitIdx: 0 }
           }
         }
       }
@@ -1599,11 +1625,14 @@ export const useChatStore = create<ChatStore>((set, getStore) => ({
       return patch(state, sessionId, { messages, sending: false })
     }),
 
-  markError: (sessionId, message) =>
+  markError: (sessionId, message, rowId, rowIds) =>
     set((state) => {
       const current = get(state, sessionId)
+      const rowIdSet = rowIds && rowIds.length > 0 ? new Set(rowIds) : null
       const messages = current.messages.map((m) =>
-        m.role === 'assistant' && m.streaming ? { ...m, streaming: false } : m,
+        m.role === 'assistant' && (m.streaming || rowIdSet?.has(m.id))
+          ? { ...m, streaming: false, ...(rowId ? { dbId: rowId } : {}) }
+          : m,
       )
       return patch(state, sessionId, { messages, sending: false, error: message, pendingPermissions: [] })
     }),

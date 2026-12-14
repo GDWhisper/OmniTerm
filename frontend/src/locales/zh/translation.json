@@ -895,6 +895,7 @@
   "chat.export.marker.toolCallsTitle": "### 工具调用",
   "chat.export.marker.toolTruncated": "… (省略 {{count}} 行)",
   "chat.export.marker.imageOmitted": "[图片 {{index}}：未导出（超出体积上限）]",
+  "chat.export.marker.imageOmittedCount": "[图片 {{index}}：未导出（超出体积上限，合并 {{count}} 张）]",
   "chat.export.marker.imageAlt": "图片 {{index}}",
   "chat.export.header.title": "# 会话导出：{{name}}",
   "chat.export.header.exportedAt": "导出时间：{{time}}",

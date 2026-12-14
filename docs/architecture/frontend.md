@@ -397,35 +397,60 @@ and render rich cards instead of the current text-only fallback.
   按 turn 而非按消息，防止 mid-turn SYSTEM 拆消息后每条重新获得配额。注意重置点是
   连接/turn 终态事件，重连时 `turn_state active` 会重置计数，故实为「每连接每 turn」；
   **replay 图片不经过该 turn 预算**，只受 store 的 per-message 上限约束）。
-  `prompt_done` 先取本 turn 的消息 id 快照并立即 `markDone`，随后**立即**用该快照
-  回写 cooked blocks（`syncCompletedTurn`）——不能为等缩略图而延迟：聚焦补拉会把
-  消息换成 DB 行（`id` 变化），延迟写会让快照整体失配、整次回写被跳过。迟到的
-  缩略图按同一快照补写该行（`completedTurnSyncs`，有界）；补偿写回前若发现快照 id
-  已被替换/消失则**不写**（避免残缺 turn 覆盖整行）。此时该行已由首次回写成 cooked，
-  RAW 收敛不会接管，故补偿是 **best-effort**：>64KB 的无缩略图图片会停留在占位块。
-  重放同理：`replay_end` 先 `commitReplay`，再**立即**按本次 replay 的消息 id 快照
-  做对齐/全量写回；迟到缩略图仍按同一快照补写（不另起全量同步，避免绕开对齐写回）。落库策略（`toPersistedBlocks`）：优先 `thumb`；无缩略图
+  `prompt_done` / `prompt_error` 先 flush 并取本 turn 的消息 id 快照，**立即**用该
+  快照回写 cooked blocks（`syncCompletedTurn`，两条终态共用
+  `syncCompletedTurnOnTerminal`），再由分支结束消息态（`markDone` /
+  `markError(..., row_id)`）——不能为等缩略图而延迟：聚焦补拉会把消息换成 DB 行
+  （`id` 变化），延迟写会让快照整体失配、整次回写被跳过。`prompt_error` 帧带后端
+  `row_id`（`send_prompt` 失败与崩溃看护都填）：错误路径的回写把 live 内存里的图片
+  缩略图/占位写入该行，`markError` 同步把 `row_id` 落到 `dbId`，刷新后不留空图；
+  崩溃看护与 send 失败并发时可能收到两条错误（其中一条竞速输掉 `row_id` 为缺省），
+  首个无 `row_id` 错误缓存本 turn 消息 id 快照（`pendingErrorTurnIds`），迟到带
+  `row_id` 的错误据此补回写。迟到缩略图按同一快照补写该行
+  （`completedTurnSyncs`，有界）；补偿写回前若发现快照 id 已被替换/消失则**不写**
+  （避免残缺 turn 覆盖整行）。此时该行已由首次回写成 cooked，RAW 收敛不会接管，
+  故补偿是 **best-effort**：缩略图生成失败/5s 超时（AbortSignal 取消 fetch，解码后
+  检查 signal）或 >64KB 无缩略图图片仍会停留在占位块。缩略图任务切会话时不再一律
+  丢弃：排队中未开始的任务释放、运行中 ≤2 个继续完成并回填旧会话 store+补偿写回
+  旧行。重放同理：`replay_end` 先 `commitReplay`，再**立即**按本次 replay 的消息
+  id 快照做对齐/全量写回；迟到缩略图仍按同一快照补写（不另起全量同步，避免绕开
+  对齐写回）。落库策略（`toPersistedBlocks`）：优先 `thumb`；无缩略图
   时只允许 ≤`MAX_ASSISTANT_IMAGE_FALLBACK_BYTES`（64KB，与后端 RAW 帧上限同档）的
   原图兜底；单张 >`MAX_PERSISTED_IMAGE_BYTES`、单条消息图片总量
   >`MAX_PERSISTED_IMAGE_BYTES_PER_MESSAGE` 或单条消息图片张数/总字节超
   `MAX_AGENT_IMAGES_PER_MESSAGE` / `MAX_AGENT_IMAGE_BYTES_PER_MESSAGE` 时写
   `{type:'image', data:'', omitted:true, omittedReason:'size'|'limit'}` 占位块
   （界面按原因显示不同提示）。**超限的 `limit` 占位块在同一 assistant 消息内合并成
-  一个带 `omittedCount` 的块**（从尾向前查找已有占位并累加，文本/工具块交错也合并），
-  不逐帧追加——帧数由 agent 决定，逐帧占位只是把无界增长从 base64 换成块数量（§P1）。
-  跨消息边界（mid-turn SYSTEM 拆分）每条 assistant 消息至多一个；assistant 消息数
-  由 turn 结构与 `pushSystem` 的未知帧兜底决定（后者未单独限界，属既有问题）。
-  live 期间气泡先显示原图，缩略图异步回填后改用缩略图（`imageSrc` 优先 `thumb`）；
-  点击预览用 `data` 里的原图。
-- **已知边界（需后端补存储才能闭环，2026-12-14 明示）**：后端帧窗口的单帧上限
-  （`MAX_FRAME_BYTES` 64KB）会丢弃绝大多数图片帧，`turn_snapshot` 因此拿不到刷新/
-  重连之前的图片；`joinedMidTurn` 又跳过本 turn 的 cooked 回写。`prompt_error`
-  （agent 崩溃 / 发送失败）帧没有 `row_id`，也不触发 cooked 回写。这两条路径下，
-  大图只剩 live 前端内存里的一份，刷新后不可恢复（帧窗口是崩溃恢复而非存档，与
-  其它被驱逐的结构块同一取舍）。正常在线跑完的 turn 由 `prompt_done` 的立即回写
-  + 迟到缩略图补写接管；但补偿是 best-effort：快照失配、或在缩略图完成前切会话/
-  刷新（`thumbGeneration` 拦截旧任务）时，>64KB 图片会停留在历史占位块。要覆盖这些
-  路径需后端提供有界的独立图片存储（或给 error 帧补 row_id 并只解决 error 路径）。
+  一个带 `omittedCount` 的块**（文本/工具块交错也合并，合并后跟随最新一次超限位置
+  移到尾部，不再停在首次超限处；单次批处理内按尾消息缓存图片统计，避免交错流反复
+  全量扫描 blocks），不逐帧追加——帧数由 agent 决定，逐帧占位只是把无界增长从
+  base64 换成块数量（§P1）。跨消息边界（mid-turn SYSTEM 拆分）每条 assistant 消息
+  至多一个；assistant 消息数由 turn 结构与 `pushSystem` 的未知帧兜底决定（后者未
+  单独限界，属既有问题）。live 期间气泡先显示原图，缩略图异步回填后改用缩略图
+  （`imageSrc` 优先 `thumb`）；点击预览用 `data` 里的原图。Markdown 导出对
+  `omittedCount>1` 的合并占位块显示合并张数。
+- **快照图片与 `complete`（2026-12-14）**：后端 `turn_snapshot` 的 `blocks` 已按 seq
+  合并**有界图片侧存**（`MAX_TURN_IMAGES=64` / `MAX_TURN_IMAGE_BYTES=32MiB`，见
+  backend.md），故中途刷新/重连能拿回之前的原图帧。前端解码快照后为每张图片补
+  `imageId` + 排队生成缩略图（`prepareSnapshotBlocks`，否则快照大图无 thumb 落库退化
+  占位），并用快照图片重置本 turn 图片预算；`complete=true` 表示快照覆盖整轮结构，
+  `joinedMidTurn` 不再置位，turn 结束时照常 cooked 回写（缩略图随后补写）——
+  `complete=false/缺省`（发生过非图片帧驱逐）才跳过回写保留后端原始帧行。
+  `preHydrateBuffer` 超字节上限时仍保留最新一帧，且 `turn_snapshot` 永不被后续帧
+  挤掉；状态/终态控制帧（turn_state / prompt_* / replay_*，且自身 ≤64KB）在字节
+  驱逐时同样豁免——否则 >2MiB 的图片快照会把随后的终态与 turn_state 全挤掉；豁免的
+  非快照控制帧总量另封顶 256KiB（超出按到达序丢最旧控制帧），故峰值 = 一条超大
+  快照/单帧 + 256KiB 控制帧，常量级有界（仅剩一帧或仅剩保护帧时允许超字节保留）。
+  后端 `omitted_images>0` 时前端补一个
+  合并 `limit` 占位块并耗尽本连接图片预算；解码帧上限 `MAX_BLOCKS_FRAMES=2128`
+  与后端快照上界（2000 非 pin + 64 pin + 64 侧存图片）对齐，避免长 turn 裁掉旧图。
+- **剩余已知边界（2026-12-14）**：`complete=false` 的残缺快照 turn 仍跳过 cooked
+  回写，刷新后大图只留在 live 内存一遍、再次刷新不可恢复；后端图片侧存只在活跃 turn
+  的内存里，turn 在无前端连接时结束（无人回写 cooked / 无缩略图）后，DB 原始行仍
+  无超 `MAX_FRAME_BYTES` 的原图（与其它被驱逐结构块同属「帧窗口是崩溃恢复而非存档」
+  取舍）；快照失配或缩略图超时仍停在占位块；手动 replay 路径的 `replaySync` 在切会话
+  时被清空，>64KB 图片若在 5s 缩略图窗口内切走，DB 保持立即写回时的占位块（旧会话
+  store 仍回填缩略图，属 best-effort）。
 
 ### Backend-authoritative persistence & reconnect
 
@@ -438,8 +463,8 @@ and render rich cards instead of the current text-only fallback.
 - **聚焦补拉（断连才刷）**：ACP WS 实测寿命有限（释放态稳定 125.2–125.4s 重置，见 `docs/dev/plans/2026-09-19-ws-idle-disconnect-heartbeat.md`）且后端广播无补发——断连窗口内累积器落库的内容不会随重连回到 store（hydrate 每页面生命周期只跑一次、`load_session` 只走手动恢复），聚焦回来看到旧消息，旧行为只能手动「恢复会话」或刷新页面。修复（`docs/dev/plans/2026-10-01-acp-refocus-latest-merge.md`）：`useAcpChat` 的 `ws.onclose`（非主动拆除，`unmounted` 区分；陈旧 socket 早返）置 `chatStore.needsCatchUp`；`ChatView` 在**挂载**与 `visibilitychange→visible`/`window focus` 时，`hydrated && !replaying && needsCatchUp` 才发一次 `GET /messages` 最新页（不带 cursor，后端双预算切页）经 `mergeLatestMessages` 合并，成功后清标记；fetch 失败保留标记下次重试。合并五规则：① `status==='streaming'` 行跳过（进行中 turn 归 live 路径所有——DB 那份是防抖中的原始帧，覆盖它会丢 live cooked 结构并与后续帧打架）② 同 `dbId` 原位替换（DB 权威）③ 无 dbId 的 user optimistic echo 按 text 全等去重（不双气泡；echo 只在发送成功后产生，与后端行一一对应）④ 无 dbId 的 assistant 按**精确前缀**对账被中断的 turn（补上断连期间跑完的半轮；失配则按 `createdAt` 插入——**宁添不缺**：丢整轮正文比多一个气泡更糟，与 `prependEvictedProse` 的「宁缺勿错」取向相反，那条丢的是已渲染前缀）⑤ 其余按 `createdAt` 排序插入。**③④ 的候选匹配是从尾部向前的位置无关扫描，不是只认尾部一条**：补拉常发生在 turn 结束之后，echo 后面永远跟着 assistant（健康轮带 dbId、断连轮是半截无 dbId），只认尾部永远角色对不上——DB user 行会按 `createdAt` 插成新气泡，用户消息双显示且顺序错乱（2026-10-07 正式版 codebuddy_1007-1314 实测，修复与取证见计划文末 10-07 勘误）。合并后对 `rawStored` 行做带 `dbId` 的 RAW 收敛（与 hydrate 落定路径同函数同语义，id 路径 UPDATE 不 INSERT）；并统一经 `dropInlinedSystemMessages` 按 `noticeId` 去掉 assistant 行已内联的独立 SYSTEM 消息（同一收口也用于 hydrate / 上拉前插 / turn_snapshot，避免同一 mid-turn 告知出现两次）。**本路径绝不触发全量 `syncToDb`**（幽灵行家族入口）。**补拉错峰与扫描预算**（2026-10-10 计划 ②③）：可见性/聚焦恢复的补拉不再在事件回调里同步发请求——`scheduleCatchUp` 挪进独立的短延迟任务（`requestIdleCallback` 降级 `setTimeout(0)`，Safari 无前者且移动端「空闲」可能久等；200ms timeout 上限防饿死；已排定任务去重、卸载取消），让用户的输入事件排在隐藏期积压 flush 与合并扫描之前；flush 保持同步（内容正确性，已有上限）。补拉与上拉分页**双向互斥**（`catchUpIfNeeded` 读 `loadingHistory` 早退、`loadOlderHistory` 读 `catchUpInFlightRef` 早退——刻意不把补拉也置进 `loadingHistory`：该字段驱动「正在加载更早的记录…」提示与贴底重钉，补拉复用会误显文案）。`mergeLatestMessages` rule ③④ 的尾部候选扫描宽度受 `ALIGN_SCAN_BUDGET` 界住（与 `alignReplaySyncPayload` 的对齐扫描**同源常量、同族降级**：超限即放弃该条候选匹配、按 `createdAt` 插入 = 宁添不缺的既有安全路径；不共享函数体——对齐扫描从 cursor 向后且叠加整场总量预算，方向相反，强行参数化是为共享而共享）。**`markDone` 新增 `rowId` 参**：`prompt_done` 把 `frame.row_id` 落到定稿消息的 `dbId`，让健康结束的 turn 全走规则②而非文本猜测（同 text assistant 行可合法多条，文本不是身份）。POST 封装提取为 `utils/syncMessages.ts`（`postSyncPayload`，hook 与 ChatView 共用）。**2026-10-04 勘误（移动端切后台失配）**：桌面切标签只置 hidden、JS 照跑，`ws.onclose`（服务端 ~125s idle 重置 / RST）来得及就位；移动端切后台被 OS 冻结页面（事件派发全停），WebKit 类对冻结页**不补派** onclose（`readyState` 直推 CLOSED），Chromium 类恢复到可见后才派发——迟到晚于 `visibilitychange` ⇒ 标记无人再消费，缺失 ⇒ 标记永不置位，store 陈旧直到手动刷新。故补触发点两条兜底（合并规则不动）：① **E1** `visibilitychange→visible` / `pageshow{persisted}`（bfcache 恢复）时，`appStore.isMobile` 且本次离开 ≥ `RESUME_CATCH_UP_GRACE_MS`(3s) ⇒ 直接置标记补拉一次（幂等 GET，桌面 JS 不冻结、onclose 可靠故不兜底，省流量口径不回归）；② **E2** `ChatView` 经 vanilla `useChatStore.subscribe` 监听标记 **visible 态 false→true** 立即补拉（收迟到 onclose 与可见态意外断开；补拉自身也写该字段，故不走 useSync 自反订阅）。见计划文末勘误块。
 - **贴底跟随（`autoStick`）**：贴底态从滚动几何推导（距底 `<CHAT_STICK_THRESHOLD_PX` 视为贴底），`handleScroll` 是唯一解除点（用户上翻超阈值即解除并显示「回到底部」；点按钮 / 手滚回底即恢复）。**解除判定不能只看间距**：scroll 事件只在帧边界派发，而钉底发生在 DOM 提交之后，两者之间任何非 React 来源的布局变化（图片解码完成、字体替换、定时器直写 DOM）都会让那次事件读到 ≥ 阈值的间距 → 几何-only 判定会在无任何用户操作时**永久**解除跟随（此后流式也不跟随）。故 `pinToBottom` 记下钉底后的实际 `scrollTop`（`pinnedTopRef`，浏览器夹紧后的真值；内容不足一屏时不记），`handleScroll` 只在视口移到锚点**之上**时才解除，否则补钉一次并保持跟随；贴底分支同时把锚点同步到实际位置（内容变矮时浏览器夹紧 `scrollTop`，旧锚点会失真）。贴底 effect 用 `useLayoutEffect`（绘制前钉住）而非 `useEffect`：后者要等「提交后跑 effect」排进下一轮任务，DOM 已长高而 `scrollTop` 未钉的窗口里一旦派发 scroll 事件就会被读成上翻（内层 thinking/工具容器同此约定）。**把底缘推远的不只有滚动**，故重钉是两条路径，改动时缺一不可：① 滚动内容高度的**全部**来源（`messages`、`sending` 思考指示、`replaying`、`terminalEvents`、`loadingHistory`）进贴底 effect 的 deps——往里新增条件渲染必须同步登记，否则内容长高而 deps 不动 = 无事件静默失跟；② 容器尺寸变化（键盘收放、todo 看板/权限条/输入区长高、拖面板宽度）经 `ResizeObserver` 重钉。**② 不可省**：浏览器只在滚动容器可见时才替我们保住底缘（滚动锚定），而移动端三面板同挂在一条 300% strip 上，聊天面板离屏时收缩实测底缘直接掉下去且全程不发 scroll 事件，`autoStick` 仍是 true → 切回 sidebar/files 即「没追底」且回底按钮也不显示。两条路径都以 `autoStick` 为门控，用户已上翻时一律不干预（阅读位置优先）；`autoStickRef` 与 state 同写入口，供 RO 回调读当前态而不重建 observer。
 - **浏览位置临时记忆（`utils/chatScrollMemory.ts`）**：切走 ACP 会话再回来，视口回到离开前正在读的位置（仅用户上翻浏览中）；用户主动置底或刷新页面后从底部开始。存储是模块作用域 `Map<sessionId, scrollTop>`（§P1 有界 `MAX_TRACKED_SCROLL_MEMORIES=32` + 插入序淘汰最久未写，每次写入刷新新鲜度）——刻意不用 sessionStorage（跨刷新存活，与「刷新即清」相反），与 chatStore 无 persist 同生命周期。**保存是写穿、不是切会话 cleanup 补存**：`handleScroll` 浏览态分支（用户上翻/滚动中）每次写、回底分支每次清——effect cleanup 运行时 DOM 已提交为新会话内容，读 `scrollRef` 只会拿到新会话被夹紧的位置。**清除点**（全部用户主动 `setAutoStick(true)` 路径）：滚动回底 /「回到底部」按钮 / 发送 / 重新生成；另有手动恢复——`useAcpChat` 的 `replay_start` 且 `!suppressReplay`（内容从空白重建，旧位置失去参照；suppress 的「连接即重放」不碰 store 故不清，否则空闲约 125s 一次的 WS 重连会抹掉用户正在用的浏览位置）。**恢复**：进入会话时装配一次性令牌 `pendingScrollRestoreRef`（带 sid），贴底 `useLayoutEffect` 内在 `chatState.hydrated` 门控后消费——`scrollTop` 夹紧到 `[0, maxScrollTop]` 并 `setAutoStick(false)`（「回到底部」按钮即出现），夹紧到底后 scroll 事件自然转贴底并清记忆；内容不足一屏不恢复、维持贴底。三条非直观约束：① 装令牌的 effect 必须是**声明在贴底 effect 之前的 layout effect**（同一提交按声明序执行；passive effect 赶不上贴底 effect 对本会话的第一次执行）；② 无记忆的会话进入时也显式 `setAutoStick(true)`——ChatView 跨 acp→acp 切换**不重挂载**（Layout 的 SessionView 只按 runtime_kind 做 key），不复位的话「在 A 上翻后切到 B」会让 B 停在 A 的滚动偏移上且不跟随新内容；③ 前插补偿锚点带 sid（`prependAnchorRef`），跨会话到达即丢弃（否则陈旧 scrollHeight 会被下一会话的消息变化消费）。移动端同一组件同口径；archived 只读会话同样适用。
-- **hydrated 门控**：`GET /messages` 落定前，会改动消息列表的帧（`session_update`/`turn_snapshot`/`turn_state`/`prompt_*`/`replay_start`/`replay_end`，见 `HYDRATE_GATED_FRAMES`）先入 `preHydrateBuffer`，避免抢在 hydrate 前建消息导致 hydrate 因 `messages` 非空而 bail（丢历史）；落定后经 `frameHandlerRef` 按序回放。**preHydrateBuffer 有界**（2026-10-10 计划 ⑨a）：条数 + UTF-8 字节双上限（与 `liveBuffer` 同源常量——界的是同一类「WS 照投、消费方停摆」窗口，这里停摆方是 GET 在飞）；越界**丢最旧**（新帧携带最新 seq 状态）并置 `needsCatchUp`——被丢帧内容后端累积器已落库，聚焦补拉从 DB 幂等找回；**不能**像 liveBuffer 那样越界即提前消费（hydrate 未落定前应用帧 = bail hydrate 丢整段历史）。**replay 帧必须被门控**：刷新后 replay 先于 hydrate 落定到达时 store 仍空 → `suppressReplay` 判 false → `commitReplay` 用重建消息（无 dbId）替换 → `replay_end` 全量 `syncToDb` 无 id 文本匹配失败 → INSERT 幽灵行（2026-08-18 计划 P0）。门控后 hydrate 先落定，store 已有带 dbId 的权威历史 → replay 被 suppress（内容帧丢弃、不 commitReplay 不 syncToDb）。重连（无 remount）时 `hydratedRef` 已 true，帧即时派发。
-- **turn_snapshot / turn_state**：连接时后端先发 `turn_state{active}` 再（active 时）发 `turn_snapshot{row_id, text, blocks, seq}`。`applyTurnSnapshot` 按 `row_id` 替换/收编在建 streaming 消息，并把 `inProgressSeq` 水位置为快照 seq。`turn_state{active:false}` 定稿残留 streaming 消息。**中途加入语义**：快照 blocks 同样用其全量 `text` 补被驱逐前缀（`rawFramesToBlocks(frame.blocks, frame.text)`）；收到快照即置 `joinedMidTurn`——本连接只从窗口残片重建了该 turn，`prompt_done` 时跳过 cooked 回写（否则把残缺 blocks 固化进 DB 行，早期正文永久丢失），DB 保留后端原始帧行（text 列完整，下次 hydrate 仍走前缀恢复）；turn 结束即复位，下一 turn 回写恢复。
+- **hydrated 门控**：`GET /messages` 落定前，会改动消息列表的帧（`session_update`/`turn_snapshot`/`turn_state`/`prompt_*`/`replay_start`/`replay_end`，见 `HYDRATE_GATED_FRAMES`）先入 `preHydrateBuffer`，避免抢在 hydrate 前建消息导致 hydrate 因 `messages` 非空而 bail（丢历史）；落定后经 `frameHandlerRef` 按序回放。**preHydrateBuffer 有界**（2026-10-10 计划 ⑨a）：条数 + UTF-8 字节双上限（与 `liveBuffer` 同源常量——界的是同一类「WS 照投、消费方停摆」窗口，这里停摆方是 GET 在飞）；越界**丢最旧**（新帧携带最新 seq 状态）并置 `needsCatchUp`——被丢帧内容后端累积器已落库，聚焦补拉从 DB 幂等找回（例外：仅剩最新一帧时即使超字节上限也保留、`turn_snapshot` 永不被后续帧挤掉、自身 ≤64KB 的状态/终态控制帧在字节驱逐时豁免且非快照控制帧总量封顶 256KiB，保证携带图片侧存的快照/大图 live 帧与终态不被整帧丢弃，峰值 = 一条超大快照/单帧 + 256KiB 控制帧）；**不能**像 liveBuffer 那样越界即提前消费（hydrate 未落定前应用帧 = bail hydrate 丢整段历史）。**replay 帧必须被门控**：刷新后 replay 先于 hydrate 落定到达时 store 仍空 → `suppressReplay` 判 false → `commitReplay` 用重建消息（无 dbId）替换 → `replay_end` 全量 `syncToDb` 无 id 文本匹配失败 → INSERT 幽灵行（2026-08-18 计划 P0）。门控后 hydrate 先落定，store 已有带 dbId 的权威历史 → replay 被 suppress（内容帧丢弃、不 commitReplay 不 syncToDb）。重连（无 remount）时 `hydratedRef` 已 true，帧即时派发。
+- **turn_snapshot / turn_state**：连接时后端先发 `turn_state{active}` 再（active 时）发 `turn_snapshot{row_id, text, blocks, seq, complete?}`。`applyTurnSnapshot` 按 `row_id` 替换/收编在建 streaming 消息，并把 `inProgressSeq` 水位置为快照 seq。`turn_state{active:false}` 定稿残留 streaming 消息并复位 `joinedMidTurn`。**中途加入语义**：快照 blocks 同样用其全量 `text` 补被驱逐前缀（`rawFramesToBlocks(frame.blocks, frame.text)`），图片补 `imageId`+缩略图并重置图片预算；`complete !== true` 才置 `joinedMidTurn`——此时本连接只从窗口残片重建了该 turn，终态（`prompt_done` / `prompt_error`）跳过 cooked 回写（否则把残缺 blocks 固化进 DB 行，早期正文永久丢失），DB 保留后端原始帧行（text 列完整，下次 hydrate 仍走前缀恢复）；`complete=true` 则照常回写。turn 结束/重连/`turn_state(false)` 都会复位，下一 turn 回写恢复。
 - **seq 去重**：live `session_update` 帧带 `seq`；`inProgressSeq != null && frame.seq <= inProgressSeq` 时丢弃（subscribe-before-snapshot 的重叠重复帧已体现在快照里），否则应用并推高水位。`prompt_done` 清空水位，下一 turn 从零开始。
 - **实时帧缓冲有界（`utils/liveBuffer.ts`）**：`session_update` 动作不是每帧直接进 store——攒进 `LiveBuffer`（相邻同类 prose 动作无损合并），每动画帧 `applyReplayBatch` 一次性提交，把「每 chunk 一次重渲染」降为「每帧最多一次」。**必须有上限**：隐藏页/后台标签/最小化窗口都不派发 rAF，而 WS 消息照常投递——只靠 rAF 的 flush 会让缓冲随离开时长无限累积，回来时一帧吐完半天（`applyActionsToMessages` 每个 action 全量浅拷贝消息列表，O(actions × messages)），主线程阻塞数秒（2026-10-10 用户报告的「假死」）。三条契约（`performance-and-safety.md` §P1）：① 条数（`LIVE_BUFFER_MAX_ACTIONS`=2000）+ UTF-8 字节（`LIVE_BUFFER_MAX_BYTES`=2 MiB）双上限——单条体积由 agent 决定，只限条数等于没限；② 越界即提前 flush（内容零丢失，**不静默丢弃**），单条 action 自身超预算时峰值 = 一条（同后端 `MAX_FRAME_BYTES` 取舍）；③ 相邻 prose 合并带守恒单测。另有一条 1s 兜底定时器（`LIVE_BUFFER_FLUSH_FALLBACK_MS`）覆盖 rAF 停摆窗口——它只是第二道防线：隐藏页定时器会被 Chrome 节流到 1/min、iOS 直接挂起，那时硬上限仍由「越界即 flush」守住。
 - **自动重连**（`useAcpChat`，仿 `useFileWatcher`）：WS 连接逻辑封装进 `connect()`，`onclose` 非主动拆除（`unmounted` 区分 session 切换/卸载 vs 网络断）时按指数退避 `min(1000 * 2**retry, 30000)`（1→2→4→8→cap 30s）`setTimeout(connect)`，`onopen` 成功归零 `retry`。陈旧 socket（`wsRef.current !== ws`）的迟到 `onclose` 早返避免重复调度。重连**不重发** `load_session`（保持手动 `restore()` 语义，`suppressReplay`/`isManualRestore` 不受影响），进行中 turn 由 `turn_snapshot`/`turn_state` 续接；cleanup 清 timer + 关 socket。保留原有断连时 `sending→error` 与 `queuedMessage→undelivered` 留痕；断连同时置 `needsCatchUp`（聚焦补拉，见上）。**刻意不做「聚焦即强制立即重连」**（维护者否决：翻看历史时被全重连打扰）——补拉不依赖 socket 状态，累积器独立于 WS 落库。
@@ -451,7 +476,7 @@ and render rich cards instead of the current text-only fallback.
 
   | 触发 | 发什么 | 定位键 | 为什么 |
   |---|---|---|---|
-  | `prompt_done`（每 turn） | `turnToSyncPayloadByIds` 只发**本 turn 一条**（`markDone` 前先取 `turnSyncMessageIds` 快照） | `frame.row_id`（后端行 id） | 全量重写会随会话增长变成 O(m²) 写放大。本 turn 消息原先靠 `streaming` 标记界定，但图片缩略图是异步的：现先取消息 id 快照并立即 `markDone`，随后**立即**用该快照重建载荷写回（`syncCompletedTurn`，不等待缩略图——延迟窗口会被聚焦补拉的消息 id 替换击穿）。载荷按 store 顺序合并**本 turn 的 assistant blocks + 带 `noticeId` 的 live SYSTEM 消息 blocks**——mid-turn 告知已由后端内联进该行的有序帧窗口，不回写就会在 cooked 覆盖时丢失。迟到的缩略图按 `completedTurnSyncs`（有界）再同步该行；补偿写回前若快照 id 已失配则跳过（残缺 turn 不得覆盖整行；首次回写已完成，补偿 best-effort）。**中途加入的 turn 跳过**：收到过 `turn_snapshot`（`joinedMidTurn`）说明本端 blocks 只有帧窗口残片，回写会把早期正文缺失固化进 DB——此时保留后端原始帧行（text 列完整，渲染走前缀恢复） |
+  | `prompt_done` / `prompt_error`（每 turn；错误帧带 `row_id`） | `turnToSyncPayloadByIds` 只发**本 turn 一条**（终态前先取 `turnSyncMessageIds` 快照；共用 `syncCompletedTurnOnTerminal`） | `frame.row_id`（后端行 id） | 全量重写会随会话增长变成 O(m²) 写放大。本 turn 消息原先靠 `streaming` 标记界定，但图片缩略图是异步的：现先取消息 id 快照并立即结束消息态（`markDone`/`markError`），随后**立即**用该快照重建载荷写回（`syncCompletedTurn`，不等待缩略图——延迟窗口会被聚焦补拉的消息 id 替换击穿）。错误路径回写让 live 图片缩略图/占位不因未刷机而丢失，`markError` 同时落 `dbId=row_id`。载荷按 store 顺序合并**本 turn 的 assistant blocks + 带 `noticeId` 的 live SYSTEM 消息 blocks**——mid-turn 告知已由后端内联进该行的有序帧窗口，不回写就会在 cooked 覆盖时丢失。迟到的缩略图按 `completedTurnSyncs`（有界）再同步该行；补偿写回前若快照 id 已失配则跳过（残缺 turn 不得覆盖整行；首次回写已完成，补偿 best-effort）。**不完整快照的中途加入 turn 跳过**：收到 `turn_snapshot` 且 `complete !== true`（`joinedMidTurn`）说明本端 blocks 只有帧窗口残片，回写会把早期正文缺失固化进 DB——此时保留后端原始帧行（text 列完整，渲染走前缀恢复）；`complete=true` 的快照覆盖整轮，回写照常进行 |
    | `replay_end`（手动 restore） | `alignReplaySyncPayload` 发**带 id 的对齐载荷** | 位置 + 角色 + 文本**前缀**守卫 | 手动恢复刻意不 suppress（DB 快照可能缺 thought/tool 块，必须让重放覆盖），故 `commitReplay` 必然从空白重建 store、hydrate 行的 dbId 全部丢失 → 全量无 id 载荷会被后端文本匹配判失配而 INSERT 重复 assistant 行（幽灵行家族的手动恢复入口，2026-09-19 计划 P1）。故在 `replay_start`（早于 `commitReplay`、与 `replay_end` 同在 `HYDRATE_GATED_FRAMES` 故 hydrate 必已落定）快照基线，把重放消息按「同角色 + 基线 text 是重放 text 的前缀」认回既有行。**指针只在命中时推进** ⇒ 已配对基线下标严格递增（更晚的重放消息不可能配到更早的行）+ 一行只被消费一次 ⇒ 误 UPDATE 不可能。失配一律降级为无 id（= 今天的文本匹配/INSERT），降级粒度是单条消息；整场扫描另有总量预算 `MAX_ALIGN_COMPARISONS`，超限整场降级为全量无 id 写回并 warn（不弹 UI） |
   | **hydrate 落定**（每会话一次） | `storedRawRowToSyncPayload` 只发 RAW 残留行 | `dbId`（hydrate 行的真行 id） | RAW 残留（turn 结束时前端 WS 不在线，`prompt_done` 未送达）停在原始帧包裹态，体积比 cooked 大两个数量级；hydrate 已把包裹解码成 cooked blocks，带 id 回写 → UPDATE 不 INSERT。streaming 行跳过（后端累积器仍在写，`prompt_done` 正常路径接管）。`rawStored` 标记由 `ChatView.toChatMessages` 在 hydrate 时设置（解码失败/为空的 RAW 行不标记——回写纯文本兜底会覆盖不可识别帧） |
 

@@ -417,6 +417,29 @@ describe('chatStore — queued follow-up actions', () => {
       )
       expect(limitBlocks).toHaveLength(1)
       expect(limitBlocks[0]).toMatchObject({ omittedCount: pairs })
+      // 合并占位块跟到最新一次超限位置（最后一次 text 之前），不停在首次超限处。
+      expect(blocks[blocks.length - 2]).toMatchObject({
+        type: 'image',
+        omittedReason: 'limit',
+        omittedCount: pairs,
+      })
+      expect(blocks[blocks.length - 1]).toMatchObject({ type: 'text', text: `t${pairs - 1}` })
+    })
+
+    it('moves the merged placeholder to the latest over-limit position across interleaved text', () => {
+      const blocks = buildReplayMessages([
+        { kind: 'appendText', text: 'before' },
+        { kind: 'appendImage', mimeType: 'image/png', data: '', omittedReason: 'limit' },
+        { kind: 'appendText', text: 'middle' },
+        { kind: 'appendImage', mimeType: 'image/png', data: '', omittedReason: 'limit' },
+        { kind: 'appendText', text: 'after' },
+      ])[0].blocks
+      expect(blocks).toEqual([
+        { type: 'text', text: 'before' },
+        { type: 'text', text: 'middle' },
+        { type: 'image', mimeType: 'image/png', data: '', omitted: true, omittedReason: 'limit', omittedCount: 2 },
+        { type: 'text', text: 'after' },
+      ])
     })
 
     it('keeps the omitted count when persisting the merged placeholder', () => {
@@ -508,6 +531,18 @@ describe('chatStore — queued follow-up actions', () => {
       useChatStore.getState().setPermission('s1', perm('perm-1'))
       useChatStore.getState().markError('s1', 'boom')
       expect(useChatStore.getState().states['s1'].pendingPermissions).toEqual([])
+    })
+
+    it('markError records the backend row id on finalized assistant messages', () => {
+      useChatStore.getState().addUserMessage('s1', 'q')
+      useChatStore.getState().beginPrompt('s1')
+      useChatStore.getState().applyReplayBatch('s1', [
+        { kind: 'appendText', text: 'partial' },
+      ])
+      useChatStore.getState().markError('s1', 'boom', 'row-err')
+      const assistant = useChatStore.getState().states['s1'].messages.find((m) => m.role === 'assistant')
+      expect(assistant?.streaming).toBe(false)
+      expect(assistant?.dbId).toBe('row-err')
     })
 
     it('concurrent approvals queue in arrival order (no overwrite)', () => {

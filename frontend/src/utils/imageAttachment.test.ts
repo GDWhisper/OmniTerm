@@ -127,4 +127,34 @@ describe('makeThumbnailFromBase64（agent 图片落库缩略图）', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('decode failed')))
     expect(await makeThumbnailFromBase64('AAAA', 'image/png')).toBeNull()
   })
+
+  it('respects an already-aborted signal without starting a fetch', async () => {
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
+    const controller = new AbortController()
+    controller.abort()
+    expect(await makeThumbnailFromBase64('AAAA', 'image/png', controller.signal)).toBeNull()
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('passes the abort signal to fetch so a timed-out decode can be cancelled', async () => {
+    const controller = new AbortController()
+    let seen: RequestInit | undefined
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        seen = init
+        return { blob: async () => ({}) } as Response
+      }),
+    )
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(async () => {
+        controller.abort()
+        return { width: 1, height: 1, close: vi.fn() } as unknown as ImageBitmap
+      }),
+    )
+    expect(await makeThumbnailFromBase64('AAAA', 'image/png', controller.signal)).toBeNull()
+    expect(seen?.signal).toBe(controller.signal)
+  })
 })

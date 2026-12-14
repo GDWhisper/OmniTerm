@@ -23,6 +23,8 @@ export function markdownMarkers(t: TFunction): MessageMarkdownMarkers {
     toolCallsTitle: t('chat.export.marker.toolCallsTitle'),
     toolTruncated: (omittedLines) => t('chat.export.marker.toolTruncated', { count: omittedLines }),
     imageOmitted: (index) => t('chat.export.marker.imageOmitted', { index }),
+    imageOmittedCount: (index, count) =>
+      t('chat.export.marker.imageOmittedCount', { index, count }),
     imageAlt: (index) => t('chat.export.marker.imageAlt', { index }),
   }
 }

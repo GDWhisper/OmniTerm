@@ -228,3 +228,5 @@ D2 的载体决策对 **turn 结束类**告知仍然成立：失败提示发生�
 - live 合成帧由 classifier 映射为 `appendSystemBlock`，**直接内联进尾部 assistant 消息**（不再铸独立 SYSTEM 消息）；过程容器把「结论之前」的 system 块收进折叠器，随工作块一起折叠（只读告知，不承载按钮；真正的权限审批 banner 在容器外，不受影响）。结论之后的 system 块仍留容器外原位。
 - `sync_messages` 的 cooked 回写增加守卫：载荷缺少已有内联 `noticeId` 时保留原始帧（慢消费者丢帧不静默丢数据）。
 - **历史数据不回填**：旧 system 行没有 turn 内位置锚点，无法无损重排；它们仍在原列表位置，新告知按上述路径有序。
+
+> **扩展（2026-12-14）**：`prompt_error` 帧新增可选 `row_id`（`send_prompt` 失败分支与崩溃看护 `CrashEvent{message, row_id}` 都填，与 `prompt_done.row_id` 同源）。前端错误路径据此与 `prompt_done` 共用 `syncCompletedTurnOnTerminal`：立即回写 cooked blocks（含 live 图片缩略图/占位）并把 `row_id` 落到 `dbId`，迟到缩略图仍按 `completedTurnSyncs` 补写。见 `docs/architecture/backend.md` 重连续接协议与 `docs/architecture/frontend.md`「Agent 输出的图片」。

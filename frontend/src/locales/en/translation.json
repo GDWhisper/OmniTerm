@@ -895,6 +895,7 @@
   "chat.export.marker.toolCallsTitle": "### Tool calls",
   "chat.export.marker.toolTruncated": "… ({{count}} lines omitted)",
   "chat.export.marker.imageOmitted": "[Image {{index}}: not exported (over the size limit)]",
+  "chat.export.marker.imageOmittedCount": "[Image {{index}}: not exported (over the size limit, {{count}} images merged)]",
   "chat.export.marker.imageAlt": "Image {{index}}",
   "chat.export.header.title": "# Session export: {{name}}",
   "chat.export.header.exportedAt": "Exported at: {{time}}",

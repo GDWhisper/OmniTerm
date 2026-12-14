@@ -12,6 +12,9 @@ describe('markdownMarkers', () => {
     expect(m.toolCallsTitle).toBe('chat.export.marker.toolCallsTitle|{}')
     expect(m.toolTruncated(12)).toBe('chat.export.marker.toolTruncated|{"count":12}')
     expect(m.imageOmitted(3)).toBe('chat.export.marker.imageOmitted|{"index":3}')
+    expect(m.imageOmittedCount?.(3, 12)).toBe(
+      'chat.export.marker.imageOmittedCount|{"index":3,"count":12}',
+    )
     expect(m.imageAlt(1)).toBe('chat.export.marker.imageAlt|{"index":1}')
   })
 })

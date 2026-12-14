@@ -144,6 +144,17 @@ describe('messageToMarkdown 图片渲染', () => {
     expect(md).not.toContain('data:image')
   })
 
+  it('合并的超限占位块在导出中显示合并张数', () => {
+    const md = messageToMarkdown(
+      msg('assistant', [
+        image({ data: '', omitted: true, omittedReason: 'limit', omittedCount: 12 }),
+      ]),
+      { now: NOW, images: 'inline' },
+    )
+    expect(md).toContain('合并 12 张')
+    expect(md).not.toContain('data:image')
+  })
+
   it('omit 模式对占位图片同样不输出（单条复制语义不变）', () => {
     const md = messageToMarkdown(
       msg('assistant', [image({ data: '', omitted: true })]),
