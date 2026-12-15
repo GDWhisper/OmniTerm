@@ -53,6 +53,10 @@ describe('Terminal mobile', () => {
     await vi.waitFor(() => {
       expect(container.textContent).toContain('选择或创建一个会话')
     })
+    const bar = container.querySelector<HTMLElement>('.panel-title-bar')!
+    expect(bar.textContent).toContain('◆')
+    expect(bar.textContent).toContain('terminal')
+    expect(bar.querySelector('.title-bar-session-name')).toBeNull()
     root.unmount()
     document.body.removeChild(container)
   })
@@ -84,6 +88,56 @@ describe('Terminal mobile', () => {
     })
     root.unmount()
     document.body.removeChild(container)
+  })
+
+  it('replaces the TERMINAL decoration with the session name', async () => {
+    i18n.changeLanguage('en')
+    useAppStore.setState({
+      isMobile: true,
+      activeSessionId: null,
+      activeExternalSession: 'tmux-demo',
+    })
+    const container = document.createElement('div')
+    Object.defineProperty(container, 'clientWidth', { value: 800, configurable: true })
+    Object.defineProperty(container, 'clientHeight', { value: 600, configurable: true })
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    root.render(
+      <I18nextProvider i18n={i18n}>
+        <AttentionProvider>
+          <Terminal />
+        </AttentionProvider>
+      </I18nextProvider>
+    )
+    await vi.waitFor(() => {
+      expect(container.querySelector('.panel-title-bar')).toBeTruthy()
+    })
+    const bar = container.querySelector<HTMLElement>('.panel-title-bar')!
+    expect(bar.querySelector('.title-bar-session-name')?.textContent).toBe('tmux-demo')
+    expect(bar.textContent).not.toContain('◆')
+    const spans = Array.from(bar.querySelectorAll('span')).map((el) => el.textContent)
+    expect(spans).not.toContain('terminal')
+    root.unmount()
+    document.body.removeChild(container)
+    useAppStore.setState({ activeExternalSession: null })
+  })
+
+  it('falls back to the TERMINAL decoration when the session name is unavailable', async () => {
+    i18n.changeLanguage('en')
+    useAppStore.setState({
+      isMobile: true,
+      activeSessionId: 'sess-1',
+      activeExternalSession: null,
+      sessions: {},
+    })
+    const { container, root } = await renderTerminal()
+    const bar = container.querySelector<HTMLElement>('.panel-title-bar')!
+    expect(bar.textContent).toContain('◆')
+    expect(bar.textContent).toContain('terminal')
+    expect(bar.querySelector('.title-bar-session-name')).toBeNull()
+    root.unmount()
+    document.body.removeChild(container)
+    useAppStore.setState({ activeSessionId: null })
   })
 })
 

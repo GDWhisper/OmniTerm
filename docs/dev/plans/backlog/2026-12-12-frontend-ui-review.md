@@ -115,6 +115,7 @@
 - `.title-bar-session-name`：reader 12px、奶白 **0.92**（审核修正，0.72 仅 3.55:1；实测 4.72:1 / AA）、`max-width: 42%`、单行 ellipsis、`text-transform: none`，完整名放 `title` 属性。
 - 名称走 `utils/sessionDisplayName` **单一真源**（`name → agent_title → 宿主默认名 → 未命名`）：Terminal 从 `activeExternalSession` / `findSessionById` / archived 兜底取会话记录后调 `sessionDisplayName`，选择器返回字符串（轮询不触发重渲染）；ChatView 复用已有 `activeSession` + `agents` + `sessionDisplayNameOf`。审核发现原实现直接读 `.name`，未手写名的会话（新建 ACP、FileManager 开终端）标题栏会空白。
 - `ChatView.titlebar.test.tsx` 由 1 例扩到 3 例：有 `name`、仅 `agent_title`、两者都缺（显示「未命名」兜底），钉住名称与 `title` 属性。
+- **勘误（2026-12-14）**：用户反馈「`◆ CHAT` + 会话名」并排显得丑。有活动会话时改为**会话名直接替换装饰标题**（Chat / Terminal 同口径，无会话空态或会话名暂不可用时保留 `◆ chat` / `◆ terminal`），`.title-bar-session-name` 的 `max-width` 随之由 42% 放宽到 60%；`ChatView.titlebar.test.tsx` 补 2 例（装饰被替换 / 无会话空态保留装饰），`Terminal.test.tsx` 补 2 例并扩展空态用例断言（空态保留装饰 / 外部会话名替换装饰 / 名称不可用回退装饰）。
 
 **验证**：`tsc -b` 无错、`pnpm lint` 0 error、前端 1566 个测试通过；实机 1440×900 与 390×844 抽查：GIT 按钮硬投影 / 半径 0、移动底栏 nav 与按钮半径 0、新建会话弹窗无任何非零圆角、Tab 焦点框可见、聊天标题栏显示会话名。
 

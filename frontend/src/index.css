@@ -2083,7 +2083,9 @@ body.parchment-texture {
    （0.72 时仅 3.55:1），暗色底 #2A2520 上 11.74:1。 */
 .panel-title-bar .title-bar-session-name {
   min-width: 0;
-  max-width: 42%;
+  /* 会话名现在直接占据标题位（不再与 `◆ CHAT` 装饰并排），右缘给模式徽章 /
+     用量 / 状态徽标留足空间；不确定宽时仍由 flex-shrink 继续压缩。 */
+  max-width: 60%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

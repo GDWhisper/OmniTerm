@@ -261,11 +261,11 @@ flex 行内的长文本（如复选框 label 里的分支名）额外需两件�
 }
 ```
 
-**Content pattern**: `[decorator] TITLE [session name] [.title-bar-spacer] [.title-bar-badge]`
+**Content pattern**: `[decorator] TITLE [.title-bar-spacer] [.title-bar-badge]`；终端 / 聊天面板有活动会话时，**会话名直接替换 `◆ CHAT` / `◆ TERMINAL` 装饰占据标题位**（不再并排叠两层），无会话空态（或会话名暂不可用）才保留装饰标题。
 
 - `.title-bar-spacer` — `margin-left: auto`, pushes right-side items to the end
 - `.title-bar-badge` — small status pill (e.g. `LIVE`), dark background + green text
-- `.title-bar-session-name` — 当前会话名（终端 / 聊天标题栏）：reader 字体 12px、`rgba(250,242,222,0.92)`（亮色木条上 0.72 仅 3.55:1，不过 AA）、`max-width: 42%`、单行 ellipsis，完整名放 `title` 属性；**不做 uppercase**（会话名区分大小写）。侧栏收起或滚走时，这是确认「正在操作哪个会话」的线索；装饰性标题与名称之间不额外加分隔符
+- `.title-bar-session-name` — 当前会话名（终端 / 聊天标题栏）：reader 字体 12px、`rgba(250,242,222,0.92)`（亮色木条上 0.72 仅 3.55:1，不过 AA）、`max-width: 60%`、单行 ellipsis，完整名放 `title` 属性；**不做 uppercase**（会话名区分大小写）。侧栏收起或滚走时，这是确认「正在操作哪个会话」的线索；它取代装饰标题，故与装饰间不再有并存关系
 
 The sidebar logo uses a separate `.logo-title-bar` with larger padding (`14px 10px`) and the `.font-logo` wordmark.
 

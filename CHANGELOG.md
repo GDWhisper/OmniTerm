@@ -55,6 +55,7 @@ Prefix each entry with the area it affects:
 
 ### Changed
 
+- [frontend] 终端 / 聊天标题栏有活动会话时改由会话名直接替换 `◆ TERMINAL` / `◆ CHAT` 装饰标题（不再并排叠两层），`.title-bar-session-name` 可用宽度随之由 42% 放宽到 60%；无会话空态或会话名暂不可用时仍保留装饰 (`frontend/src/components/Terminal/Terminal.tsx`、`frontend/src/components/Chat/ChatView.tsx`、`frontend/src/index.css`) (2026-12-14 21:50)
 - [frontend] ACP 聊天新增「提问导航」：桌面右侧 44px 书签栏（每条已送达用户消息一枚编号书签，hover 预览，点击跳回并高亮；只列最近 50 条并用 `+N` 显式标注更早数量），移动端 18×54px 短把手点按展开提问列表；设置 → 会话改为「书签栏 / 顶部卡片 / 关闭」三态（默认书签栏，旧 `omniterm_last_prompt_card` 自动迁移：`true`→书签栏、`false`→关闭），顶部「上次输入」卡片保留为 `Top Card` 形态 (`frontend/src/components/Chat/ChatPromptRail.tsx`、`ChatPromptHandle.tsx`、`usePromptNav.ts`、`frontend/src/utils/promptNavMode.ts`、`frontend/src/components/Chat/ChatView.tsx`、`frontend/src/components/Settings/Settings.tsx`、`frontend/src/stores/appStore.ts`) (2026-12-14 03:14)
 - [frontend] 「上次输入」悬浮卡片从消息区顶部居中改为顶部靠右（贴消息列右缘、跨过滚动条槽与用户气泡同侧），并在设置 → 会话（SESSIONS）新增「Show Last Prompt Card」开关（默认开，localStorage 持久化）；关闭后卡片不再渲染 (`frontend/src/components/Chat/ChatView.tsx`、`frontend/src/components/Settings/Settings.tsx`、`frontend/src/stores/appStore.ts`) (2026-12-14 01:30)
 

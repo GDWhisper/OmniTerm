@@ -1158,13 +1158,10 @@ export function ChatView() {
       }}
     >
       <div className="panel-title-bar">
-        <span>◆</span>
-        <span>chat</span>
-        {activeSession && (
-          <span className="title-bar-session-name" title={activeSessionName}>
-            {activeSessionName}
-          </span>
-        )}
+        {/* 有会话时由会话名直接占据标题位，不再叠一层 `◆ CHAT` 装饰 */}
+        <span className="title-bar-session-name" title={activeSessionName}>
+          {activeSessionName}
+        </span>
         {chatState.mode && (
           <span
             title={chatState.mode}
