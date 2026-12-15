@@ -523,6 +523,7 @@
   "drawer.outsideSaveConfirm": "Save anyway",
   "drawer.outsideSkipCheckbox": "Don't remind me for this workspace",
   "drawer.unsupportedPreview": "Preview not supported for this file type",
+  "drawer.fileNotFound": "File not found — it may have been deleted or moved",
   "drawer.loading": "Loading...",
   "drawer.retry": "Retry",
   "drawer.preview": "Preview",

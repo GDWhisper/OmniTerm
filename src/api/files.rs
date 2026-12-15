@@ -930,10 +930,30 @@ async fn read_file(State(state): State<AppState>, Query(q): Query<FileQuery>) ->
             (StatusCode::OK, Json(json!({ "content": serde_json::Value::Null, "is_text": false })))
         }
         Err(e) => {
+            // 路径不存在 / 已被外部删除：结构化错误码交给前端做 i18n 文案，
+            // 而不是把 io::Error 原文（"No such file or directory (os error 2)"）
+            // 直接展示给用户。前端在抽屉打开后又删文件时依赖此分支。
+            if is_not_found_error(&e) {
+                return (
+                    StatusCode::NOT_FOUND,
+                    Json(json!({ "error": "not_found", "code": "not_found" })),
+                );
+            }
             error!("read_file failed: {}", e);
             (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() })))
         }
     }
+}
+
+/// 读取失败是否因为路径不存在：相对路径经 `sanitize_path` 返回
+/// [`fs::PathNotFoundError`]，绝对路径直接透出 `tokio::fs` 的 io::Error（NotFound）。
+/// 均按错误类型判定，不做文案匹配。
+fn is_not_found_error(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| {
+        c.is::<fs::PathNotFoundError>()
+            || c.downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
+    })
 }
 
 async fn write_file(
@@ -1822,6 +1842,51 @@ mod handler_tests {
             StatusCode::INTERNAL_SERVER_ERROR,
             "non-git escape must still be rejected"
         );
+    }
+
+    #[tokio::test]
+    async fn read_file_missing_returns_404_with_structured_error() {
+        let state = test_state().await;
+        let (base, _outside) = fixture_session(&state).await;
+
+        // 相对路径（经 sanitize_path 的 "path does not exist" 文本错误）
+        let res = read_file(State(state.clone()), Query(session_query("missing.json", None)))
+            .await
+            .into_response();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        let body = to_bytes(res.into_body(), 64 * 1024).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["code"], "not_found");
+        assert_eq!(v["error"], "not_found");
+
+        // 绝对路径（直接透出 tokio::fs 的 io::ErrorKind::NotFound）
+        let abs = base.join("also-missing.json");
+        let res =
+            read_file(State(state.clone()), Query(session_query(abs.to_str().unwrap(), None)))
+                .await
+                .into_response();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        let body = to_bytes(res.into_body(), 64 * 1024).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["code"], "not_found");
+
+        // 非「不存在」的失败（读取目录 → EISDIR）仍是 500，不被误判为 404
+        std::fs::create_dir_all(base.join("a-dir.json")).unwrap();
+        let res = read_file(State(state.clone()), Query(session_query("a-dir.json", None)))
+            .await
+            .into_response();
+        assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+        // 文件存在时正常读取文本
+        std::fs::write(base.join("ok.json"), b"{\"a\":1}").unwrap();
+        let res = read_file(State(state.clone()), Query(session_query("ok.json", None)))
+            .await
+            .into_response();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = to_bytes(res.into_body(), 64 * 1024).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["content"], "{\"a\":1}");
+        assert_eq!(v["is_text"], true);
     }
 }
 

@@ -523,6 +523,7 @@
   "drawer.outsideSaveConfirm": "仍然保存",
   "drawer.outsideSkipCheckbox": "暂时别提醒我",
   "drawer.unsupportedPreview": "不支持预览此文件类型",
+  "drawer.fileNotFound": "文件不存在，可能已被删除或移动",
   "drawer.loading": "加载中...",
   "drawer.retry": "重试",
   "drawer.preview": "预览",
