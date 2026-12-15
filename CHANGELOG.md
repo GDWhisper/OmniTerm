@@ -60,6 +60,7 @@ Prefix each entry with the area it affects:
 
 ### Fixed
 
+- [backend] 修正 ACP 会话 `tok/s` 估算对中文输出系统性低报：tps 分子由「所有字符 ÷ 4」改为按字符类别加权（ASCII 仍 0.25 token/字，非 ASCII 0.625 token/字），中文为主体的 turn 读数不再只有网关实测值的一半左右 (`src/acp/turn_accumulator.rs`) (2026-12-14 20:35)
 - [backend] ACP turn 累积器为 agent 输出图片增加有界侧存（64 张 / 32MiB 原始帧字节，超限拒新）：超 `MAX_FRAME_BYTES` 或被帧窗口驱逐的图片帧不再丢失，按原 seq 合并进 `turn_snapshot`，同时不下沉进防抖落库的 `blocks`（避免每 tick 重写 MB 级行）；`turn_snapshot` 增 `complete` 标记（非图片结构帧未被驱逐才为 true）。`prompt_error` 帧补可选 `row_id`（`send_prompt` 失败与崩溃看护两条路径），被图片预算拒收的张数随 `turn_snapshot.omitted_images` 下发，空闲会话连接不构造完整快照，前端据此在错误路径同样回写 cooked blocks (`src/acp/turn_accumulator.rs`、`src/acp/client.rs`、`src/ws/acp.rs`) (2026-12-14 07:22)
 - [frontend] 接住后端快照图片与错误回写：`turn_snapshot` 图片补 `imageId`/缩略图并重置 turn 图片预算，`complete=true` 的正常回写不再被中途加入门控跳过；`prompt_error{row_id}` 触发立即 cooked 回写 + 迟到缩略图补写并把 `rowId` 落到 `dbId`（崩溃/失败并发两条错误乱序时迟到的 `row_id` 仍能补回写）；同时修复 5s 超时未取消底层缩略图解码（AbortSignal）、切会话丢弃在途缩略图、交错超限流反复全量扫描占位块（批内缓存 + 合并占位移至最新位置）与 Markdown 导出不显示合并计数 (`frontend/src/hooks/useAcpChat.ts`、`frontend/src/stores/chatStore.ts`、`frontend/src/utils/imageAttachment.ts`、`frontend/src/utils/messageMarkdown.ts`、`frontend/src/locales/{en,zh}/translation.json`) (2026-12-14 07:22)
 

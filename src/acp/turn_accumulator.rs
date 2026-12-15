@@ -199,9 +199,19 @@ const _: () =
 // 翻盘后计算迁到后端作为唯一真相源、前端只显示（详见 work-time 计划 E23）。数值
 // 语义必须与原前端实现逐条对齐：回归向量见本文件 `mod tests` 的「速率与工具记账」区。
 
-/// 字符→token 的换算比：ACP 无输出 token 字段（`usage_update` 只是上下文配额），
-/// 按「输出字符数 ÷ 4」估算（E13）。
-const CHARS_PER_TOKEN: u64 = 4;
+/// 输出权重单位 → token 的换算比（E27）：ASCII 按「4 字符 / token」折算，
+/// 中文等非 ASCII 按「1.6 字符 / token」（0.625 token/字）折算。ACP 无输出
+/// token 字段（`usage_update` 只是上下文配额），只能按输出文本估算。
+///
+/// 旧口径把所有 UTF-16 单元一律按 4 字符 / token（E13），对英文/代码成立，但
+/// BPE tokenizer 对 CJK 通常是 0.5–0.75 token/字、即约 1.3–2 字符 / token；
+/// 用 4 会把中文会话的分子压到实际约一半（实测 171 字中文 50 ASCII 的 turn：
+/// 旧估 42.75 token / 379ms → 112.7 tok/s，网关实际 200+）。改为按字符类别
+/// 加权：ASCII 1 字 = 2 单位，非 ASCII 1 字 = 5 单位，8 单位 = 1 token
+/// （ASCII 0.25 token/字不变；CJK 0.625 token/字取常见 tokenizer 区间中值）。
+const OUTPUT_UNITS_PER_TOKEN: u64 = 8;
+const ASCII_CHAR_OUTPUT_UNITS: u64 = 2;
+const NON_ASCII_CHAR_OUTPUT_UNITS: u64 = 5;
 
 /// 相邻输出 chunk 间隔超过该值即视为一次「停顿」：模型停止吐字（工具执行 /
 /// 审批等待 / 思考间隙 / agent 循环空档），停顿段不计入速度分母（E20 白名单）。
@@ -281,8 +291,8 @@ struct TurnState {
     last_timing: Option<TurnTiming>,
     /// 当前输出 burst（连续流式段，tps 白名单分母）；`None` = 尚无或已归入合计。
     burst: Option<OutputBurst>,
-    /// 已闭合 burst 的字符合计（tps 分子存量）。
-    stream_chars: u64,
+    /// 已闭合 burst 的输出权重单位合计（tps 分子存量）。
+    stream_units: u64,
     /// 已闭合 burst 的时长合计（ms；tps 分母存量）。
     stream_ms: u64,
     /// 显式 `in_progress` 且尚未结束的工具 id 集合（执行并集的成员）。
@@ -346,11 +356,11 @@ struct TurnState {
     dirty: bool,
 }
 
-/// 当前输出 burst：首 / 末 chunk 时刻与字符数（tps 白名单分母的开放段）。
+/// 当前输出 burst：首 / 末 chunk 时刻与输出权重单位数（tps 白名单分母的开放段）。
 struct OutputBurst {
     first: Instant,
     last: Instant,
-    chars: u64,
+    units: u64,
 }
 
 /// tps 与工具耗时的计算全部落在这些方法上（口径见模块头与常量注释）。所有方法
@@ -391,27 +401,27 @@ impl TurnState {
         self.tool_head_ms + self.open_tail_ms(now)
     }
 
-    /// 输出活跃时长与字符（tps 分子/分母）= 已闭合 burst 合计 + 当前 burst 至今；
+    /// 输出活跃时长与输出权重单位（tps 分子/分母）= 已闭合 burst 合计 + 当前 burst 至今；
     /// 停顿超过 [`OUTPUT_GAP_MS`] 则当前 burst 闭合在末 chunk（其测得时长已入
     /// 合计，读数冻结不随等待下跌）。零长度 burst（整段只有一个 chunk）既不带
-    /// 时长也不带字符——没有可测窗口就不虚构（E17 同款取舍）。
+    /// 时长也不带输出——没有可测窗口就不虚构（E17 同款取舍）。
     fn stream_totals(&self, now: Instant) -> (u64, u64) {
-        let mut chars = self.stream_chars;
+        let mut units = self.stream_units;
         let mut ms = self.stream_ms;
         if let Some(b) = &self.burst {
             let end = if ms_between(b.last, now) > OUTPUT_GAP_MS { b.last } else { now };
             if end > b.first {
-                chars += b.chars;
+                units += b.units;
                 ms += ms_between(b.first, end);
             }
         }
-        (chars, ms)
+        (units, ms)
     }
 
     /// 实时速率估算（tokens/s）；无可测窗口 / 无输出 → `None`。
     fn tps(&self, now: Instant) -> Option<f64> {
-        let (chars, ms) = self.stream_totals(now);
-        compute_tps(chars, ms)
+        let (units, ms) = self.stream_totals(now);
+        compute_tps(units, ms)
     }
 
     /// 可归因于工具的时长（ms，已扣审批与生成窗口）。`None` = 跟踪越界失效；
@@ -434,24 +444,24 @@ impl TurnState {
         }
     }
 
-    /// 输出字符到达：tps 白名单记账 + 推进工具展示的「末次输出」锚点（E18/E19）。
+    /// 输出权重单位到达：tps 白名单记账 + 推进工具展示的「末次输出」锚点（E18/E19）。
     /// 间隔 ≤ [`OUTPUT_GAP_MS`] 归入当前 burst；超阈值先闭合旧 burst（零长度不带
-    /// 字符）再新起一段——中间的静默（工具执行 / 审批 / agent 循环）不进任何
+    /// 输出）再新起一段——中间的静默（工具执行 / 审批 / agent 循环）不进任何
     /// 一边的分母。tps 不依赖工具状态，故工具跟踪失效不影响本记账。
-    fn stats_on_output(&mut self, chars: u64, now: Instant) {
+    fn stats_on_output(&mut self, units: u64, now: Instant) {
         let gap_closed =
             self.burst.as_ref().is_none_or(|b| ms_between(b.last, now) > OUTPUT_GAP_MS);
         if gap_closed {
             if let Some(b) = self.burst.take()
                 && b.last > b.first
             {
-                self.stream_chars += b.chars;
+                self.stream_units += b.units;
                 self.stream_ms += ms_between(b.first, b.last);
             }
-            self.burst = Some(OutputBurst { first: now, last: now, chars: 0 });
+            self.burst = Some(OutputBurst { first: now, last: now, units: 0 });
         }
         if let Some(b) = self.burst.as_mut() {
-            b.chars += chars;
+            b.units += units;
             b.last = now;
         }
         self.last_output_work_ms = Some(self.work_elapsed_ms(now));
@@ -519,7 +529,7 @@ impl TurnState {
     /// `begin_turn` 的速率与工具记账重置。
     fn reset_stats(&mut self) {
         self.burst = None;
-        self.stream_chars = 0;
+        self.stream_units = 0;
         self.stream_ms = 0;
         self.active_tools.clear();
         self.tool_union_since_ms = None;
@@ -532,11 +542,11 @@ impl TurnState {
 }
 
 /// 无输出 / 无有效时长不渲染，非有限输入或溢出绝不返回 Infinity/NaN。
-fn compute_tps(output_chars: u64, elapsed_ms: u64) -> Option<f64> {
-    if output_chars == 0 || elapsed_ms == 0 {
+fn compute_tps(output_units: u64, elapsed_ms: u64) -> Option<f64> {
+    if output_units == 0 || elapsed_ms == 0 {
         return None;
     }
-    let tps = output_chars as f64 / CHARS_PER_TOKEN as f64 / (elapsed_ms as f64 / 1000.0);
+    let tps = output_units as f64 / OUTPUT_UNITS_PER_TOKEN as f64 / (elapsed_ms as f64 / 1000.0);
     if tps.is_finite() { Some(tps) } else { None }
 }
 
@@ -884,8 +894,8 @@ impl TurnAccumulator {
             }
             // 输出速率与工具耗时记账（口径见常量注释）：只认正文/思考的文本增量
             // 与显式执行状态。一帧至多属一类，采样时刻取实际到达时刻。
-            if let Some(chars) = output_chars(&notification.update) {
-                st.stats_on_output(chars, Instant::now());
+            if let Some(units) = output_units(&notification.update) {
+                st.stats_on_output(units, Instant::now());
             } else if let Some((id, status)) = tool_status_update(&notification.update) {
                 st.stats_on_tool(id, status, Instant::now());
             }
@@ -1326,12 +1336,19 @@ fn agent_thought_text(update: &SessionUpdate) -> Option<&str> {
     None
 }
 
-/// 本帧的输出字符数（tps 分子）：正文与思考的文本块按 **UTF-16 单元**计——与
-/// 旧前端 `action.text.length` 同口径，保证既有读数（及 E20 的校准）逐字延续；
-/// 非文本内容（图片等）不计（前端分类器同样不产出 text action）。
-fn output_chars(update: &SessionUpdate) -> Option<u64> {
+/// 本帧的输出权重单位（tps 分子）：正文与思考的文本块按字符类别加权——ASCII
+/// 1 字 2 单位（0.25 token），非 ASCII 1 字 5 单位（0.625 token）；权重口径见
+/// [`OUTPUT_UNITS_PER_TOKEN`]。按 Unicode 标量而非 UTF-16 单元迭代：emoji（代理
+/// 对）在旧口径里按 2 计，现按 1 个非 ASCII 字计。非文本内容（图片等）不计
+/// （前端分类器同样不产出 text action）。
+fn output_units(update: &SessionUpdate) -> Option<u64> {
     let text = agent_message_text(update).or_else(|| agent_thought_text(update))?;
-    Some(text.encode_utf16().count() as u64)
+    Some(text.chars().map(char_output_units).sum())
+}
+
+/// 单个字符的输出权重单位（见 [`OUTPUT_UNITS_PER_TOKEN`]）。
+fn char_output_units(c: char) -> u64 {
+    if c.is_ascii() { ASCII_CHAR_OUTPUT_UNITS } else { NON_ASCII_CHAR_OUTPUT_UNITS }
 }
 
 /// 本帧携带的工具执行状态：`(toolCallId, status)`。
@@ -2365,14 +2382,14 @@ mod tests {
         ToolCallStatus::InProgress
     }
 
-    /// `char/4/(ms/1000)` 的换算与三态：0 输出 / 0 时长 → `None`，不产生 NaN/Inf。
+    /// `units/8/(ms/1000)` 的换算与三态：0 输出 / 0 时长 → `None`，不产生 NaN/Inf。
     #[test]
     fn compute_tps_converts_and_rejects_zero() {
         assert_eq!(compute_tps(0, 1_000), None);
-        assert_eq!(compute_tps(40, 0), None);
-        assert_eq!(compute_tps(40, 1_000), Some(10.0));
-        assert_eq!(compute_tps(80, 2_000), Some(10.0));
-        assert_eq!(compute_tps(20, 1_000), Some(5.0));
+        assert_eq!(compute_tps(80, 0), None);
+        assert_eq!(compute_tps(80, 1_000), Some(10.0));
+        assert_eq!(compute_tps(160, 2_000), Some(10.0));
+        assert_eq!(compute_tps(40, 1_000), Some(5.0));
     }
 
     /// 首字前的等待不进分母：解码窗口从首个输出起算（E17）。单 chunk 无可测窗口。
@@ -2383,10 +2400,10 @@ mod tests {
         begin_turn_at(&acc, base);
         let mut st = acc.inner.lock().expect("lock");
 
-        st.stats_on_output(1_200, at(base, 8_000));
+        st.stats_on_output(2_400, at(base, 8_000));
         assert_eq!(st.tps(at(base, 8_000)), None, "单 chunk 无可测窗口，不把等待算成生成");
-        st.stats_on_output(1_200, at(base, 9_000));
-        assert_tps(st.tps(at(base, 9_000)), 600.0); // 2_400 字符 ÷ 4 ÷ 1s
+        st.stats_on_output(2_400, at(base, 9_000));
+        assert_tps(st.tps(at(base, 9_000)), 600.0); // 4_800 单位 ÷ 8 ÷ 1s
     }
 
     /// 输出间隔 ≤ 阈值归入同一 burst（窗口延长到 now）；超阈值闭合在末 chunk。
@@ -2397,10 +2414,10 @@ mod tests {
         begin_turn_at(&acc, base);
         let mut st = acc.inner.lock().expect("lock");
 
-        st.stats_on_output(400, at(base, 0));
-        st.stats_on_output(400, at(base, 800));
-        assert_tps(st.tps(at(base, 1_700)), 800.0 / 4.0 / 1.7);
-        assert_tps(st.tps(at(base, 2_000)), 800.0 / 4.0 / 0.8);
+        st.stats_on_output(800, at(base, 0));
+        st.stats_on_output(800, at(base, 800));
+        assert_tps(st.tps(at(base, 1_700)), 1_600.0 / 8.0 / 1.7);
+        assert_tps(st.tps(at(base, 2_000)), 1_600.0 / 8.0 / 0.8);
     }
 
     /// 审批挂起期间读数冻结在最后测得值（burst 已闭合），解除后新输出另起一段。
@@ -2411,18 +2428,18 @@ mod tests {
         begin_turn_at(&acc, base);
         let mut st = acc.inner.lock().expect("lock");
 
-        st.stats_on_output(400, at(base, 1_000));
-        st.stats_on_output(400, at(base, 2_000)); // burst [1s,2s]
+        st.stats_on_output(800, at(base, 1_000));
+        st.stats_on_output(800, at(base, 2_000)); // burst [1s,2s]
         open_wait(&mut st, at(base, 2_000));
         // 挂 5 分钟：burst 早已闭合，读数一动不动，不随真人思考时间跌落。
         assert_tps(st.tps(at(base, 300_000)), 200.0);
         close_wait(&mut st, at(base, 302_000));
         assert_tps(st.tps(at(base, 302_000)), 200.0);
-        // 恢复吐字：间隔远超阈值 → 新开一段，两段字符合计 ÷ 合计时长。
-        st.stats_on_output(800, at(base, 303_000));
+        // 恢复吐字：间隔远超阈值 → 新开一段，两段输出合计 ÷ 合计时长。
+        st.stats_on_output(1_600, at(base, 303_000));
         assert_tps(st.tps(at(base, 303_000)), 200.0);
-        st.stats_on_output(800, at(base, 304_000));
-        assert_tps(st.tps(at(base, 304_000)), 300.0); // 2_400 字符 ÷ 2s
+        st.stats_on_output(1_600, at(base, 304_000));
+        assert_tps(st.tps(at(base, 304_000)), 300.0); // 4_800 单位 ÷ 8 ÷ 2s
     }
 
     /// 审批挂起与工具并集同时冻住；挂起段不计入工具，tps 只看输出流（白名单）。
@@ -2433,12 +2450,12 @@ mod tests {
         begin_turn_at(&acc, base);
         let mut st = acc.inner.lock().expect("lock");
 
-        st.stats_on_output(400, at(base, 0));
+        st.stats_on_output(800, at(base, 0));
         st.stats_on_tool("a", &in_progress(), at(base, 1_000));
         open_wait(&mut st, at(base, 2_000));
         assert_eq!(st.tool_elapsed_ms(at(base, 120_000)), Some(1_000), "并集跨度冻在挂起那刻");
         assert_eq!(st.tps(at(base, 120_000)), None, "单 chunk 无可测窗口");
-        st.stats_on_output(400, at(base, 60_000));
+        st.stats_on_output(800, at(base, 60_000));
         assert_eq!(st.tps(at(base, 60_000)), None);
         close_wait(&mut st, at(base, 122_000));
         assert_eq!(st.work_elapsed_ms(at(base, 122_000)), 2_000, "挂起的 120s 不算工作");
@@ -2455,7 +2472,7 @@ mod tests {
         let mut st = acc.inner.lock().expect("lock");
 
         st.stats_on_tool("a", &in_progress(), at(base, 1_000));
-        st.stats_on_output(1_200, at(base, 4_000));
+        st.stats_on_output(2_400, at(base, 4_000));
         assert_eq!(st.tps(at(base, 4_000)), None, "零长度窗口，不把工具时间算成生成");
         st.stats_on_tool("a", &ToolCallStatus::Completed, at(base, 6_000));
         assert_eq!(st.tps(at(base, 6_000)), None);
@@ -2476,18 +2493,18 @@ mod tests {
 
         st.stats_on_tool("a", &in_progress(), at(base, 1_000));
         assert_eq!(st.tool_elapsed_ms(at(base, 2_000)), Some(1_000));
-        st.stats_on_output(400, at(base, 2_000));
+        st.stats_on_output(800, at(base, 2_000));
         assert_eq!(st.tool_elapsed_ms(at(base, 2_000)), Some(1_000));
-        st.stats_on_output(400, at(base, 2_500));
+        st.stats_on_output(800, at(base, 2_500));
         assert_eq!(st.tool_elapsed_ms(at(base, 2_500)), Some(1_000));
-        st.stats_on_output(400, at(base, 11_500));
+        st.stats_on_output(800, at(base, 11_500));
         assert_eq!(st.tool_elapsed_ms(at(base, 11_500)), Some(1_000));
-        st.stats_on_output(400, at(base, 12_000));
+        st.stats_on_output(800, at(base, 12_000));
         assert_eq!(st.tool_elapsed_ms(at(base, 12_000)), Some(1_000));
         // 末次输出之后到并集关闭的 1.5s 无新输出证据：静默执行段归工具（E19）。
         st.stats_on_tool("a", &ToolCallStatus::Completed, at(base, 13_500));
         assert_eq!(st.tool_elapsed_ms(at(base, 13_500)), Some(2_500));
-        // 白名单：两个 burst 各 800 字符 ÷ 0.5s，中间的 9s 静默不进分母。
+        // 白名单：两个 burst 各 1_600 单位 ÷ 8 ÷ 0.5s，中间的 9s 静默不进分母。
         assert_tps(st.tps(at(base, 13_500)), 400.0);
     }
 
@@ -2499,7 +2516,7 @@ mod tests {
         begin_turn_at(&acc, base);
         let mut st = acc.inner.lock().expect("lock");
 
-        st.stats_on_output(400, at(base, 1_000));
+        st.stats_on_output(800, at(base, 1_000));
         st.stats_on_tool("a", &in_progress(), at(base, 1_000));
         assert_eq!(st.work_elapsed_ms(at(base, 11_000)), 11_000);
         assert_eq!(st.tool_elapsed_ms(at(base, 11_000)), Some(10_000));
@@ -2521,7 +2538,7 @@ mod tests {
         begin_turn_at(&acc, base);
         let mut st = acc.inner.lock().expect("lock");
 
-        st.stats_on_output(400, at(base, 1_000));
+        st.stats_on_output(800, at(base, 1_000));
         st.stats_on_tool("a", &in_progress(), at(base, 1_000));
         st.stats_on_tool("b", &in_progress(), at(base, 2_000));
         st.stats_on_tool("a", &in_progress(), at(base, 3_000)); // 重复 start：幂等
@@ -2541,7 +2558,7 @@ mod tests {
         begin_turn_at(&acc, base);
         let mut st = acc.inner.lock().expect("lock");
 
-        st.stats_on_output(400, at(base, 1_000));
+        st.stats_on_output(800, at(base, 1_000));
         st.stats_on_tool("a", &in_progress(), at(base, 1_000));
         open_wait(&mut st, at(base, 2_000));
         st.stats_on_tool("b", &in_progress(), at(base, 3_000));
@@ -2570,7 +2587,7 @@ mod tests {
         begin_turn_at(&acc, base);
         let mut st = acc.inner.lock().expect("lock");
 
-        st.stats_on_output(400, at(base, 1_000));
+        st.stats_on_output(800, at(base, 1_000));
         st.stats_on_tool("b", &ToolCallStatus::Pending, at(base, 1_000));
         assert_eq!(st.tool_elapsed_ms(at(base, 3_000)), Some(0), "pending 不起表");
         st.stats_on_tool("a", &in_progress(), at(base, 3_000));
@@ -2592,15 +2609,15 @@ mod tests {
         begin_turn_at(&acc, base);
         let mut st = acc.inner.lock().expect("lock");
 
-        st.stats_on_output(400, at(base, 1_000));
+        st.stats_on_output(800, at(base, 1_000));
         st.stats_on_tool("a", &in_progress(), at(base, 1_000));
         open_wait(&mut st, at(base, 2_000));
         close_wait(&mut st, at(base, 4_000));
         assert_eq!(st.tps(at(base, 5_000)), None);
         assert_eq!(st.tps(at(base, 6_000)), None);
-        st.stats_on_output(400, at(base, 5_000)); // 并集内输出：封存首段
+        st.stats_on_output(800, at(base, 5_000)); // 并集内输出：封存首段
         assert_eq!(st.tps(at(base, 5_000)), None);
-        assert_tps(st.tps(at(base, 6_000)), 100.0); // 400 字符 ÷ 1s（开放窗口含 ≤1s 容差）
+        assert_tps(st.tps(at(base, 6_000)), 100.0); // 800 单位 ÷ 8 ÷ 1s（开放窗口含 ≤1s 容差）
         st.stats_on_tool("b", &in_progress(), at(base, 6_000));
         st.stats_on_tool("a", &ToolCallStatus::Completed, at(base, 7_000));
         st.stats_on_tool("b", &ToolCallStatus::Completed, at(base, 8_000));
@@ -2623,7 +2640,7 @@ mod tests {
         begin_turn_at(&acc, base);
         let mut st = acc.inner.lock().expect("lock");
 
-        st.stats_on_output(400, at(base, 1_000));
+        st.stats_on_output(800, at(base, 1_000));
         for i in 0..MAX_ACTIVE_TURN_TOOLS {
             st.stats_on_tool(&format!("tool-{i}"), &in_progress(), at(base, 1_000));
         }
@@ -2642,15 +2659,15 @@ mod tests {
         begin_turn_at(&acc, base);
         let mut st = acc.inner.lock().expect("lock");
 
-        st.stats_on_output(400, at(base, 1_000));
-        st.stats_on_output(400, at(base, 1_500)); // burst [1s,1.5s]
+        st.stats_on_output(800, at(base, 1_000));
+        st.stats_on_output(800, at(base, 1_500)); // burst [1s,1.5s]
         st.stats_on_tool(&"x".repeat(MAX_TURN_TOOL_ID_UTF16 + 1), &in_progress(), at(base, 1_000));
 
         let timing = {
             drop(st);
             acc.finalize_turn_at(at(base, 2_600)).expect("定稿")
         };
-        assert_tps(timing.tps, 400.0); // 800 字符 ÷ 0.5s
+        assert_tps(timing.tps, 400.0); // 1_600 单位 ÷ 8 ÷ 0.5s
         assert_eq!(timing.tool_ms, None, "超长 ID 被丢出并集 → 工具估算作废");
     }
 
@@ -2662,18 +2679,18 @@ mod tests {
         begin_turn_at(&acc, base);
         let mut st = acc.inner.lock().expect("lock");
 
-        st.stats_on_output(400, at(base, 1_000));
+        st.stats_on_output(800, at(base, 1_000));
         for i in 0..=MAX_ACTIVE_TURN_TOOLS {
             let id = format!("tool-{i}");
             st.stats_on_tool(&id, &in_progress(), at(base, 1_000 + i as u64));
             st.stats_on_tool(&id, &ToolCallStatus::Completed, at(base, 1_001 + i as u64));
         }
-        st.stats_on_output(1_200, at(base, 2_000));
-        // 唯一 burst [1s,2s]，1_600 字符 ÷ 1s。
+        st.stats_on_output(2_400, at(base, 2_000));
+        // 唯一 burst [1s,2s]，3_200 单位 ÷ 8 ÷ 1s。
         assert_tps(st.tps(at(base, 3_257)), 400.0);
     }
 
-    /// 定稿前的孤立尾 chunk 不带字符（零长度 burst 不虚构时长）。
+    /// 定稿前的孤立尾 chunk 不带输出单位（零长度 burst 不虚构时长）。
     #[test]
     fn isolated_tail_chunk_contributes_nothing_at_finalize() {
         let acc = TurnAccumulator::new();
@@ -2681,12 +2698,12 @@ mod tests {
         begin_turn_at(&acc, base);
         {
             let mut st = acc.inner.lock().expect("lock");
-            st.stats_on_output(400, at(base, 0));
-            st.stats_on_output(400, at(base, 500)); // burst [0,500ms]
-            st.stats_on_output(4, at(base, 5_000)); // 定稿前一句 "done"
+            st.stats_on_output(800, at(base, 0));
+            st.stats_on_output(800, at(base, 500)); // burst [0,500ms]
+            st.stats_on_output(8, at(base, 5_000)); // 定稿前一句 "done"（4 ASCII = 8 单位）
         }
         let timing = acc.finalize_turn_at(at(base, 6_100)).expect("定稿");
-        assert_tps(timing.tps, 400.0); // 800 字符 ÷ 0.5s
+        assert_tps(timing.tps, 400.0); // 1_600 单位 ÷ 8 ÷ 0.5s
     }
 
     /// 一帧未发的空 turn：定稿读数「有效但零工具 / 无速率」，与「失效」是两回事。
@@ -2880,14 +2897,25 @@ mod tests {
         );
     }
 
-    /// UTF-16 计数口径：emoji（代理对）按 2 计——与旧前端 `String.length` 同口径，
-    /// 保证读数校准逐字延续。
+    /// 输出权重口径：ASCII 1 字 = 2 单位，非 ASCII 1 字 = 5 单位（emoji 按 1 个
+    /// Unicode 标量计 5 单位）；记账帧不计入输出。
     #[test]
-    fn output_chars_counts_utf16_units() {
-        assert_eq!(output_chars(&text_chunk(&SessionId::new("s"), "ab").update), Some(2));
-        assert_eq!(output_chars(&text_chunk(&SessionId::new("s"), "\u{1F642}").update), Some(2));
+    fn output_units_weights_ascii_and_non_ascii() {
+        assert_eq!(output_units(&text_chunk(&SessionId::new("s"), "ab").update), Some(4));
+        assert_eq!(output_units(&text_chunk(&SessionId::new("s"), "\u{1F642}").update), Some(5));
+        assert_eq!(output_units(&text_chunk(&SessionId::new("s"), "你a好").update), Some(12));
+        let thought = SessionNotification::new(
+            SessionId::new("s"),
+            SessionUpdate::AgentThoughtChunk(ContentChunk::new(ContentBlock::Text(
+                TextContent::new("想a"),
+            ))),
+        );
+        assert_eq!(output_units(&thought.update), Some(7), "思考文本同口径加权");
+        // 8 个中文字 = 40 单位 = 5 token；旧口径（UTF-16/4）只算 2 token，会低报一半以上。
+        let chinese = output_units(&text_chunk(&SessionId::new("s"), "你好世界你好世界").update);
+        assert_eq!(compute_tps(chinese.expect("中文输出"), 1_000), Some(5.0));
         assert_eq!(
-            output_chars(
+            output_units(
                 &SessionNotification::new(
                     SessionId::new("s"),
                     SessionUpdate::UsageUpdate(UsageUpdate::new(1, 2)),
@@ -2895,7 +2923,7 @@ mod tests {
                 .update
             ),
             None,
-            "记账帧不计入输出字符"
+            "记账帧不计入输出"
         );
     }
 }

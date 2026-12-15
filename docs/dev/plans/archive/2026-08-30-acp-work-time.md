@@ -1,6 +1,6 @@
 # ACP 会话工作时长计时
 
-> 状态：已实施（2026-08-30，Phase 1-4 全部落地；侧栏呈现部分事后按设计决策回退，见 E9；流式实时计时为后续翻盘，见 E12；tps 估算与元信息行对齐切换见 E13；输出速度独立观测与工具耗时见 E14；三项读数缺陷修复见 E15；解码窗口翻盘见 E17；工具归因口径两轮修订见 E18–E19；tps 分母翻盘白名单见 E20；迟到帧收敛与顶替定稿见 E21；流式元信息行固定单行见 E22；**计算整体迁后端、前端只显示（翻盘 E13/E14「仍不入库」）见 E23**；**读数文案去掉「约/估算」前缀、诚实口径收进 hover 见 E24**；**定稿主段改「结束于」见 E25**；**实时读数收敛到最后一条 assistant 气泡底部见 E26**；偏差见文末「勘误」E1–E26）
+> 状态：已实施（2026-08-30，Phase 1-4 全部落地；侧栏呈现部分事后按设计决策回退，见 E9；流式实时计时为后续翻盘，见 E12；tps 估算与元信息行对齐切换见 E13；输出速度独立观测与工具耗时见 E14；三项读数缺陷修复见 E15；解码窗口翻盘见 E17；工具归因口径两轮修订见 E18–E19；tps 分母翻盘白名单见 E20；迟到帧收敛与顶替定稿见 E21；流式元信息行固定单行见 E22；**计算整体迁后端、前端只显示（翻盘 E13/E14「仍不入库」）见 E23**；**读数文案去掉「约/估算」前缀、诚实口径收进 hover 见 E24**；**定稿主段改「结束于」见 E25**；**实时读数收敛到最后一条 assistant 气泡底部见 E26**；**tps 分子改按字符类别加权（修正中文低报）见 E27**；偏差见文末「勘误」E1–E27）
 > 触发条件：修改 `src/acp/turn_accumulator.rs`（turn 记账 / 速率与工具估算 / `WriterCmd`）、`src/acp/client.rs`（权限 pause 三点 + `turn_timing()` / `live_turn_stats()`）、`src/acp/chat_persistence.rs`（`finalize_message` / `list_messages_page`）、`chat_messages` 读数列（migration `20261015_add_turn_estimates.sql`）、`sessions` 时长列（migration `20260830_add_work_time.sql`）、`src/ws/acp.rs`（`prompt_done.duration` / `turn_stats` 推送）、`ChatMessage` 耗时显示、`frontend/src/utils/turnStats.ts`（推送读数缓存）与 `ChatMessage.tsx` 的读数渲染 任一项前**必读**（侧栏时长显示曾实施后回退，见 E9；本地估算模块 `turnClock.ts` 已随 E23 删除）
 > 关联：`docs/dev/plans/2026-08-10-acp-session-reliability.md`（turn 门控与防抖 writer 的既有骨架，本计划就地扩展）、`docs/dev/plans/2026-08-18-permission-recycle-notice.md`（审批超时回收行为）、`docs/architecture/backend.md`（ACP 生命周期）、`docs/dev/performance-and-safety.md`（§P1 有界累积 / 写盘策略）
 > 背景来源：产品需求——想知道「一个会话实际干了多少活」。现状核查确认主库**无任何时长字段**（`rg duration|elapsed|started_at|finished_at migrations/` 仅命中 auth token 注释），`chat_messages` 只有 `created_at`（实为首次 flush 建行时刻，晚于 turn 起点，见 E12），定稿走 `ON CONFLICT DO UPDATE` 不写结束时刻 → **历史时长不可追溯**，只能上线后起算。
@@ -531,3 +531,16 @@ streaming assistant 时续写，于是**同一 turn 被切成多条 streaming �
 读数」；`ChatMessage.process.test.tsx` 的流式用例改为断言收纳行不再出现实时时长；
 `chatStore.test.ts` 新增「同一 turn 多条 streaming 消息读数只落最后一条」。前端全量
 115 文件 / 1198 例、`tsc -b`、`lint`（0 error，18 条既有 warning）通过。
+
+### E27 — tps 分子改按字符类别加权：修正 CJK 会话低报（2026-12-14）
+
+来源：用户报告 ACP 会话 tok/s 偏慢——网关实测 200+ tok/s，OmniTerm 只显示 100+。查 dev 库两条带读数的中文 turn：
+
+- 171 字（ASCII 50 / 非 ASCII 121），旧值 `112.7 tok/s`，反推 burst 379ms（`171/4/112.7`）；
+- 81 字（ASCII 9 / 非 ASCII 72），旧值 `94.6 tok/s`，反推 burst 214ms。
+
+**根因**：E13 的 `CHARS_PER_TOKEN = 4` 把**所有 UTF-16 单元**一律按 4 字符 / token 估算。该比例对英文/代码基本成立，但 BPE tokenizer 对中文等 CJK 通常是 0.5–0.75 token/字（约 1.3–2 字符 / token）；中文为主体的输出被系统性压到约一半（171 字 + 121 非 ASCII 的 turn 旧估 42.75 token，而按网关读数反推约 76–95 token）。分母（E20 burst 白名单）不变；这是分子词元换算问题，不是计时窗口问题。
+
+**修复**（`src/acp/turn_accumulator.rs`）：分母口径不动，分子改为按字符类别加权的**输出权重单位**（`OUTPUT_UNITS_PER_TOKEN = 8`）——ASCII 1 字 = 2 单位（仍 4 字符 / token），非 ASCII 1 字 = 5 单位（1.6 字符 / token = 0.625 token/字，取常见 tokenizer 区间中值）；按 Unicode 标量迭代（emoji 代理对由旧 UTF-16 的 2 字一并对改为 1 个非 ASCII 字）。上述两条样本按新口径分别约为 232 / 218 tok/s，与网关 200+ 对齐。`stats_on_output` 的入参、`OutputBurst` 字段与 `compute_tps` 的形参同步改名 `units`；回归向量按 8 单位 = 1 token 翻倍输入、期望值不变。已知边界：仍是估算（各 tokenizer 对 CJK 的压缩率不同，取中值近似）；工具调用参数与图像不计入分子（沿用 E23，与逐字流式口径一致）。
+
+**测试**：`turn_accumulator` 全量 55 例通过（新增 `output_units` 中英混排 / emoji / 中文换算断言，原 `output_chars_counts_utf16_units` 改为 `output_units_weights_ascii_and_non_ascii`）。`docs/architecture/backend.md` 同步注记。历史入库读数不回算。
