@@ -902,7 +902,7 @@ hover / 键盘聚焦向左展开 236px 预览。超过 50 条时栏内滚动，a
 
 | 元素 | 规格 |
 |------|------|
-| 把手 | 18×54px，贴右缘 `right: 0; top: 36%`；`--bg-elevated` 底 + 2px `--border-strong` + `2px 2px 0 --pixel-shadow`；右缘无边框；三条 2px 点 + 数量（pixel 7.5px `--accent-text`） |
+| 把手 | 18×54px，贴右缘 `right: 0; top: 12px`（右上角，避免垂直居中偏突兀）；`--bg-elevated` 底 + 2px `--border-strong` + `2px 2px 0 --pixel-shadow`；右缘无边框；三条 2px 点 + 数量（pixel 7.5px `--accent-text`） |
 | 命中区 | `::before` 向左扩 10px（约 28px 可点宽）；右扩部分出面板被裁 |
 | 展开态 | 把手 `--bg-surface` 底 + 左缘 2px `--accent` 内阴影 |
 | 遮罩 | `.chat-prompt-backdrop`：绝对定位覆盖消息区，`z-index: 22`，透明；点遮罩走 `click`，输入区等外部区域走 document `mousedown`（遮罩本身排除在 mousedown 关闭之外，避免提前卸载遮罩让后续 click 落空） |
