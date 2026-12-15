@@ -229,11 +229,16 @@ export function parseLocalFilePath(href: string | undefined | null): string | nu
     // 畸形编码则使用原串
   }
 
-  // 剥离行号后缀，如 :24 或 :24:10 或 :24-30
-  // 注意：Windows 盘符如 C:/ 不应被当作行号误切（: 后必须全为数字或行区间）
-  path = path.replace(/:\d+(?::\d+)?(?:-\d+)?$/, '')
+  return stripLineSuffix(path).trim() || null
+}
 
-  return path.trim() || null
+/**
+ * 剥离路径末尾的 `:行号` 后缀（`:24` / `:24:10` / `:24-30`），供本地链接与
+ * agent 上报路径共用（单一真源）。Windows 盘符 `C:/…` 的 `:` 后不是纯数字，
+ * 不会被误切。
+ */
+export function stripLineSuffix(path: string): string {
+  return path.replace(/:\d+(?::\d+)?(?:-\d+)?$/, '')
 }
 
 /**

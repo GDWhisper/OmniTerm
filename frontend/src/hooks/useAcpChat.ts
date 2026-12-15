@@ -441,13 +441,32 @@ function synthUnifiedDiff(d: Record<string, unknown>): string {
 
 // ToolCallLocation 按 ACP schema 是 { path, line? } 对象；个别实现直接给
 // 字符串路径。两种形态统一归一为路径字符串数组（§8 多实现兼容性）。
+//
+// 另有个别实现把一个字符串里的多条路径以 `; ` / `, ` 拼接
+// （实测 new-api 会话：`/home/pax/new-api/router;controller` 等多段形态）。
+// 整串传给文件读取必然 ENOENT，拆开才能逐条打开。
+// 只在「直接给字符串」形态上拆（对象形态的 path 是协议字段，不猜测）；
+// 逗号只认「逗号+空白」分隔，避免切坏 `a,b` 这类合法文件名；
+// 分号后的片段必须以路径起始符开头（`/`、盘符、`./`、`../`）才认作另一条
+// 独立路径，否则保留原文（`;controller` 这类裸相对片段没有可独立打开的语义）。
+const LOCATION_SEPARATOR = /;|,\s+/
+const LOCATION_PART_START = /^(?:\/|[A-Za-z]:[\\/]|\.\.?[\\/])/
+
+function splitLocationPath(raw: string): string[] {
+  const parts = raw.split(LOCATION_SEPARATOR).map((p) => p.trim()).filter(Boolean)
+  if (parts.length > 1 && parts.slice(1).every((p) => LOCATION_PART_START.test(p))) {
+    return parts
+  }
+  return [raw.trim()]
+}
+
 function extractLocations(inner: Record<string, unknown>): string[] | undefined {
   const raw = inner['locations']
   if (!Array.isArray(raw)) return undefined
   const out: string[] = []
   for (const l of raw) {
     if (typeof l === 'string') {
-      out.push(l)
+      out.push(...splitLocationPath(l))
     } else if (l && typeof l === 'object') {
       const p = (l as Record<string, unknown>)['path']
       if (typeof p === 'string') out.push(p)

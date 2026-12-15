@@ -69,6 +69,33 @@ describe('parsePermissionRequest', () => {
     expect(parsePermissionRequest(req).locations).toEqual(['a.rs', 'b.rs'])
   })
 
+  it('splits semicolon / comma-joined paths in string-shaped locations', () => {
+    // 实测 new-api 会话：agent 把多个路径拼成一个字符串上报，整串读盘必 ENOENT
+    const req = {
+      toolCall: {
+        title: 'Grep',
+        locations: ['/repo/router;/repo/controller', '/repo/a.go, /repo/b.go', '/repo/only-one'],
+      },
+      options: [],
+    }
+    expect(parsePermissionRequest(req).locations).toEqual([
+      '/repo/router',
+      '/repo/controller',
+      '/repo/a.go',
+      '/repo/b.go',
+      '/repo/only-one',
+    ])
+  })
+
+  it('keeps a joined string intact when later parts are not path roots', () => {
+    // 裸相对片段（或含分号的合法文件名）不拆，避免生成无法解析的假链接
+    const req = {
+      toolCall: { title: 'Grep', locations: ['/repo/router;controller', '/repo/a;b'] },
+      options: [],
+    }
+    expect(parsePermissionRequest(req).locations).toEqual(['/repo/router;controller', '/repo/a;b'])
+  })
+
   it('degrades to text-only banner for legacy flat tool_name requests', () => {
     const req = { tool_name: 'bash', options: [{ optionId: 'y', kind: 'allow_once' }] }
     const p = parsePermissionRequest(req)
