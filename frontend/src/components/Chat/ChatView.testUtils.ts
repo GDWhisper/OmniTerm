@@ -37,7 +37,9 @@ export function assistantMsg(id: string, text: string): ChatMessage {
 
 /** 预置最小 store 状态：activeSessionId 指向 ACP 会话、agents 已加载（免兜底请求）。 */
 export function setupChatViewStores() {
-  useAppStore.setState({ activeSessionId: SESSION_ID, sessions: { p1: [session] } })
+  // 提问导航默认关闭，避免给不关心该形态的既有 ChatView 用例引入额外按钮；
+  // 相关用例自行 setState 成 'rail' / 'card'。
+  useAppStore.setState({ activeSessionId: SESSION_ID, sessions: { p1: [session] }, promptNavMode: 'off' })
   // 置为已加载，避免 ChatView 的兜底 effect 触发真实的 agents 请求。
   useAgentStore.setState({ loaded: true })
 }
@@ -46,7 +48,7 @@ export function setupChatViewStores() {
  *  浏览位置记忆是模块级状态，跨用例残留会污染后续用例的恢复逻辑，一并清空。 */
 export function resetChatViewStores() {
   useChatStore.setState({ states: {} })
-  useAppStore.setState({ activeSessionId: null, sessions: {} })
+  useAppStore.setState({ activeSessionId: null, sessions: {}, promptNavMode: 'off' })
   clearAllChatScrollMemory()
 }
 

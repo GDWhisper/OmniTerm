@@ -18,6 +18,11 @@ import {
   readThinkingCollapsedMode,
   type ThinkingCollapsedMode,
 } from '../utils/thinkingCollapsed'
+import {
+  loadPromptNavMode,
+  persistPromptNavMode,
+  type PromptNavMode,
+} from '../utils/promptNavMode'
 
 // Re-export for convenience
 export type { Project, Workspace, Session }
@@ -250,6 +255,9 @@ export interface AppState {
   thinkingCollapsedMode: ThinkingCollapsedMode
   /** Expand tool-call blocks in chat by default (ON = visible, OFF = collapsed). */
   expandToolCalls: boolean
+  /** ACP 提问导航形态：书签栏 / 顶部「上次输入」卡片 / 关闭（单一真源见
+   *  `utils/promptNavMode.ts`，三态互斥）。 */
+  promptNavMode: PromptNavMode
   /** Expand all session-hosting worktrees in the sidebar (ON = all expanded, OFF = focused worktree only). */
   expandAllSessions: boolean
 
@@ -328,6 +336,7 @@ export interface AppState {
   setExpandThinking: (v: boolean) => void
   setThinkingCollapsedMode: (v: ThinkingCollapsedMode) => void
   setExpandToolCalls: (v: boolean) => void
+  setPromptNavMode: (mode: PromptNavMode) => void
   setExpandAllSessions: (v: boolean) => void
   setPixelFontEnabled: (v: boolean) => void
 
@@ -447,6 +456,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   expandThinking: localStorage.getItem('omniterm_expand_thinking') === 'true',
   thinkingCollapsedMode: readThinkingCollapsedMode(),
   expandToolCalls: localStorage.getItem('omniterm_expand_tool_calls') === 'true',
+  // 默认书签栏；旧布尔键 `omniterm_last_prompt_card` 在 load 时迁移（见 utils/promptNavMode.ts）。
+  promptNavMode: loadPromptNavMode(),
   expandAllSessions: localStorage.getItem('omniterm_expand_all_sessions') === 'true',
   parchmentTextureEnabled: localStorage.getItem('omniterm_parchment_texture') !== 'false',
   // Default off: first-run users get the uniform reader font (BETA opt-in).
@@ -556,6 +567,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   setExpandToolCalls: (v) => {
     localStorage.setItem('omniterm_expand_tool_calls', String(v))
     set({ expandToolCalls: v })
+  },
+
+  setPromptNavMode: (mode) => {
+    persistPromptNavMode(mode)
+    set({ promptNavMode: mode })
   },
 
   setExpandAllSessions: (v) => {

@@ -541,3 +541,43 @@ describe('appStore thinking effect (ACP waiting indicator)', () => {
     expect(localStorage.getItem('omniterm_thinking_effect')).toBe('spinner')
   })
 })
+
+describe('appStore prompt navigation preference', () => {
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  it('defaults to the rail when nothing is stored', async () => {
+    vi.resetModules()
+    const { useAppStore: freshStore } = await import('./appStore')
+    expect(freshStore.getState().promptNavMode).toBe('rail')
+    expect(localStorage.getItem('omniterm_prompt_nav_mode')).toBe('rail')
+  })
+
+  it('migrates the legacy off switch to off', async () => {
+    localStorage.setItem('omniterm_last_prompt_card', 'false')
+    vi.resetModules()
+    const { useAppStore: freshStore } = await import('./appStore')
+    expect(freshStore.getState().promptNavMode).toBe('off')
+    expect(localStorage.getItem('omniterm_prompt_nav_mode')).toBe('off')
+  })
+
+  it('migrates the legacy on switch to the new rail default', async () => {
+    localStorage.setItem('omniterm_last_prompt_card', 'true')
+    vi.resetModules()
+    const { useAppStore: freshStore } = await import('./appStore')
+    expect(freshStore.getState().promptNavMode).toBe('rail')
+  })
+
+  it('setter writes state and localStorage together and clears the legacy key', () => {
+    localStorage.setItem('omniterm_last_prompt_card', 'true')
+    useAppStore.getState().setPromptNavMode('card')
+    expect(useAppStore.getState().promptNavMode).toBe('card')
+    expect(localStorage.getItem('omniterm_prompt_nav_mode')).toBe('card')
+    expect(localStorage.getItem('omniterm_last_prompt_card')).toBeNull()
+
+    useAppStore.getState().setPromptNavMode('off')
+    expect(useAppStore.getState().promptNavMode).toBe('off')
+    expect(localStorage.getItem('omniterm_prompt_nav_mode')).toBe('off')
+  })
+})

@@ -107,6 +107,28 @@ const MAX_FRAME_BYTES: usize = 64 * 1024;
 // eviction loop below could drain the window down to nothing on every fold.
 const _: () = assert!(MAX_FRAME_BYTES <= MAX_BLOCKS_BYTES);
 
+/// Per-turn agent image sidecar bounds (count + raw-frame bytes). Images are far
+/// larger than [`MAX_FRAME_BYTES`] and would otherwise be dropped from the frame
+/// window, so a reconnecting client's `turn_snapshot` (or a prompt_error write-back)
+/// would lose every earlier image. The sidecar keeps admitted images out of the
+/// normal flush window (so debounced DB writes stay bounded) while `turn_snapshot`
+/// merges them back in seq order. Sized to mirror the frontend's per-turn image
+/// budgets (`MAX_AGENT_IMAGES_PER_MESSAGE` / `MAX_AGENT_IMAGE_BYTES_PER_MESSAGE`):
+/// the first N images win, later ones are dropped (same semantics as the frontend's
+/// turn budget; bounded on both axes per performance-and-safety.md §P1).
+const MAX_TURN_IMAGES: usize = 64;
+/// 图片预算按 `ContentBlock::Image.data` 字节计（与前端 `MAX_AGENT_IMAGE_BYTES_*`
+/// 同口径）；每帧原始 JSON 包装/元数据另限 [`MAX_TURN_IMAGE_FRAME_SLACK_BYTES`]，
+/// 故侧存内存上界 = 32MiB data + 64 × 64KiB 包装余量（常量级）。
+const MAX_TURN_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+/// 单张图片帧除 `data` 外的包装/元数据（mimeType、annotations、JSON 外壳）余量上限：
+/// 防止小 data + 超大 mime/annotations 绕过 §P1 的体积上界。
+const MAX_TURN_IMAGE_FRAME_SLACK_BYTES: usize = 64 * 1024;
+// One admitted image must fit the turn budget, and at least one oversized image
+// (> MAX_FRAME_BYTES) must fit — otherwise the sidecar could never hold what the
+// frame window cannot.
+const _: () = assert!(MAX_TURN_IMAGE_BYTES > MAX_FRAME_BYTES);
+
 /// Pinned-frame budget: mid-turn SYSTEM notices (host-injected `session_info_update`
 /// frames carrying `_meta.omnitermSystem`) must not be evicted by the regular window,
 /// or the frontend loses the `noticeId` evidence it needs to fold the durable
@@ -177,9 +199,19 @@ const _: () =
 // 翻盘后计算迁到后端作为唯一真相源、前端只显示（详见 work-time 计划 E23）。数值
 // 语义必须与原前端实现逐条对齐：回归向量见本文件 `mod tests` 的「速率与工具记账」区。
 
-/// 字符→token 的换算比：ACP 无输出 token 字段（`usage_update` 只是上下文配额），
-/// 按「输出字符数 ÷ 4」估算（E13）。
-const CHARS_PER_TOKEN: u64 = 4;
+/// 输出权重单位 → token 的换算比（E27）：ASCII 按「4 字符 / token」折算，
+/// 中文等非 ASCII 按「1.6 字符 / token」（0.625 token/字）折算。ACP 无输出
+/// token 字段（`usage_update` 只是上下文配额），只能按输出文本估算。
+///
+/// 旧口径把所有 UTF-16 单元一律按 4 字符 / token（E13），对英文/代码成立，但
+/// BPE tokenizer 对 CJK 通常是 0.5–0.75 token/字、即约 1.3–2 字符 / token；
+/// 用 4 会把中文会话的分子压到实际约一半（实测 171 字中文 50 ASCII 的 turn：
+/// 旧估 42.75 token / 379ms → 112.7 tok/s，网关实际 200+）。改为按字符类别
+/// 加权：ASCII 1 字 = 2 单位，非 ASCII 1 字 = 5 单位，8 单位 = 1 token
+/// （ASCII 0.25 token/字不变；CJK 0.625 token/字取常见 tokenizer 区间中值）。
+const OUTPUT_UNITS_PER_TOKEN: u64 = 8;
+const ASCII_CHAR_OUTPUT_UNITS: u64 = 2;
+const NON_ASCII_CHAR_OUTPUT_UNITS: u64 = 5;
 
 /// 相邻输出 chunk 间隔超过该值即视为一次「停顿」：模型停止吐字（工具执行 /
 /// 审批等待 / 思考间隙 / agent 循环空档），停顿段不计入速度分母（E20 白名单）。
@@ -197,8 +229,21 @@ const MAX_TURN_TOOL_ID_UTF16: usize = 1024;
 /// One retained window entry: the pre-serialized frame plus its pinned flag
 /// (host SYSTEM notices are exempt from regular eviction — see [`MAX_PINNED_NOTICES`]).
 struct FrameEntry {
+    /// Turn-local sequence assigned at fold time; used to merge the image sidecar
+    /// back into `turn_snapshot` at the original position.
+    seq: u64,
     raw: Box<RawValue>,
     pinned: bool,
+    /// Image frames evicted by the regular window move to the bounded image sidecar
+    /// instead of being dropped (see [`MAX_TURN_IMAGES`]).
+    is_image: bool,
+}
+
+/// An admitted image frame parked outside the regular window (oversized on arrival
+/// or evicted from the window later). Stored in ascending `seq` order.
+struct ImageEntry {
+    seq: u64,
+    raw: Box<RawValue>,
 }
 
 /// 序列化委托给帧本体：窗口包裹里的元素就是原始 `SessionUpdate` JSON，pinned 标志
@@ -246,8 +291,8 @@ struct TurnState {
     last_timing: Option<TurnTiming>,
     /// 当前输出 burst（连续流式段，tps 白名单分母）；`None` = 尚无或已归入合计。
     burst: Option<OutputBurst>,
-    /// 已闭合 burst 的字符合计（tps 分子存量）。
-    stream_chars: u64,
+    /// 已闭合 burst 的输出权重单位合计（tps 分子存量）。
+    stream_units: u64,
     /// 已闭合 burst 的时长合计（ms；tps 分母存量）。
     stream_ms: u64,
     /// 显式 `in_progress` 且尚未结束的工具 id 集合（执行并集的成员）。
@@ -279,6 +324,27 @@ struct TurnState {
     /// ([`MAX_PINNED_NOTICES`] / [`MAX_PINNED_BYTES`]), see that constant's docs.
     pinned_count: usize,
     pinned_bytes: usize,
+    /// Bounded sidecar for agent image frames (oversized on arrival or evicted from
+    /// the frame window). Merged into `turn_snapshot` only; never written by the
+    /// debounced flush (which would re-serialize megabytes every tick).
+    images: Vec<ImageEntry>,
+    /// Per-turn admitted image count/bytes (raw frame bytes). All admitted images
+    /// live either in `frames` or in `images`, never both; once the budget is spent
+    /// new image frames are dropped from both (same first-N-wins semantics as the
+    /// frontend turn image budget).
+    image_count: usize,
+    image_bytes: usize,
+    /// Images rejected after the per-turn image budget was spent. Surfaced in
+    /// `turn_snapshot.omitted_images` so a reconnecting client can restore the merged
+    /// placeholder block and exhaust its own image budget instead of silently losing
+    /// the omission count.
+    rejected_images: usize,
+    /// True once any non-image structural frame was dropped/evicted (or a pinned
+    /// notice was evicted), i.e. the frame window no longer covers the whole turn.
+    /// `turn_snapshot.complete = !truncated` lets the frontend skip the cooked
+    /// write-back only when the snapshot really is a fragment; image-only evictions
+    /// (moved to the sidecar) do not set this.
+    truncated: bool,
     /// Accumulated agent message text (for the NOT NULL `text` column and as a
     /// plain-text fallback). Only `AgentMessageChunk` text is collected here.
     /// Bounded by [`MAX_TEXT_BYTES`] — see [`BoundedText`].
@@ -290,11 +356,11 @@ struct TurnState {
     dirty: bool,
 }
 
-/// 当前输出 burst：首 / 末 chunk 时刻与字符数（tps 白名单分母的开放段）。
+/// 当前输出 burst：首 / 末 chunk 时刻与输出权重单位数（tps 白名单分母的开放段）。
 struct OutputBurst {
     first: Instant,
     last: Instant,
-    chars: u64,
+    units: u64,
 }
 
 /// tps 与工具耗时的计算全部落在这些方法上（口径见模块头与常量注释）。所有方法
@@ -335,27 +401,27 @@ impl TurnState {
         self.tool_head_ms + self.open_tail_ms(now)
     }
 
-    /// 输出活跃时长与字符（tps 分子/分母）= 已闭合 burst 合计 + 当前 burst 至今；
+    /// 输出活跃时长与输出权重单位（tps 分子/分母）= 已闭合 burst 合计 + 当前 burst 至今；
     /// 停顿超过 [`OUTPUT_GAP_MS`] 则当前 burst 闭合在末 chunk（其测得时长已入
     /// 合计，读数冻结不随等待下跌）。零长度 burst（整段只有一个 chunk）既不带
-    /// 时长也不带字符——没有可测窗口就不虚构（E17 同款取舍）。
+    /// 时长也不带输出——没有可测窗口就不虚构（E17 同款取舍）。
     fn stream_totals(&self, now: Instant) -> (u64, u64) {
-        let mut chars = self.stream_chars;
+        let mut units = self.stream_units;
         let mut ms = self.stream_ms;
         if let Some(b) = &self.burst {
             let end = if ms_between(b.last, now) > OUTPUT_GAP_MS { b.last } else { now };
             if end > b.first {
-                chars += b.chars;
+                units += b.units;
                 ms += ms_between(b.first, end);
             }
         }
-        (chars, ms)
+        (units, ms)
     }
 
     /// 实时速率估算（tokens/s）；无可测窗口 / 无输出 → `None`。
     fn tps(&self, now: Instant) -> Option<f64> {
-        let (chars, ms) = self.stream_totals(now);
-        compute_tps(chars, ms)
+        let (units, ms) = self.stream_totals(now);
+        compute_tps(units, ms)
     }
 
     /// 可归因于工具的时长（ms，已扣审批与生成窗口）。`None` = 跟踪越界失效；
@@ -378,24 +444,24 @@ impl TurnState {
         }
     }
 
-    /// 输出字符到达：tps 白名单记账 + 推进工具展示的「末次输出」锚点（E18/E19）。
+    /// 输出权重单位到达：tps 白名单记账 + 推进工具展示的「末次输出」锚点（E18/E19）。
     /// 间隔 ≤ [`OUTPUT_GAP_MS`] 归入当前 burst；超阈值先闭合旧 burst（零长度不带
-    /// 字符）再新起一段——中间的静默（工具执行 / 审批 / agent 循环）不进任何
+    /// 输出）再新起一段——中间的静默（工具执行 / 审批 / agent 循环）不进任何
     /// 一边的分母。tps 不依赖工具状态，故工具跟踪失效不影响本记账。
-    fn stats_on_output(&mut self, chars: u64, now: Instant) {
+    fn stats_on_output(&mut self, units: u64, now: Instant) {
         let gap_closed =
             self.burst.as_ref().is_none_or(|b| ms_between(b.last, now) > OUTPUT_GAP_MS);
         if gap_closed {
             if let Some(b) = self.burst.take()
                 && b.last > b.first
             {
-                self.stream_chars += b.chars;
+                self.stream_units += b.units;
                 self.stream_ms += ms_between(b.first, b.last);
             }
-            self.burst = Some(OutputBurst { first: now, last: now, chars: 0 });
+            self.burst = Some(OutputBurst { first: now, last: now, units: 0 });
         }
         if let Some(b) = self.burst.as_mut() {
-            b.chars += chars;
+            b.units += units;
             b.last = now;
         }
         self.last_output_work_ms = Some(self.work_elapsed_ms(now));
@@ -463,7 +529,7 @@ impl TurnState {
     /// `begin_turn` 的速率与工具记账重置。
     fn reset_stats(&mut self) {
         self.burst = None;
-        self.stream_chars = 0;
+        self.stream_units = 0;
         self.stream_ms = 0;
         self.active_tools.clear();
         self.tool_union_since_ms = None;
@@ -476,11 +542,11 @@ impl TurnState {
 }
 
 /// 无输出 / 无有效时长不渲染，非有限输入或溢出绝不返回 Infinity/NaN。
-fn compute_tps(output_chars: u64, elapsed_ms: u64) -> Option<f64> {
-    if output_chars == 0 || elapsed_ms == 0 {
+fn compute_tps(output_units: u64, elapsed_ms: u64) -> Option<f64> {
+    if output_units == 0 || elapsed_ms == 0 {
         return None;
     }
-    let tps = output_chars as f64 / CHARS_PER_TOKEN as f64 / (elapsed_ms as f64 / 1000.0);
+    let tps = output_units as f64 / OUTPUT_UNITS_PER_TOKEN as f64 / (elapsed_ms as f64 / 1000.0);
     if tps.is_finite() { Some(tps) } else { None }
 }
 
@@ -659,15 +725,30 @@ struct FlushSnapshot {
 ///
 /// `fold` 的 agent 帧与 [`TurnAccumulator::append_host_update`] 的宿主告知帧共用；
 /// 单帧超预算时不入窗口（`text` 已另行累积，被驱逐的只是结构化恢复窗口）。
+/// 图片帧是唯一例外：超限 / 被驱逐的图片移入 [`TurnState::images`] 有界侧存，
+/// 由 `turn_snapshot` 合并回原位，避免刷新/重连丢图。
 ///
 /// `pinned=true`（宿主 SYSTEM 告知）时豁免常规驱逐、按 [`MAX_PINNED_NOTICES`] /
 /// [`MAX_PINNED_BYTES`] 独立预算淘汰最旧 pinned；常规驱逐跳过 pinned 条目（最多
 /// 扫过 `pinned_count` 项即找到可删项，故扫描成本也被 pin 预算 bound 住）。全窗口
 /// 都是 pinned 时常规驱逐直接停——总量上界 = 常规预算 + pin 预算。
-fn push_frame(st: &mut TurnState, frame: Box<serde_json::value::RawValue>, pinned: bool) {
+fn push_frame(
+    st: &mut TurnState,
+    seq: u64,
+    frame: Box<serde_json::value::RawValue>,
+    pinned: bool,
+    is_image: bool,
+) {
     let bytes = frame.get().len();
     if bytes > MAX_FRAME_BYTES {
-        tracing::debug!(bytes, "dropping oversized session update frame from turn window");
+        // 图片帧已在调用方按 per-turn 预算入选；超限图片直接进侧存。其余大帧不入窗
+        // 并标记快照不完整（避免前端把残缺快照当完整 turn 回写固化）。
+        if is_image {
+            store_image_entry(st, seq, frame);
+        } else {
+            st.truncated = true;
+            tracing::debug!(bytes, "dropping oversized session update frame from turn window");
+        }
         return;
     }
     if pinned {
@@ -677,6 +758,7 @@ fn push_frame(st: &mut TurnState, frame: Box<serde_json::value::RawValue>, pinne
                     let old = st.frames.remove(idx).expect("position 刚找到的下标必须存在");
                     st.pinned_count -= 1;
                     st.pinned_bytes -= old.raw.get().len();
+                    st.truncated = true;
                     tracing::warn!(
                         dropped = old.raw.get().len(),
                         "pinned SYSTEM notice budget exceeded; oldest notice evicted (standalone row fallback covers it)"
@@ -690,16 +772,52 @@ fn push_frame(st: &mut TurnState, frame: Box<serde_json::value::RawValue>, pinne
     } else {
         st.frames_bytes += bytes;
     }
-    st.frames.push_back(FrameEntry { raw: frame, pinned });
+    st.frames.push_back(FrameEntry { seq, raw: frame, pinned, is_image });
     while st.frames.len() - st.pinned_count > MAX_FRAMES || st.frames_bytes > MAX_BLOCKS_BYTES {
         match st.frames.iter().position(|e| !e.pinned) {
             Some(idx) => {
                 let old = st.frames.remove(idx).expect("position 刚找到的下标必须存在");
                 st.frames_bytes -= old.raw.get().len();
+                if old.is_image {
+                    store_image_entry(st, old.seq, old.raw);
+                } else {
+                    st.truncated = true;
+                }
             }
             None => break,
         }
     }
+}
+
+/// 图片帧入侧存（按 seq 升序插入）。调用方已通过 per-turn 图片预算确认入选，因此
+/// 这里不会超预算；`Vec` 至多 [`MAX_TURN_IMAGES`] 项（64），顺序插入成本可忽略。
+fn store_image_entry(st: &mut TurnState, seq: u64, frame: Box<serde_json::value::RawValue>) {
+    let pos = st.images.partition_point(|e| e.seq < seq);
+    st.images.insert(pos, ImageEntry { seq, raw: frame });
+}
+
+/// 图片帧是否入选本 turn 的图片预算（条数 + image data 字节双轴，先到先得）。
+fn admit_image_frame(st: &mut TurnState, data_bytes: usize) -> bool {
+    if st.image_count >= MAX_TURN_IMAGES
+        || st.image_bytes.saturating_add(data_bytes) > MAX_TURN_IMAGE_BYTES
+    {
+        return false;
+    }
+    st.image_count += 1;
+    st.image_bytes += data_bytes;
+    true
+}
+
+/// 取 agent 输出图片块的 `data` 字节长度（非图片更新返回 None）。识别范围与
+/// 前端分类器 `extractContentImage` 一致；用 data 长度而非整帧 JSON 长度是为了与
+/// 前端每 turn 图片预算（`action.data.length`）保持同一口径。
+fn agent_image_data_len(update: &SessionUpdate) -> Option<usize> {
+    if let SessionUpdate::AgentMessageChunk(chunk) = update
+        && let ContentBlock::Image(img) = &chunk.content
+    {
+        return Some(img.data.len());
+    }
+    None
 }
 
 impl TurnAccumulator {
@@ -735,6 +853,11 @@ impl TurnAccumulator {
             st.frames_bytes = 0;
             st.pinned_count = 0;
             st.pinned_bytes = 0;
+            st.images.clear();
+            st.image_count = 0;
+            st.image_bytes = 0;
+            st.rejected_images = 0;
+            st.truncated = false;
             st.text.clear();
             st.dirty = false;
             st.reset_stats();
@@ -759,6 +882,7 @@ impl TurnAccumulator {
             // （2026-10-19 正式库会话 `rowid=939` 的实测形态）。首个可见帧到达时
             // 才开行；此前已折叠的帧仍在窗口里，随首次快照一起落库。
             // 记账只在第一次命中时做一次匹配；一旦置真就永久为真（本 turn 内不再判定）。
+            let seq = st.seq;
             if !st.output_seen {
                 st.output_seen = update_is_visible_output(&notification.update);
             }
@@ -770,19 +894,40 @@ impl TurnAccumulator {
             }
             // 输出速率与工具耗时记账（口径见常量注释）：只认正文/思考的文本增量
             // 与显式执行状态。一帧至多属一类，采样时刻取实际到达时刻。
-            if let Some(chars) = output_chars(&notification.update) {
-                st.stats_on_output(chars, Instant::now());
+            if let Some(units) = output_units(&notification.update) {
+                st.stats_on_output(units, Instant::now());
             } else if let Some((id, status)) = tool_status_update(&notification.update) {
                 st.stats_on_tool(id, status, Instant::now());
             }
+            let image_data_len = agent_image_data_len(&notification.update);
             match serde_json::value::to_raw_value(&notification.update) {
-                Ok(frame) => push_frame(&mut st, frame, false),
+                Ok(frame) => {
+                    if let Some(data_len) = image_data_len {
+                        let frame_len = frame.get().len();
+                        let wrapper_slack = frame_len.saturating_sub(data_len);
+                        if wrapper_slack <= MAX_TURN_IMAGE_FRAME_SLACK_BYTES
+                            && admit_image_frame(&mut st, data_len)
+                        {
+                            // 超限图片由 push_frame 分流到侧存（与窗口驱逐同一入口）。
+                            push_frame(&mut st, seq, frame, false, true);
+                        } else {
+                            st.rejected_images += 1;
+                            tracing::debug!(
+                                data_len,
+                                frame_len,
+                                "dropping agent image frame beyond per-turn image budget"
+                            );
+                        }
+                    } else {
+                        push_frame(&mut st, seq, frame, false, false);
+                    }
+                }
                 Err(e) => {
                     tracing::warn!("failed to serialize session update for persistence: {}", e)
                 }
             }
             st.dirty = true;
-            st.seq
+            seq
         };
         self.send_cmd(WriterCmd::Flush);
         Some(seq)
@@ -804,19 +949,20 @@ impl TurnAccumulator {
                 return None;
             }
             st.seq += 1;
+            let seq = st.seq;
             if st.row_id.is_none() {
                 st.row_id = Some(Uuid::new_v4().to_string());
             }
             let row_id = st.row_id.clone()?;
             match serde_json::value::to_raw_value(update) {
-                Ok(frame) => push_frame(&mut st, frame, true),
+                Ok(frame) => push_frame(&mut st, seq, frame, true, false),
                 Err(e) => {
                     tracing::warn!("failed to serialize host update for persistence: {}", e);
                     return None;
                 }
             }
             st.dirty = true;
-            (st.seq, row_id)
+            (seq, row_id)
         };
         self.send_cmd(WriterCmd::Flush);
         Some((seq, row_id))
@@ -918,6 +1064,13 @@ impl TurnAccumulator {
                 row_id: st.row_id.clone(),
             };
             st.last_timing = Some(timing.clone());
+            // 图片侧存只服务活跃 turn 的 turn_snapshot：定稿后不再需要（DB 落库
+            // 的 snapshot() 从不含侧存），立刻释放最多 32MiB 的内存并复位图片状态。
+            st.images.clear();
+            st.image_count = 0;
+            st.image_bytes = 0;
+            st.rejected_images = 0;
+            st.truncated = false;
             timing
         };
         self.send_end_turn(timing.clone());
@@ -1003,6 +1156,15 @@ impl TurnAccumulator {
         Some(st.stats_at(Instant::now()))
     }
 
+    /// 轻量查询是否有活跃 turn：WS 连接路径据此跳过空闲会话的完整快照构造
+    /// （`turn_snapshot()` 会克隆全量 text 与整个帧窗口，活跃时可达数 MB）。
+    pub fn is_turn_active(&self) -> bool {
+        match self.inner.lock() {
+            Ok(st) => st.active,
+            Err(poisoned) => poisoned.into_inner().active,
+        }
+    }
+
     /// Snapshot the live turn state for a freshly-connected WS client (reconnect
     /// reconciliation). Always reports `active` and the current `seq` high-water mark;
     /// `row_id` is `None` until the first frame is folded. See the WS `turn_snapshot`
@@ -1015,8 +1177,10 @@ impl TurnAccumulator {
             active: st.active,
             row_id: st.row_id.clone(),
             text: st.text.render(),
-            blocks: wrap_frames(&st.frames),
+            blocks: wrap_snapshot_frames(&st),
             seq: st.seq,
+            complete: !st.truncated,
+            omitted_images: st.rejected_images,
         }
     }
 }
@@ -1025,10 +1189,53 @@ impl TurnAccumulator {
 /// (`{"v":1,"frames":[...]}`, see module docs). Frames are already serialized
 /// ([`RawValue`]) so this only concatenates bytes — no re-formatting per flush.
 fn wrap_frames(frames: &VecDeque<FrameEntry>) -> String {
+    let refs: Vec<&RawValue> = frames.iter().map(|e| &*e.raw).collect();
+    wrap_raw_frames(&refs)
+}
+
+/// `turn_snapshot` 专用：把常规帧窗口与图片侧存按原始 seq 归并（去重同 seq）。
+/// 侧存图片不进入防抖落库（[`TurnAccumulator::snapshot`] 仍只序列化 `frames`），
+/// 所以 DB 原始行与快照的字节量各守各的预算。
+fn wrap_snapshot_frames(st: &TurnState) -> String {
+    let mut refs: Vec<&RawValue> = Vec::with_capacity(st.frames.len() + st.images.len());
+    let mut frames = st.frames.iter().peekable();
+    let mut images = st.images.iter().peekable();
+    loop {
+        match (frames.peek(), images.peek()) {
+            (Some(f), Some(i)) => {
+                if f.seq < i.seq {
+                    refs.push(&f.raw);
+                    frames.next();
+                } else if i.seq < f.seq {
+                    refs.push(&i.raw);
+                    images.next();
+                } else {
+                    // 图片入窗期间不进侧存，理论上不会同 seq；防御性去重保证快照
+                    // 不全量重复渲染同一张图。
+                    refs.push(&f.raw);
+                    frames.next();
+                    images.next();
+                }
+            }
+            (Some(f), None) => {
+                refs.push(&f.raw);
+                frames.next();
+            }
+            (None, Some(i)) => {
+                refs.push(&i.raw);
+                images.next();
+            }
+            (None, None) => break,
+        }
+    }
+    wrap_raw_frames(&refs)
+}
+
+fn wrap_raw_frames(frames: &[&RawValue]) -> String {
     #[derive(Serialize)]
     struct Wrapper<'a> {
         v: u64,
-        frames: &'a VecDeque<FrameEntry>,
+        frames: &'a [&'a RawValue],
     }
     match serde_json::to_string(&Wrapper { v: RAW_FRAMES_VERSION, frames }) {
         Ok(s) => s,
@@ -1050,6 +1257,12 @@ pub struct TurnSnapshot {
     pub text: String,
     pub blocks: String,
     pub seq: u64,
+    /// `true` = 帧窗口与图片侧存合起来覆盖了本轮全部结构帧（没有非图片帧被驱逐/
+    /// 丢弃），前端可以正常做 cooked 回写；`false` = 只持有窗口残片，前端须跳过
+    /// 回写避免把残缺 blocks 固化进 DB。
+    pub complete: bool,
+    /// 本 turn 被图片预算拒收的张数（前端补合并占位块并耗尽本连接图片预算）。
+    pub omitted_images: usize,
 }
 
 impl Default for TurnAccumulator {
@@ -1123,12 +1336,19 @@ fn agent_thought_text(update: &SessionUpdate) -> Option<&str> {
     None
 }
 
-/// 本帧的输出字符数（tps 分子）：正文与思考的文本块按 **UTF-16 单元**计——与
-/// 旧前端 `action.text.length` 同口径，保证既有读数（及 E20 的校准）逐字延续；
-/// 非文本内容（图片等）不计（前端分类器同样不产出 text action）。
-fn output_chars(update: &SessionUpdate) -> Option<u64> {
+/// 本帧的输出权重单位（tps 分子）：正文与思考的文本块按字符类别加权——ASCII
+/// 1 字 2 单位（0.25 token），非 ASCII 1 字 5 单位（0.625 token）；权重口径见
+/// [`OUTPUT_UNITS_PER_TOKEN`]。按 Unicode 标量而非 UTF-16 单元迭代：emoji（代理
+/// 对）在旧口径里按 2 计，现按 1 个非 ASCII 字计。非文本内容（图片等）不计
+/// （前端分类器同样不产出 text action）。
+fn output_units(update: &SessionUpdate) -> Option<u64> {
     let text = agent_message_text(update).or_else(|| agent_thought_text(update))?;
-    Some(text.encode_utf16().count() as u64)
+    Some(text.chars().map(char_output_units).sum())
+}
+
+/// 单个字符的输出权重单位（见 [`OUTPUT_UNITS_PER_TOKEN`]）。
+fn char_output_units(c: char) -> u64 {
+    if c.is_ascii() { ASCII_CHAR_OUTPUT_UNITS } else { NON_ASCII_CHAR_OUTPUT_UNITS }
 }
 
 /// 本帧携带的工具执行状态：`(toolCallId, status)`。
@@ -1259,8 +1479,8 @@ async fn flush_once(acc: &Arc<TurnAccumulator>, db: &SqlitePool, session_id: &st
 mod tests {
     use super::*;
     use agent_client_protocol::schema::v1::{
-        ConfigOptionUpdate, ContentChunk, Plan, SessionId, SessionInfoUpdate, TextContent,
-        ToolCall, ToolCallUpdate, ToolCallUpdateFields, UsageUpdate,
+        ConfigOptionUpdate, ContentChunk, ImageContent, Plan, SessionId, SessionInfoUpdate,
+        TextContent, ToolCall, ToolCallUpdate, ToolCallUpdateFields, UsageUpdate,
     };
     use serde_json::Value;
 
@@ -1636,6 +1856,173 @@ mod tests {
         );
     }
 
+    fn image_chunk(sid: &SessionId, data: impl Into<String>) -> SessionNotification {
+        SessionNotification::new(
+            sid.clone(),
+            SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Image(
+                ImageContent::new(data.into(), "image/png"),
+            ))),
+        )
+    }
+
+    /// 超大图片帧（> MAX_FRAME_BYTES）不进常规帧窗口（不拖垮 DB 防抖写），但必须留在
+    /// 图片侧存里随 `turn_snapshot` 下发，否则中途刷新/重连者看不到之前的截图。
+    #[test]
+    fn oversized_image_frame_survives_turn_snapshot_only() {
+        let acc = TurnAccumulator::new();
+        let _ = capture_cmds(&acc);
+        let sid = SessionId::new("s-img");
+        acc.begin_turn();
+        let big = "A".repeat(MAX_FRAME_BYTES);
+        acc.fold(&image_chunk(&sid, big.clone()));
+
+        let snap = acc.turn_snapshot();
+        let frames = parse_frames(&snap.blocks);
+        assert_eq!(frames.len(), 1, "侧存图片必须出现在快照里");
+        assert_eq!(frames[0]["content"]["data"], big.as_str());
+        assert!(snap.complete, "图片进入侧存不算结构缺失（仍可安全回写）");
+        assert!(retained_frames(&acc).0 == 0, "超大图片帧不得挤占常规帧窗口");
+
+        let flush = acc.snapshot().expect("图片可见帧应已开行");
+        assert!(
+            parse_frames(&flush.blocks).is_empty(),
+            "防抖落库窗口不得包含超限图片（否则每个 tick 重写 MB 级行）"
+        );
+
+        // 定稿后侧存立即释放；空闲/已定稿快照不再序列化 blocks（WS 层只读 active）。
+        let timing = acc.finalize_turn().expect("定稿应赢得跃迁");
+        assert!(timing.row_id.is_some());
+        {
+            let st = acc.inner.lock().expect("lock");
+            assert!(st.images.is_empty(), "定稿后图片侧存应释放");
+        }
+        let inactive = acc.turn_snapshot();
+        assert!(!inactive.active);
+        assert!(
+            !acc.is_turn_active(),
+            "定稿后 is_turn_active=false（WS 连接据此跳过完整快照构造）"
+        );
+        assert!(
+            parse_frames(&inactive.blocks).iter().all(|f| f["content"]["data"] != big.as_str()),
+            "定稿后侧存已释放，快照不再含超限图片"
+        );
+
+        // 新 turn 重置侧存与预算。
+        acc.begin_turn();
+        let fresh = acc.turn_snapshot();
+        assert!(parse_frames(&fresh.blocks).is_empty());
+    }
+
+    /// 小图片帧仍在常规窗口（DB RAW 兜底）里，且快照不会因侧存重复出现同一帧。
+    #[test]
+    fn small_image_frame_stays_in_window_and_is_not_duplicated_in_snapshot() {
+        let acc = TurnAccumulator::new();
+        let sid = SessionId::new("s-img-small");
+        acc.begin_turn();
+        acc.fold(&image_chunk(&sid, "QUJD"));
+
+        assert_eq!(retained_frames(&acc).0, 1);
+        let snap = acc.turn_snapshot();
+        assert_eq!(parse_frames(&snap.blocks).len(), 1, "快照不得重复同一图片帧");
+        let flush = acc.snapshot().expect("开行");
+        assert_eq!(parse_frames(&flush.blocks).len(), 1);
+    }
+
+    /// 被窗口驱逐的图片帧移入侧存：快照仍按原 seq 位置保留它（与前后文本帧顺序
+    /// 一致），同时 `complete=false`（非图片帧确实被驱逐，回写须跳过）。
+    #[test]
+    fn evicted_image_frame_moves_to_sidecar_in_order() {
+        let acc = TurnAccumulator::new();
+        let sid = SessionId::new("s-img-evict");
+        acc.begin_turn();
+        acc.fold(&image_chunk(&sid, "IMG1"));
+        for _ in 0..80 {
+            acc.fold(&text_chunk(&sid, "x".repeat(2048)));
+        }
+        assert!(retained_frames(&acc).0 > 0);
+        let snap = acc.turn_snapshot();
+        let frames = parse_frames(&snap.blocks);
+        assert_eq!(frames[0]["content"]["data"], "IMG1", "被驱逐的图片应按原 seq 排在前面");
+        assert!(!snap.complete, "文本帧被驱逐 → 快照不完整");
+        let flush = acc.snapshot().expect("开行");
+        let flushed_frames = parse_frames(&flush.blocks);
+        assert!(
+            flushed_frames.iter().all(|f| f["content"]["data"] != "IMG1"),
+            "已移入侧存的图片不应再出现在落库窗口"
+        );
+    }
+
+    /// 图片侧存双轴预算（§P1）：条数先到先得、字节轴同样拒绝新帧（后到图片不可
+    /// 挤掉已保留的图，与前端每 turn 图片预算语义一致）。
+    #[test]
+    fn image_sidecar_enforces_per_turn_count_and_byte_budgets() {
+        let acc = TurnAccumulator::new();
+        let sid = SessionId::new("s-img-budget");
+        acc.begin_turn();
+        for _ in 0..MAX_TURN_IMAGES {
+            acc.fold(&image_chunk(&sid, "QUJD"));
+        }
+        acc.fold(&image_chunk(&sid, "QUJD"));
+        let snap = acc.turn_snapshot();
+        let frames = parse_frames(&snap.blocks);
+        assert_eq!(frames.len(), MAX_TURN_IMAGES, "第 N+1 张图片必须被拒");
+        assert_eq!(snap.omitted_images, 1, "被拒图片数须随快照下发（前端恢复合并占位）");
+
+        let acc2 = TurnAccumulator::new();
+        acc2.begin_turn();
+        {
+            let mut st = acc2.inner.lock().expect("lock");
+            st.image_bytes = MAX_TURN_IMAGE_BYTES;
+        }
+        acc2.fold(&image_chunk(&sid, "QUJD"));
+        assert!(
+            parse_frames(&acc2.turn_snapshot().blocks).is_empty(),
+            "图片字节预算耗尽后新图片必须被拒"
+        );
+    }
+
+    /// 单张图片除 data 外的包装/元数据超过 [`MAX_TURN_IMAGE_FRAME_SLACK_BYTES`] 时
+    /// 必须拒收：否则小 data + 超大 mimeType/annotations 可绕过 §P1 体积上界。
+    #[test]
+    fn image_frame_with_oversized_metadata_is_rejected() {
+        let acc = TurnAccumulator::new();
+        let sid = SessionId::new("s-img-meta");
+        acc.begin_turn();
+        let huge_mime = format!("image/png;{}", "x".repeat(MAX_TURN_IMAGE_FRAME_SLACK_BYTES + 64));
+        let notif = SessionNotification::new(
+            sid,
+            SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Image(
+                ImageContent::new("QUJD", huge_mime),
+            ))),
+        );
+        acc.fold(&notif);
+        let snap = acc.turn_snapshot();
+        assert!(parse_frames(&snap.blocks).is_empty(), "超限元数据帧不得入窗/侧存");
+        assert_eq!(snap.omitted_images, 1, "拒绝须计入 omitted_images");
+        assert_eq!(retained_frames(&acc), (0, 0));
+    }
+
+    /// 帧窗口结构完整 = `complete=true`；一旦非图片帧因超限/驱逐丢失则 false。
+    #[test]
+    fn snapshot_complete_flags_structural_truncation() {
+        let acc = TurnAccumulator::new();
+        let sid = SessionId::new("s-complete");
+        acc.begin_turn();
+        acc.fold(&text_chunk(&sid, "hello"));
+        acc.fold(&image_chunk(&sid, "A".repeat(MAX_FRAME_BYTES)));
+        assert!(acc.turn_snapshot().complete, "文本 + 侧存图片仍覆盖整轮");
+
+        acc.begin_turn();
+        acc.fold(&text_chunk(&sid, "y".repeat(MAX_FRAME_BYTES + 1)));
+        assert!(!acc.turn_snapshot().complete, "超限文本帧丢弃 → 快照不完整");
+
+        acc.begin_turn();
+        for _ in 0..80 {
+            acc.fold(&text_chunk(&sid, "x".repeat(2048)));
+        }
+        assert!(!acc.turn_snapshot().complete, "结构帧被驱逐 → 快照不完整");
+    }
+
     /// 单帧自身超过 [`MAX_FRAME_BYTES`]（agent 把整份文件塞进一帧）时不得入窗，否则它
     /// 会独占整个字节预算使上限形同虚设；text 仍兼底正文。
     #[test]
@@ -1995,14 +2382,14 @@ mod tests {
         ToolCallStatus::InProgress
     }
 
-    /// `char/4/(ms/1000)` 的换算与三态：0 输出 / 0 时长 → `None`，不产生 NaN/Inf。
+    /// `units/8/(ms/1000)` 的换算与三态：0 输出 / 0 时长 → `None`，不产生 NaN/Inf。
     #[test]
     fn compute_tps_converts_and_rejects_zero() {
         assert_eq!(compute_tps(0, 1_000), None);
-        assert_eq!(compute_tps(40, 0), None);
-        assert_eq!(compute_tps(40, 1_000), Some(10.0));
-        assert_eq!(compute_tps(80, 2_000), Some(10.0));
-        assert_eq!(compute_tps(20, 1_000), Some(5.0));
+        assert_eq!(compute_tps(80, 0), None);
+        assert_eq!(compute_tps(80, 1_000), Some(10.0));
+        assert_eq!(compute_tps(160, 2_000), Some(10.0));
+        assert_eq!(compute_tps(40, 1_000), Some(5.0));
     }
 
     /// 首字前的等待不进分母：解码窗口从首个输出起算（E17）。单 chunk 无可测窗口。
@@ -2013,10 +2400,10 @@ mod tests {
         begin_turn_at(&acc, base);
         let mut st = acc.inner.lock().expect("lock");
 
-        st.stats_on_output(1_200, at(base, 8_000));
+        st.stats_on_output(2_400, at(base, 8_000));
         assert_eq!(st.tps(at(base, 8_000)), None, "单 chunk 无可测窗口，不把等待算成生成");
-        st.stats_on_output(1_200, at(base, 9_000));
-        assert_tps(st.tps(at(base, 9_000)), 600.0); // 2_400 字符 ÷ 4 ÷ 1s
+        st.stats_on_output(2_400, at(base, 9_000));
+        assert_tps(st.tps(at(base, 9_000)), 600.0); // 4_800 单位 ÷ 8 ÷ 1s
     }
 
     /// 输出间隔 ≤ 阈值归入同一 burst（窗口延长到 now）；超阈值闭合在末 chunk。
@@ -2027,10 +2414,10 @@ mod tests {
         begin_turn_at(&acc, base);
         let mut st = acc.inner.lock().expect("lock");
 
-        st.stats_on_output(400, at(base, 0));
-        st.stats_on_output(400, at(base, 800));
-        assert_tps(st.tps(at(base, 1_700)), 800.0 / 4.0 / 1.7);
-        assert_tps(st.tps(at(base, 2_000)), 800.0 / 4.0 / 0.8);
+        st.stats_on_output(800, at(base, 0));
+        st.stats_on_output(800, at(base, 800));
+        assert_tps(st.tps(at(base, 1_700)), 1_600.0 / 8.0 / 1.7);
+        assert_tps(st.tps(at(base, 2_000)), 1_600.0 / 8.0 / 0.8);
     }
 
     /// 审批挂起期间读数冻结在最后测得值（burst 已闭合），解除后新输出另起一段。
@@ -2041,18 +2428,18 @@ mod tests {
         begin_turn_at(&acc, base);
         let mut st = acc.inner.lock().expect("lock");
 
-        st.stats_on_output(400, at(base, 1_000));
-        st.stats_on_output(400, at(base, 2_000)); // burst [1s,2s]
+        st.stats_on_output(800, at(base, 1_000));
+        st.stats_on_output(800, at(base, 2_000)); // burst [1s,2s]
         open_wait(&mut st, at(base, 2_000));
         // 挂 5 分钟：burst 早已闭合，读数一动不动，不随真人思考时间跌落。
         assert_tps(st.tps(at(base, 300_000)), 200.0);
         close_wait(&mut st, at(base, 302_000));
         assert_tps(st.tps(at(base, 302_000)), 200.0);
-        // 恢复吐字：间隔远超阈值 → 新开一段，两段字符合计 ÷ 合计时长。
-        st.stats_on_output(800, at(base, 303_000));
+        // 恢复吐字：间隔远超阈值 → 新开一段，两段输出合计 ÷ 合计时长。
+        st.stats_on_output(1_600, at(base, 303_000));
         assert_tps(st.tps(at(base, 303_000)), 200.0);
-        st.stats_on_output(800, at(base, 304_000));
-        assert_tps(st.tps(at(base, 304_000)), 300.0); // 2_400 字符 ÷ 2s
+        st.stats_on_output(1_600, at(base, 304_000));
+        assert_tps(st.tps(at(base, 304_000)), 300.0); // 4_800 单位 ÷ 8 ÷ 2s
     }
 
     /// 审批挂起与工具并集同时冻住；挂起段不计入工具，tps 只看输出流（白名单）。
@@ -2063,12 +2450,12 @@ mod tests {
         begin_turn_at(&acc, base);
         let mut st = acc.inner.lock().expect("lock");
 
-        st.stats_on_output(400, at(base, 0));
+        st.stats_on_output(800, at(base, 0));
         st.stats_on_tool("a", &in_progress(), at(base, 1_000));
         open_wait(&mut st, at(base, 2_000));
         assert_eq!(st.tool_elapsed_ms(at(base, 120_000)), Some(1_000), "并集跨度冻在挂起那刻");
         assert_eq!(st.tps(at(base, 120_000)), None, "单 chunk 无可测窗口");
-        st.stats_on_output(400, at(base, 60_000));
+        st.stats_on_output(800, at(base, 60_000));
         assert_eq!(st.tps(at(base, 60_000)), None);
         close_wait(&mut st, at(base, 122_000));
         assert_eq!(st.work_elapsed_ms(at(base, 122_000)), 2_000, "挂起的 120s 不算工作");
@@ -2085,7 +2472,7 @@ mod tests {
         let mut st = acc.inner.lock().expect("lock");
 
         st.stats_on_tool("a", &in_progress(), at(base, 1_000));
-        st.stats_on_output(1_200, at(base, 4_000));
+        st.stats_on_output(2_400, at(base, 4_000));
         assert_eq!(st.tps(at(base, 4_000)), None, "零长度窗口，不把工具时间算成生成");
         st.stats_on_tool("a", &ToolCallStatus::Completed, at(base, 6_000));
         assert_eq!(st.tps(at(base, 6_000)), None);
@@ -2106,18 +2493,18 @@ mod tests {
 
         st.stats_on_tool("a", &in_progress(), at(base, 1_000));
         assert_eq!(st.tool_elapsed_ms(at(base, 2_000)), Some(1_000));
-        st.stats_on_output(400, at(base, 2_000));
+        st.stats_on_output(800, at(base, 2_000));
         assert_eq!(st.tool_elapsed_ms(at(base, 2_000)), Some(1_000));
-        st.stats_on_output(400, at(base, 2_500));
+        st.stats_on_output(800, at(base, 2_500));
         assert_eq!(st.tool_elapsed_ms(at(base, 2_500)), Some(1_000));
-        st.stats_on_output(400, at(base, 11_500));
+        st.stats_on_output(800, at(base, 11_500));
         assert_eq!(st.tool_elapsed_ms(at(base, 11_500)), Some(1_000));
-        st.stats_on_output(400, at(base, 12_000));
+        st.stats_on_output(800, at(base, 12_000));
         assert_eq!(st.tool_elapsed_ms(at(base, 12_000)), Some(1_000));
         // 末次输出之后到并集关闭的 1.5s 无新输出证据：静默执行段归工具（E19）。
         st.stats_on_tool("a", &ToolCallStatus::Completed, at(base, 13_500));
         assert_eq!(st.tool_elapsed_ms(at(base, 13_500)), Some(2_500));
-        // 白名单：两个 burst 各 800 字符 ÷ 0.5s，中间的 9s 静默不进分母。
+        // 白名单：两个 burst 各 1_600 单位 ÷ 8 ÷ 0.5s，中间的 9s 静默不进分母。
         assert_tps(st.tps(at(base, 13_500)), 400.0);
     }
 
@@ -2129,7 +2516,7 @@ mod tests {
         begin_turn_at(&acc, base);
         let mut st = acc.inner.lock().expect("lock");
 
-        st.stats_on_output(400, at(base, 1_000));
+        st.stats_on_output(800, at(base, 1_000));
         st.stats_on_tool("a", &in_progress(), at(base, 1_000));
         assert_eq!(st.work_elapsed_ms(at(base, 11_000)), 11_000);
         assert_eq!(st.tool_elapsed_ms(at(base, 11_000)), Some(10_000));
@@ -2151,7 +2538,7 @@ mod tests {
         begin_turn_at(&acc, base);
         let mut st = acc.inner.lock().expect("lock");
 
-        st.stats_on_output(400, at(base, 1_000));
+        st.stats_on_output(800, at(base, 1_000));
         st.stats_on_tool("a", &in_progress(), at(base, 1_000));
         st.stats_on_tool("b", &in_progress(), at(base, 2_000));
         st.stats_on_tool("a", &in_progress(), at(base, 3_000)); // 重复 start：幂等
@@ -2171,7 +2558,7 @@ mod tests {
         begin_turn_at(&acc, base);
         let mut st = acc.inner.lock().expect("lock");
 
-        st.stats_on_output(400, at(base, 1_000));
+        st.stats_on_output(800, at(base, 1_000));
         st.stats_on_tool("a", &in_progress(), at(base, 1_000));
         open_wait(&mut st, at(base, 2_000));
         st.stats_on_tool("b", &in_progress(), at(base, 3_000));
@@ -2200,7 +2587,7 @@ mod tests {
         begin_turn_at(&acc, base);
         let mut st = acc.inner.lock().expect("lock");
 
-        st.stats_on_output(400, at(base, 1_000));
+        st.stats_on_output(800, at(base, 1_000));
         st.stats_on_tool("b", &ToolCallStatus::Pending, at(base, 1_000));
         assert_eq!(st.tool_elapsed_ms(at(base, 3_000)), Some(0), "pending 不起表");
         st.stats_on_tool("a", &in_progress(), at(base, 3_000));
@@ -2222,15 +2609,15 @@ mod tests {
         begin_turn_at(&acc, base);
         let mut st = acc.inner.lock().expect("lock");
 
-        st.stats_on_output(400, at(base, 1_000));
+        st.stats_on_output(800, at(base, 1_000));
         st.stats_on_tool("a", &in_progress(), at(base, 1_000));
         open_wait(&mut st, at(base, 2_000));
         close_wait(&mut st, at(base, 4_000));
         assert_eq!(st.tps(at(base, 5_000)), None);
         assert_eq!(st.tps(at(base, 6_000)), None);
-        st.stats_on_output(400, at(base, 5_000)); // 并集内输出：封存首段
+        st.stats_on_output(800, at(base, 5_000)); // 并集内输出：封存首段
         assert_eq!(st.tps(at(base, 5_000)), None);
-        assert_tps(st.tps(at(base, 6_000)), 100.0); // 400 字符 ÷ 1s（开放窗口含 ≤1s 容差）
+        assert_tps(st.tps(at(base, 6_000)), 100.0); // 800 单位 ÷ 8 ÷ 1s（开放窗口含 ≤1s 容差）
         st.stats_on_tool("b", &in_progress(), at(base, 6_000));
         st.stats_on_tool("a", &ToolCallStatus::Completed, at(base, 7_000));
         st.stats_on_tool("b", &ToolCallStatus::Completed, at(base, 8_000));
@@ -2253,7 +2640,7 @@ mod tests {
         begin_turn_at(&acc, base);
         let mut st = acc.inner.lock().expect("lock");
 
-        st.stats_on_output(400, at(base, 1_000));
+        st.stats_on_output(800, at(base, 1_000));
         for i in 0..MAX_ACTIVE_TURN_TOOLS {
             st.stats_on_tool(&format!("tool-{i}"), &in_progress(), at(base, 1_000));
         }
@@ -2272,15 +2659,15 @@ mod tests {
         begin_turn_at(&acc, base);
         let mut st = acc.inner.lock().expect("lock");
 
-        st.stats_on_output(400, at(base, 1_000));
-        st.stats_on_output(400, at(base, 1_500)); // burst [1s,1.5s]
+        st.stats_on_output(800, at(base, 1_000));
+        st.stats_on_output(800, at(base, 1_500)); // burst [1s,1.5s]
         st.stats_on_tool(&"x".repeat(MAX_TURN_TOOL_ID_UTF16 + 1), &in_progress(), at(base, 1_000));
 
         let timing = {
             drop(st);
             acc.finalize_turn_at(at(base, 2_600)).expect("定稿")
         };
-        assert_tps(timing.tps, 400.0); // 800 字符 ÷ 0.5s
+        assert_tps(timing.tps, 400.0); // 1_600 单位 ÷ 8 ÷ 0.5s
         assert_eq!(timing.tool_ms, None, "超长 ID 被丢出并集 → 工具估算作废");
     }
 
@@ -2292,18 +2679,18 @@ mod tests {
         begin_turn_at(&acc, base);
         let mut st = acc.inner.lock().expect("lock");
 
-        st.stats_on_output(400, at(base, 1_000));
+        st.stats_on_output(800, at(base, 1_000));
         for i in 0..=MAX_ACTIVE_TURN_TOOLS {
             let id = format!("tool-{i}");
             st.stats_on_tool(&id, &in_progress(), at(base, 1_000 + i as u64));
             st.stats_on_tool(&id, &ToolCallStatus::Completed, at(base, 1_001 + i as u64));
         }
-        st.stats_on_output(1_200, at(base, 2_000));
-        // 唯一 burst [1s,2s]，1_600 字符 ÷ 1s。
+        st.stats_on_output(2_400, at(base, 2_000));
+        // 唯一 burst [1s,2s]，3_200 单位 ÷ 8 ÷ 1s。
         assert_tps(st.tps(at(base, 3_257)), 400.0);
     }
 
-    /// 定稿前的孤立尾 chunk 不带字符（零长度 burst 不虚构时长）。
+    /// 定稿前的孤立尾 chunk 不带输出单位（零长度 burst 不虚构时长）。
     #[test]
     fn isolated_tail_chunk_contributes_nothing_at_finalize() {
         let acc = TurnAccumulator::new();
@@ -2311,12 +2698,12 @@ mod tests {
         begin_turn_at(&acc, base);
         {
             let mut st = acc.inner.lock().expect("lock");
-            st.stats_on_output(400, at(base, 0));
-            st.stats_on_output(400, at(base, 500)); // burst [0,500ms]
-            st.stats_on_output(4, at(base, 5_000)); // 定稿前一句 "done"
+            st.stats_on_output(800, at(base, 0));
+            st.stats_on_output(800, at(base, 500)); // burst [0,500ms]
+            st.stats_on_output(8, at(base, 5_000)); // 定稿前一句 "done"（4 ASCII = 8 单位）
         }
         let timing = acc.finalize_turn_at(at(base, 6_100)).expect("定稿");
-        assert_tps(timing.tps, 400.0); // 800 字符 ÷ 0.5s
+        assert_tps(timing.tps, 400.0); // 1_600 单位 ÷ 8 ÷ 0.5s
     }
 
     /// 一帧未发的空 turn：定稿读数「有效但零工具 / 无速率」，与「失效」是两回事。
@@ -2510,14 +2897,25 @@ mod tests {
         );
     }
 
-    /// UTF-16 计数口径：emoji（代理对）按 2 计——与旧前端 `String.length` 同口径，
-    /// 保证读数校准逐字延续。
+    /// 输出权重口径：ASCII 1 字 = 2 单位，非 ASCII 1 字 = 5 单位（emoji 按 1 个
+    /// Unicode 标量计 5 单位）；记账帧不计入输出。
     #[test]
-    fn output_chars_counts_utf16_units() {
-        assert_eq!(output_chars(&text_chunk(&SessionId::new("s"), "ab").update), Some(2));
-        assert_eq!(output_chars(&text_chunk(&SessionId::new("s"), "\u{1F642}").update), Some(2));
+    fn output_units_weights_ascii_and_non_ascii() {
+        assert_eq!(output_units(&text_chunk(&SessionId::new("s"), "ab").update), Some(4));
+        assert_eq!(output_units(&text_chunk(&SessionId::new("s"), "\u{1F642}").update), Some(5));
+        assert_eq!(output_units(&text_chunk(&SessionId::new("s"), "你a好").update), Some(12));
+        let thought = SessionNotification::new(
+            SessionId::new("s"),
+            SessionUpdate::AgentThoughtChunk(ContentChunk::new(ContentBlock::Text(
+                TextContent::new("想a"),
+            ))),
+        );
+        assert_eq!(output_units(&thought.update), Some(7), "思考文本同口径加权");
+        // 8 个中文字 = 40 单位 = 5 token；旧口径（UTF-16/4）只算 2 token，会低报一半以上。
+        let chinese = output_units(&text_chunk(&SessionId::new("s"), "你好世界你好世界").update);
+        assert_eq!(compute_tps(chinese.expect("中文输出"), 1_000), Some(5.0));
         assert_eq!(
-            output_chars(
+            output_units(
                 &SessionNotification::new(
                     SessionId::new("s"),
                     SessionUpdate::UsageUpdate(UsageUpdate::new(1, 2)),
@@ -2525,7 +2923,7 @@ mod tests {
                 .update
             ),
             None,
-            "记账帧不计入输出字符"
+            "记账帧不计入输出"
         );
     }
 }

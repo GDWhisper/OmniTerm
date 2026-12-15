@@ -63,6 +63,8 @@ export interface MessageMarkdownMarkers {
   toolTruncated: (omittedLines: number) => string
   /** 图片未导出占位符（参数 = 图片序号，1 起）。 */
   imageOmitted: (index: number) => string
+  /** 合并占位块的文案（参数 = 图片序号 + 合并张数；缺省回退 imageOmitted）。 */
+  imageOmittedCount?: (index: number, count: number) => string
   /** 图片 alt 文本（参数 = 图片序号，1 起）。 */
   imageAlt: (index: number) => string
 }
@@ -72,6 +74,8 @@ export const DEFAULT_MARKERS: MessageMarkdownMarkers = {
   toolCallsTitle: '### 工具调用',
   toolTruncated: (omittedLines) => `… (省略 ${omittedLines} 行)`,
   imageOmitted: (index) => `[图片 ${index}：未导出（超出体积上限）]`,
+  imageOmittedCount: (index, count) =>
+    `[图片 ${index}：未导出（超出体积上限，合并 ${count} 张）]`,
   imageAlt: (index) => `图片 ${index}`,
 }
 
@@ -160,12 +164,26 @@ function renderImages(
   const parts: string[] = []
   images.forEach((block, i) => {
     const index = i + 1
+    const mergedCount = block.omittedCount ?? 1
+    const omittedMarker = () =>
+      mergedCount > 1 && markers.imageOmittedCount
+        ? markers.imageOmittedCount(index, mergedCount)
+        : markers.imageOmitted(index)
+    // 落库时超预算的图片只有占位块（没有 data）：导出侧必须沿用「未导出」标记，
+    // 不能拼出 `data:image/...;base64,` 这种空图。`omit` 档仍然整段不渲染
+    // （单条复制的既有语义：图片一律不进剪贴板）。
+    const source = block.thumb ?? { data: block.data, mimeType: block.mimeType }
+    if (block.omitted || source.data.length === 0) {
+      if (decide(index, 0) === 'omit') return
+      parts.push(`> ${omittedMarker()}`)
+      return
+    }
     const md = inlineImage(index, block, markers)
     // 解析器拿到的是「内联渲染」的字节数——它据此判断装不装得下；
     // 决策为 placeholder 时实际占用的是占位符的字节数（由调用方自行核算）。
     const decision = decide(index, utf8Bytes(md))
     if (decision === 'omit') return
-    parts.push(decision === 'placeholder' ? `> ${markers.imageOmitted(index)}` : md)
+    parts.push(decision === 'placeholder' ? `> ${omittedMarker()}` : md)
   })
   return parts.join('\n\n')
 }

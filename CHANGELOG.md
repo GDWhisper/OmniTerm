@@ -47,6 +47,28 @@ Prefix each entry with the area it affects:
 
 ---
 
+## [0.3.9] - 2026-12-15
+
+### Added
+
+- [frontend] ACP 会话支持渲染 agent 侧输出的图片：`AgentMessageChunk` 的 image content block（截图 / 生成图）此前只被当作文本处理，会落到 `[AgentMessageChunk]` SYSTEM 兜底而不显示；现落为 assistant 图片块，与用户附件共用缩略图 + 点击大图预览。图片不会被过程容器折叠；落库优先缩略图（live/replay 异步生成，`prompt_done` / `replay_end` 立即写回，迟到的缩略图会补写该行），无缩略图时仅保留 ≤64KB 原图兜底，其余按单张/单条消息预算写显式占位块（每条 assistant 消息内超限图片合并为一个带计数的占位块）；单条消息另限 64 张 / 32MiB、每 turn 同额、缩略图队列 64 条 / 32MiB (`frontend/src/hooks/useAcpChat.ts`、`frontend/src/stores/chatStore.ts`、`frontend/src/components/Chat/ChatMessage.tsx`、`frontend/src/utils/imageAttachment.ts`) (2026-12-14 03:15)
+
+### Changed
+
+- [frontend] 终端 / 聊天标题栏有活动会话时改由会话名直接替换 `◆ TERMINAL` / `◆ CHAT` 装饰标题（不再并排叠两层），`.title-bar-session-name` 可用宽度随之由 42% 放宽到 60%；无会话空态或会话名暂不可用时仍保留装饰 (`frontend/src/components/Terminal/Terminal.tsx`、`frontend/src/components/Chat/ChatView.tsx`、`frontend/src/index.css`) (2026-12-14 21:50)
+- [frontend] ACP 聊天新增「提问导航」：桌面右侧 44px 书签栏（每条已送达用户消息一枚编号书签，hover 预览，点击跳回并高亮；只列最近 50 条并用 `+N` 显式标注更早数量），移动端 18×54px 短把手点按展开提问列表；设置 → 会话改为「书签栏 / 顶部卡片 / 关闭」三态（默认书签栏，旧 `omniterm_last_prompt_card` 自动迁移：`true`→书签栏、`false`→关闭），顶部「上次输入」卡片保留为 `Top Card` 形态 (`frontend/src/components/Chat/ChatPromptRail.tsx`、`ChatPromptHandle.tsx`、`usePromptNav.ts`、`frontend/src/utils/promptNavMode.ts`、`frontend/src/components/Chat/ChatView.tsx`、`frontend/src/components/Settings/Settings.tsx`、`frontend/src/stores/appStore.ts`) (2026-12-14 03:14)
+- [frontend] 「上次输入」悬浮卡片从消息区顶部居中改为顶部靠右（贴消息列右缘、跨过滚动条槽与用户气泡同侧），并在设置 → 会话（SESSIONS）新增「Show Last Prompt Card」开关（默认开，localStorage 持久化）；关闭后卡片不再渲染 (`frontend/src/components/Chat/ChatView.tsx`、`frontend/src/components/Settings/Settings.tsx`、`frontend/src/stores/appStore.ts`) (2026-12-14 01:30)
+
+### Fixed
+
+- [backend] 修正 ACP 会话 `tok/s` 估算对中文输出系统性低报：tps 分子由「所有字符 ÷ 4」改为按字符类别加权（ASCII 仍 0.25 token/字，非 ASCII 0.625 token/字），中文为主体的 turn 读数不再只有网关实测值的一半左右 (`src/acp/turn_accumulator.rs`) (2026-12-14 20:35)
+- [backend] ACP turn 累积器为 agent 输出图片增加有界侧存（64 张 / 32MiB 原始帧字节，超限拒新）：超 `MAX_FRAME_BYTES` 或被帧窗口驱逐的图片帧不再丢失，按原 seq 合并进 `turn_snapshot`，同时不下沉进防抖落库的 `blocks`（避免每 tick 重写 MB 级行）；`turn_snapshot` 增 `complete` 标记（非图片结构帧未被驱逐才为 true）。`prompt_error` 帧补可选 `row_id`（`send_prompt` 失败与崩溃看护两条路径），被图片预算拒收的张数随 `turn_snapshot.omitted_images` 下发，空闲会话连接不构造完整快照，前端据此在错误路径同样回写 cooked blocks (`src/acp/turn_accumulator.rs`、`src/acp/client.rs`、`src/ws/acp.rs`) (2026-12-14 07:22)
+- [frontend] 接住后端快照图片与错误回写：`turn_snapshot` 图片补 `imageId`/缩略图并重置 turn 图片预算，`complete=true` 的正常回写不再被中途加入门控跳过；`prompt_error{row_id}` 触发立即 cooked 回写 + 迟到缩略图补写并把 `rowId` 落到 `dbId`（崩溃/失败并发两条错误乱序时迟到的 `row_id` 仍能补回写）；同时修复 5s 超时未取消底层缩略图解码（AbortSignal）、切会话丢弃在途缩略图、交错超限流反复全量扫描占位块（批内缓存 + 合并占位移至最新位置）与 Markdown 导出不显示合并计数 (`frontend/src/hooks/useAcpChat.ts`、`frontend/src/stores/chatStore.ts`、`frontend/src/utils/imageAttachment.ts`、`frontend/src/utils/messageMarkdown.ts`、`frontend/src/locales/{en,zh}/translation.json`) (2026-12-14 07:22)
+- [backend] 文件抽屉预览不存在的文件时不再展示原始 `No such file or directory (os error 2)`：`/files/read` 对不存在路径返回 404 + 结构化 `not_found`（`fs::PathNotFoundError`/`io::ErrorKind::NotFound` 按类型判定），前端映射为本地化的「文件不存在」文案，非 404 错误仍显示后端 message (`src/fs/mod.rs`、`src/api/files.rs`、`frontend/src/api/client.ts`、`frontend/src/components/FileManager/FileDrawer.tsx`、`frontend/src/locales/{en,zh}/translation.json`) (2026-12-15 02:20)
+- [frontend] 修复 ACP 会话中 agent 上报的绝对路径点击后提示「不存在」：字符串形态的 `ToolCallLocation.path` 若含分号/逗号拼接的多条路径则按路径起始符拆开，`revealReportedPath` 统一剥离 `:行号` 后缀后再判目录/文件 (`frontend/src/hooks/useAcpChat.ts`、`frontend/src/utils/path.ts`、`frontend/src/utils/reportedPath.ts`) (2026-12-15 03:05)
+
+---
+
 ## [0.3.8] - 2026-12-13
 
 ### Added

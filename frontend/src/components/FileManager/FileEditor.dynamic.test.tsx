@@ -33,6 +33,21 @@ function renderEditor(fileName: string, content: string) {
 }
 
 describe('FileEditor dynamic language loading', () => {
+  it('exposes the shared scrollbar hook class on the editor root', async () => {
+    const { container, root } = renderEditor('app.ts', '// scrollbar hook')
+
+    await vi.waitFor(
+      () => {
+        expect(container.querySelector('.cm-editor.omni-code-editor')).toBeTruthy()
+        expect(container.querySelector('.cm-editor.omni-code-editor .cm-scroller')).toBeTruthy()
+      },
+      { timeout: 3000 },
+    )
+
+    root.unmount()
+    document.body.removeChild(container)
+  })
+
   it.each(SUPPORTED_FILES)('renders editor for %s', async (fileName) => {
     const { container, root } = renderEditor(fileName, `// sample content for ${fileName}`)
 

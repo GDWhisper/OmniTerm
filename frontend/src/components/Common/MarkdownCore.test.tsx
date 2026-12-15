@@ -34,6 +34,9 @@ describe('MarkdownCore 横向滚动面', () => {
     const block = container.querySelector('[data-x-scroll]')
     expect(block).toBeTruthy()
     expect(block?.tagName).toBe('DIV') // SyntaxHighlighter 的 PreTag="div"
+    // 滚动条主题化挂钩（index.css「常显主题化滚动条」）；className 由
+    // SyntaxHighlighter 转发到 PreTag，丢失后会退回浏览器默认滚动条。
+    expect(block?.classList.contains('native-scrollbar')).toBe(true)
     expect(block?.textContent).toContain('const answer = 42')
     dispose()
   })
@@ -44,6 +47,7 @@ describe('MarkdownCore 横向滚动面', () => {
     )
     const scroller = container.querySelector('div[data-x-scroll]')
     expect(scroller?.querySelector('table')).toBeTruthy()
+    expect(scroller?.classList.contains('native-scrollbar')).toBe(true)
     dispose()
   })
 

@@ -1,5 +1,5 @@
 import { useAppStore } from '../stores/appStore'
-import { looksLikeDirectory } from './path'
+import { looksLikeDirectory, stripLineSuffix } from './path'
 
 /**
  * 把 agent / 消息里出现的路径在右侧文件管理器中展示出来。
@@ -17,5 +17,11 @@ import { looksLikeDirectory } from './path'
 export function revealReportedPath(rawPath: string): void {
   const { activeSessionId, revealPathInFileManager } = useAppStore.getState()
   if (!activeSessionId) return
-  revealPathInFileManager(activeSessionId, rawPath, looksLikeDirectory(rawPath))
+  // agent 上报路径可能带 `:行号` 后缀（如 `src/main.rs:42`、`a.b:10:2`）：
+  // 那是文本定位标记而非真实文件名，原样读盘会对真实存在的文件报「不存在」。
+  // Markdown 链接入口已由 parseLocalFilePath 剥过，这里补另行内代码与
+  // ToolCallLocation.path 两条入口（单一行号剥离规则见 stripLineSuffix）。
+  const path = stripLineSuffix(rawPath.trim())
+  if (!path) return
+  revealPathInFileManager(activeSessionId, path, looksLikeDirectory(path))
 }

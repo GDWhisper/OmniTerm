@@ -23,7 +23,11 @@ import { decodeStoredBlocks, parseConfigOptions } from '../../hooks/useAcpChat'
 import { postSyncPayload } from '../../utils/syncMessages'
 import { toChatMessages, type StoredMessage } from '../../utils/storedMessages'
 import { findSessionById } from '../../utils/sessionLookup'
+import { renderScale } from '../../utils/floatAnchor'
 import { ChatSearchBar } from './ChatSearchBar'
+import { ChatPromptRail, CHAT_PROMPT_RAIL_WIDTH_PX } from './ChatPromptRail'
+import { ChatPromptHandle } from './ChatPromptHandle'
+import { usePromptNav } from './usePromptNav'
 import type { ChatSearchHit } from '../../utils/chatSearch'
 import {
   clearChatScrollMemory,
@@ -53,10 +57,18 @@ const TOP_LOAD_OVERFLOW_SLACK_PX = 32
 const CHAT_MSG_FLASH_MS = 1500
 /** 「上次输入」悬浮卡片距消息区顶缘的偏移（卡片定位与跳转让位共用）。 */
 const CHAT_PROMPT_CARD_TOP_PX = 12
+/** 卡片距消息区右缘的偏移，与 `.chat-msg-row` 的横向内边距同值；渲染时再叠加
+ *  滚动条预留槽宽（运行时测量，见 `scrollbarGutter`），让卡片右缘与气泡右缘
+ *  重合、且不压住滚动条。 */
+const CHAT_PROMPT_CARD_INSET_PX = 12
 /** 移动端卡片贴顶更紧（小屏上 12px 的空隙太贵），跳转让位必须用同一值。 */
 const CHAT_PROMPT_CARD_TOP_MOBILE_PX = 6
 /** 跳转让位：气泡顶缘与卡片底缘之间再留的呼吸距离。 */
 const CHAT_JUMP_TOP_GAP_PX = 8
+/** 提问书签跳转后，目标气泡距消息区顶缘的留白。 */
+const CHAT_PROMPT_JUMP_TOP_PX = 12
+/** 少于两条已送达用户消息时不渲染提问导航（单条没有「导航」语义）。 */
+const MIN_PROMPT_NAV_ITEMS = 2
 /** 气泡底缘升到距消息区顶缘该值以内即视为「已滚出顶缘」（那一段残条本来就被
  *   悬浮卡片盖住），视同「用户正在阅读这条消息之后的内容」，显示卡片。 */
 const CHAT_PROMPT_ABOVE_SLACK_PX = 24
@@ -146,8 +158,31 @@ export function ChatView() {
   const isReplaying = chatState.replaying
 
   const isMobile = useAppStore((s) => s.isMobile)
+  const promptNavMode = useAppStore((s) => s.promptNavMode)
 
   const scrollRef = useRef<HTMLDivElement | null>(null)
+  /** 消息区滚动条预留的横向槽宽（`offsetWidth - clientWidth`）：卡片靠右定位
+   *  要跨过它才能与气泡右缘对齐。随容器尺寸变化重测。 */
+  const [scrollbarGutter, setScrollbarGutter] = useState(0)
+  // 提问导航（书签栏 / 移动端把手）与顶部卡片互斥，形态由 promptNavMode 决定。
+  // 数据层无条件调用（hooks 规则），仅 enabled 时才挂滚动监听与测量。
+  const {
+    items: promptItems,
+    activeId: activePromptId,
+    hiddenCount: promptHiddenCount,
+    measure: measurePromptNav,
+  } = usePromptNav({
+    messages: chatState.messages,
+    scrollRef,
+    enabled: promptNavMode === 'rail',
+    attachmentLabel: t('chat.lastPromptAttachment'),
+  })
+  const showPromptCard = promptNavMode === 'card'
+  const showPromptRail =
+    promptNavMode === 'rail' && !isMobile && promptItems.length >= MIN_PROMPT_NAV_ITEMS
+  const showPromptHandle =
+    promptNavMode === 'rail' && isMobile && promptItems.length >= MIN_PROMPT_NAV_ITEMS
+  const promptRailWidth = showPromptRail ? CHAT_PROMPT_RAIL_WIDTH_PX : 0
   const [autoStick, setAutoStickState] = useState(true)
   // 贴底态既是渲染依据（「回到底部」按钮显隐），又要被下方 ResizeObserver 回调读到；
   // 回调不能因为订阅了 state 而每次变化重建 observer（hooks 规则 3-b），故 ref 与
@@ -208,6 +243,25 @@ export function ChatView() {
     el.scrollTop = top
     lastScrollTopRef.current = el.scrollTop
   }, [])
+  /**
+   * 把目标元素滚到消息区顶缘下方 `gap`（布局 px）。
+   *
+   * `getBoundingClientRect()` 是**物理坐标**（CSS zoom 已放大），`scrollTop` 是
+   * 元素局部布局单位；两者必须按 `renderScale` 换算。此前三条跳转路径都直接
+   * 把物理差值写进 scrollTop，UI 缩放 ≠ 100% 时会多滚/少滚（2026-12-14 审核）。
+   */
+  const scrollToTargetTop = useCallback(
+    (el: HTMLElement, target: HTMLElement, gap: number) => {
+      const scale = renderScale(el)
+      writeScrollTop(
+        el,
+        el.scrollTop +
+          (target.getBoundingClientRect().top - el.getBoundingClientRect().top) / scale -
+          gap,
+      )
+    },
+    [writeScrollTop],
+  )
   /** 贴底动作的唯一实现（幂等：已在底部时是空操作）。 */
   const pinToBottom = useCallback(() => {
     const el = scrollRef.current
@@ -695,7 +749,7 @@ export function ChatView() {
       // 写穿保存：每次真实滚动都记下当前位置，离开会话时无需任何补存动作。
       if (activeSessionId) setChatScrollMemory(activeSessionId, el.scrollTop)
     }
-    setLastPromptAbove(isLastPromptAboveViewport())
+    if (showPromptCard) setLastPromptAbove(isLastPromptAboveViewport())
     // 用户滑动中把消息区两个悬浮件淡出（index.css 的 .is-scrolling）：它们悬浮在
     // 消息区顶/底缘，滑动时会盖住从下面滑过的正文，淡出让出阅读带；静止
     // CHAT_DIM_IDLE_MS 后恢复，点击跳转不受影响。只放大手势窗口内的 scroll——
@@ -758,21 +812,29 @@ export function ChatView() {
   // 同值 setState 被 React 合并，不会成环。同一个 RO 回调还负责贴底态的容器侧重钉
   // （见下方注释与 docs/dev/debug-patterns/layout-visual.md 模式 8）。
   useLayoutEffect(() => {
-    setLastPromptAbove(isLastPromptAboveViewport())
+    if (showPromptCard) setLastPromptAbove(isLastPromptAboveViewport())
+    else setLastPromptAbove(false)
     const el = scrollRef.current
     if (!el) return
+    const syncScrollbarGutter = () => {
+      const gutter = el.offsetWidth - el.clientWidth
+      setScrollbarGutter((prev) => (prev === gutter ? prev : gutter))
+    }
+    // 首帧就读：卡片在气泡升出视口时就可能渲染，等 RO 第一次回调会晚一拍。
+    syncScrollbarGutter()
     const ro = new ResizeObserver(() => {
-      setLastPromptAbove(isLastPromptAboveViewport())
+      if (showPromptCard) setLastPromptAbove(isLastPromptAboveViewport())
       // 容器尺寸变化不触发 scroll 事件，而浏览器只在滚动容器可见时才替我们保住底缘
       // ——移动端三面板同挂在一条 300% 宽 strip 上，聊天面板离屏（切到 sidebar/files）
       // 时 todo 看板 / 权限条 / 输入区长高把消息区压矮，底缘会直接掉下去且全程无事件，
       // 贴底态却仍是 true（连「回到底部」按钮都不显示），切回来即「没追底」。跟随中
       // 就在这里自己重钉；用户已上翻（autoStick=false）时不动，阅读位置不受影响。
+      syncScrollbarGutter()
       if (autoStickRef.current) pinToBottom()
     })
     ro.observe(el)
     return () => ro.disconnect()
-  }, [isLastPromptAboveViewport, pinToBottom])
+  }, [isLastPromptAboveViewport, pinToBottom, showPromptCard])
 
   // 高亮闪烁（目标气泡 accent 描边 + ring 闪烁）：「上次输入」跳转与搜索结果
   // 跳转共用同一套机制（计划 D9——不新造一条高亮通道）。
@@ -801,6 +863,22 @@ export function ChatView() {
     [highlightedMessageId],
   )
 
+  // 提问书签 / 移动端列表跳转：把目标气泡滚到消息区顶缘下方一点，再短暂
+  // accent 描边闪烁。不居中——从导航跳回提问时，用户接下来要看的是它**之后**
+  // 的回复，顶部对齐比垂直居中留出更多上下文。
+  const handleJumpToPrompt = useCallback(
+    (messageId: string) => {
+      const el = scrollRef.current
+      if (!el) return
+      const bubble = el.querySelector<HTMLElement>(`[data-chat-msg-id="${messageId}"]`)
+      if (!bubble) return
+      scrollToTargetTop(el, bubble, CHAT_PROMPT_JUMP_TOP_PX)
+      flashMessage(messageId)
+      measurePromptNav()
+    },
+    [flashMessage, measurePromptNav, scrollToTargetTop],
+  )
+
   // 跳转聚焦「上次输入」：滚动让目标气泡落到悬浮卡片下方（卡片悬浮在消息区顶缘，
   // 不让位会正好盖住目标），再短暂 accent 描边闪烁。
   // 高亮经 highlighted prop 传入 ChatMessageView（memo 浅比较，仅目标气泡重渲染）。
@@ -815,13 +893,7 @@ export function ChatView() {
     if (!bubble) return
     const cardH = lastPromptCardRef.current?.offsetHeight ?? 0
     const cardTop = isMobile ? CHAT_PROMPT_CARD_TOP_MOBILE_PX : CHAT_PROMPT_CARD_TOP_PX
-    writeScrollTop(
-      el,
-      el.scrollTop +
-        bubble.getBoundingClientRect().top -
-        el.getBoundingClientRect().top -
-        (cardTop + cardH + CHAT_JUMP_TOP_GAP_PX),
-    )
+    scrollToTargetTop(el, bubble, cardTop + cardH + CHAT_JUMP_TOP_GAP_PX)
     flashMessage(lastUserMessage.id)
   }
 
@@ -835,9 +907,12 @@ export function ChatView() {
       if (!bubble) return
       const bubbleRect = bubble.getBoundingClientRect()
       const elRect = el.getBoundingClientRect()
+      const scale = renderScale(el)
       writeScrollTop(
         el,
-        el.scrollTop + bubbleRect.top - elRect.top - (el.clientHeight - bubbleRect.height) / 2,
+        el.scrollTop +
+          (bubbleRect.top - elRect.top) / scale -
+          (elRect.height - bubbleRect.height) / scale / 2,
       )
       flashMessage(messageId)
     },
@@ -1083,13 +1158,10 @@ export function ChatView() {
       }}
     >
       <div className="panel-title-bar">
-        <span>◆</span>
-        <span>chat</span>
-        {activeSession && (
-          <span className="title-bar-session-name" title={activeSessionName}>
-            {activeSessionName}
-          </span>
-        )}
+        {/* 有会话时由会话名直接占据标题位，不再叠一层 `◆ CHAT` 装饰 */}
+        <span className="title-bar-session-name" title={activeSessionName}>
+          {activeSessionName}
+        </span>
         {chatState.mode && (
           <span
             title={chatState.mode}
@@ -1138,6 +1210,7 @@ export function ChatView() {
           focusRequest={searchFocusRequest}
           onJump={(hit) => void handleSearchJump(hit)}
           onClose={() => setSearchOpen(false)}
+          rightOffset={showPromptRail ? CHAT_PROMPT_RAIL_WIDTH_PX + scrollbarGutter : 0}
         />
       )}
 
@@ -1196,6 +1269,9 @@ export function ChatView() {
             flexDirection: 'column',
             width: '100%',
             padding: '8px 0',
+            // 书签栏预留：消息列右缘让出 44px，栏体绝对定位在这条带内，
+            // 不压用户气泡（与顶部卡片「浮在内容上」的取舍相反）。
+            paddingRight: promptRailWidth,
             fontSize: chatFontSize,
             // 消息列只做纵向滚动，横向一律 clip。OverlayScroll 只设 overflowY，
             // 缺省的 overflow-x 会被连带算成 auto——任何探出右缘的 absolute 浮层
@@ -1291,13 +1367,37 @@ export function ChatView() {
           ))}
         </OverlayScroll>
 
-        {/* 「上次输入」悬浮卡片：消息区顶部居中悬浮、不占布局（与「回到底部」
+        {/* 提问导航：桌面右侧书签栏 / 移动端 18px 侧边把手（S2，点按展开列表）。
+            两种形态与顶部卡片由 promptNavMode 三态互斥，共用 usePromptNav 的数据
+            与跳转/高亮通道。 */}
+        {showPromptRail && (
+          <ChatPromptRail
+            items={promptItems}
+            activeId={activePromptId}
+            hiddenCount={promptHiddenCount}
+            onJump={handleJumpToPrompt}
+            rightOffset={scrollbarGutter}
+          />
+        )}
+
+        {showPromptHandle && (
+          <ChatPromptHandle
+            key={activeSessionId ?? 'prompt-nav'}
+            items={promptItems}
+            activeId={activePromptId}
+            hiddenCount={promptHiddenCount}
+            onJump={handleJumpToPrompt}
+          />
+        )}
+
+        {/* 「上次输入」悬浮卡片：消息区顶部靠右悬浮、不占布局（与「回到底部」
             提示条同一套浮层手法），单行展示最近一次已送达的用户输入——不占满
             顶部（fit-content + 限宽），超宽 ellipsis，完整内容经 title hover 查看；
             点击跳回那个气泡。仅当气泡升出视口顶缘（用户正在阅读其后的回复）时
             渲染；在视口内、或上翻越过它进入更早历史时收起。用户滑动消息区时
-            挂 is-scrolling 淡出，静止后恢复（见 handleScroll 与 index.css）。 */}
-        {lastUserMessage && lastPromptAbove && (
+            挂 is-scrolling 淡出，静止后恢复（见 handleScroll 与 index.css）。
+            可在设置 → 会话（SESSIONS）→ Prompt Navigation 选择 Top Card / Off 控制。 */}
+        {showPromptCard && lastUserMessage && lastPromptAbove && (
           <button
             type="button"
             ref={lastPromptCardRef}
@@ -1308,13 +1408,15 @@ export function ChatView() {
             style={{
               position: 'absolute',
               top: isMobile ? CHAT_PROMPT_CARD_TOP_MOBILE_PX : CHAT_PROMPT_CARD_TOP_PX,
-              left: 0,
-              right: 0,
-              width: 'fit-content',
+              // 靠右对齐消息列右缘：行内边距 + 滚动条预留槽宽（与气泡右缘重合，
+              // 也不压住滚动条）。用户消息气泡本身右对齐，卡片贴着它更易关联。
+              // 槽宽按 offsetWidth - clientWidth 测量（含 border；当前
+              // .overlay-scroll-content 无横向 border/padding，加边框需另计）。
+              right: CHAT_PROMPT_CARD_INSET_PX + scrollbarGutter,
               // 移动端收成一行紧凑标签：悬浮卡会盖住正在阅读的正文首行，
               // 小屏上把内边距与字号都降一档，遮挡高度从 ~34px 降到 ~24px。
               maxWidth: isMobile ? '72%' : '60%',
-              margin: '0 auto',
+              width: 'fit-content',
               zIndex: 20,
               display: 'flex',
               padding: isMobile ? '3px 8px' : '4px 12px',
@@ -1353,7 +1455,8 @@ export function ChatView() {
               position: 'absolute',
               bottom: 12,
               left: 0,
-              right: 0,
+              // 书签栏占住右缘 44px（外加滚动条槽）：回底按钮在剩余消息列内居中。
+              right: promptRailWidth > 0 ? promptRailWidth + scrollbarGutter : 0,
               width: isMobile ? 36 : 'fit-content',
               height: isMobile ? 36 : undefined,
               margin: '0 auto',

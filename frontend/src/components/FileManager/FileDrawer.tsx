@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
-import { api } from '../../api/client'
+import { api, ApiError } from '../../api/client'
 import { useToastStore } from '../../stores/toastStore'
 import { DrawerShell } from '../Common/DrawerShell'
 const FileEditor = lazy(() => import('./FileEditor').then((m) => ({ default: m.FileEditor })))
@@ -146,7 +146,9 @@ export function FileDrawer({
     setLoading(true)
     setError(null)
     try {
-      const data = await api.readFile2({ session: sessionId, workspaceId, projectId: projectId ?? undefined, path: filePath })
+      // silent：错误态由本组件统一渲染。404 映射为本地化「文件不存在」文案，
+      // 其余错误显示后端 message；不额外弹全局 toast，避免同一错误报两遍。
+      const data = await api.readFile2({ session: sessionId, workspaceId, projectId: projectId ?? undefined, path: filePath, silent: true })
       if (!data.is_text) {
         setIsText(false)
         return
@@ -158,7 +160,13 @@ export function FileDrawer({
       setExternalChange(false)
       loadedRef.current = true
     } catch (err: unknown) {
-      setError((err instanceof Error ? err.message : String(err)) || t('drawer.loadFailed'))
+      // 文件不存在（打开后被删除/改名，或列表项已过期）：后端返回 404 + code=not_found，
+      // 前端映射为本地化文案，不把 io::Error 原文直接展示给用户。
+      if (err instanceof ApiError && err.status === 404) {
+        setError(t('drawer.fileNotFound'))
+      } else {
+        setError((err instanceof Error ? err.message : String(err)) || t('drawer.loadFailed'))
+      }
     } finally {
       setLoading(false)
     }

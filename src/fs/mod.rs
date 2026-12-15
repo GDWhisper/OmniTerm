@@ -52,6 +52,22 @@ pub fn dir_exists(path: &str) -> bool {
     Path::new(&expand_home(path)).is_dir()
 }
 
+/// `sanitize_path` 的专用错误类型：「路径不存在」与其它校验失败需要被调用方
+/// （如 API 层映射 404）区分，故以类型而非文案作判据（单一真源）。
+#[derive(Debug)]
+pub struct PathNotFoundError {
+    /// 解析后的目标路径（仅用于日志，不直接回传客户端）
+    pub path: PathBuf,
+}
+
+impl std::fmt::Display for PathNotFoundError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "path does not exist: {}", self.path.display())
+    }
+}
+
+impl std::error::Error for PathNotFoundError {}
+
 /// Sanitize a requested path against a base directory.
 /// Prevents directory traversal attacks. The path must already exist.
 pub fn sanitize_path(base: &Path, requested: &str) -> Result<PathBuf> {
@@ -70,7 +86,7 @@ fn sanitize_path_inner(base: &Path, requested: &str, allow_escape: bool) -> Resu
     let joined = join_and_validate(base, requested)?;
 
     if !joined.exists() {
-        return Err(anyhow!("path does not exist: {}", joined.display()));
+        return Err(anyhow::Error::new(PathNotFoundError { path: joined }));
     }
 
     let canonical = joined.canonicalize().map_err(|e| anyhow!("path resolution failed: {}", e))?;

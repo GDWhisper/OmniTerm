@@ -68,6 +68,7 @@ export function PermissionBanner({ permission, remaining, onRespond }: Props) {
             <DiffView text={content} />
           ) : (
             <pre
+              className="native-scrollbar"
               style={{
                 margin: 0,
                 padding: '6px 8px',

@@ -9,6 +9,8 @@ import {
   setupChatViewStores,
   resetChatViewStores,
   seedChatMessages,
+  chatScrollEl,
+  mockScrollMetrics,
 } from './ChatView.testUtils'
 import { useChatStore } from '../../stores/chatStore'
 
@@ -114,6 +116,20 @@ function hasFlash(container: HTMLElement, messageId: string): boolean {
   const row = container.querySelector(`[data-chat-msg-id="${messageId}"]`)
   if (!row) return false
   return !!row.querySelector('.chat-msg-flash') || row.classList.contains('chat-msg-row-flash')
+}
+
+function rect(top: number, height: number, width = 100): DOMRect {
+  return {
+    x: 0,
+    y: top,
+    top,
+    bottom: top + height,
+    left: 0,
+    right: width,
+    width,
+    height,
+    toJSON: () => ({}),
+  } as DOMRect
 }
 
 function searchInput() {
@@ -231,6 +247,55 @@ describe('ChatView 会话内搜索（F06）', () => {
     })
 
     expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('?at='))).toBe(false)
+    expect(hasFlash(container, 'm-in')).toBe(true)
+  })
+
+  it('命中已在窗口内时按 CSS zoom 换算滚动量', async () => {
+    seedChatMessages([assistantMsg('m-in', '窗口内的命中')])
+    renderView()
+    await openSearch()
+
+    const localHit = { ...HITS[0], id: 'm-in' }
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.includes('/messages/search')) {
+        return {
+          ok: true,
+          json: async () => ({
+            hits: [localHit],
+            matchCount: 1,
+            moreMatches: false,
+            scannedRows: 10,
+            scannedBytes: 100,
+            truncated: false,
+            termsTruncated: false,
+          }),
+        }
+      }
+      return { ok: true, json: async () => ({ messages: [] }) }
+    })
+
+    await typeQuery(searchInput()!, '命中')
+    await act(async () => {
+      await advanceClock(1000)
+    })
+
+    const scroll = chatScrollEl(container)
+    mockScrollMetrics(scroll, { scrollTop: 100, clientHeight: 600, scrollHeight: 2000 })
+    // CSS zoom 200%：offsetWidth 是布局值 100，rect.width 是物理值 200。
+    Object.defineProperty(scroll, 'offsetWidth', { configurable: true, get: () => 100 })
+    vi.spyOn(scroll, 'getBoundingClientRect').mockReturnValue(rect(100, 600, 200))
+    vi.spyOn(
+      container.querySelector<HTMLElement>('[data-chat-msg-id="m-in"]')!,
+      'getBoundingClientRect',
+    ).mockReturnValue(rect(400, 40))
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('.chat-search-hit')!.click()
+      await advanceClock(1)
+    })
+
+    // 100 + (400 - 100) / 2 - (600 - 40) / 2 / 2 = 110（布局 px）。
+    expect(scroll.scrollTop).toBe(110)
     expect(hasFlash(container, 'm-in')).toBe(true)
   })
 

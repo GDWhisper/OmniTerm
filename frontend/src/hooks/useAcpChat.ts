@@ -1,9 +1,16 @@
 import { useEffect, useRef, useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useChatStore, messagesToSyncPayload, turnToSyncPayload, storedRawRowToSyncPayload, buildReplayMessages, alignReplaySyncPayload, type PlanEntry, type ConfigOption, type SlashCommand, type SessionUpdateAction, type PendingPermission, type ContentBlock, type SyncMessagePayload, type SystemBlockDetail, type ChatMessage } from '../stores/chatStore'
+import { useChatStore, messagesToSyncPayload, turnToSyncPayloadByIds, turnSyncMessageIds, storedRawRowToSyncPayload, buildReplayMessages, alignReplaySyncPayload, MAX_AGENT_IMAGES_PER_MESSAGE, MAX_AGENT_IMAGE_BYTES_PER_MESSAGE, type PlanEntry, type ConfigOption, type SlashCommand, type SessionUpdateAction, type PendingPermission, type ContentBlock, type SyncMessagePayload, type SystemBlockDetail, type ChatMessage } from '../stores/chatStore'
 import { useAttention } from '../hooks/useAttention'
 import { useAppStore } from '../stores/appStore'
-import type { ImageAttachment } from '../utils/imageAttachment'
+import {
+  isImageMime,
+  makeThumbnailFromBase64,
+  newImageId,
+  MAX_THUMBNAIL_SOURCE_BYTES,
+  type ImageAttachment,
+  type ImageThumb,
+} from '../utils/imageAttachment'
 import type { FileAttachment } from '../utils/fileAttachment'
 import { clearLiveTurnStats, setLiveTurnStats } from '../utils/turnStats'
 import { postSyncPayload } from '../utils/syncMessages'
@@ -26,6 +33,62 @@ export const HEARTBEAT_MAX_MISSED = 3
  *  每次重连成功重发一次 `load_session` 即可续上，不必让用户反复点恢复。 */
 export const MAX_MANUAL_RESTORE_RETRIES = 3
 
+/** 缩略图生成并发上限：图片解码是 CPU/内存密集操作，agent 一帧接一帧推图时
+ *  串行化（小并发）避免几十张图同时 createImageBitmap。 */
+const MAX_CONCURRENT_THUMBS = 2
+
+/** 待处理缩略图任务上限（运行中 + 排队）。超限跳过生成：live 渲染不受影响，
+ *  落库按无缩略图兜底（≤64KB 原图 / 占位块）。 */
+export const MAX_QUEUED_THUMBS = 64
+
+/** 单个缩略图任务的时间上限：解码卡死不能永久占住并发槽（否则后面的图片
+ *  全被堵住）。超时按「无缩略图」处理，落库走原图兜底/占位。 */
+const THUMBNAIL_TIMEOUT_MS = 5_000
+
+/** 排队缩略图持有的 base64 总字节上限。单条大小由 agent 决定，只限条数等于没限
+ *  （§P1：N × 单条最大必须答得出来）。超限跳过生成（live 不受影响）。 */
+export const MAX_QUEUED_THUMB_BYTES = 32 * 1024 * 1024
+
+/** 本 turn 的图片张数/总字节上限。按 turn 而非按消息计：同一 turn 被 mid-turn
+ *  SYSTEM 拆成多条 assistant 消息时，不能每条都重新获得一份配额。 */
+const MAX_AGENT_IMAGES_PER_TURN = MAX_AGENT_IMAGES_PER_MESSAGE
+const MAX_AGENT_IMAGE_BYTES_PER_TURN = MAX_AGENT_IMAGE_BYTES_PER_MESSAGE
+
+/** 迟到缩略图触发行/重放补偿写回的合并窗口。 */
+const SYNC_RESYNC_DEBOUNCE_MS = 250
+
+/** 本 turn 是否还能容纳一张图片（纯函数，便于单测边界）。 */
+export function consumeTurnImageBudget(
+  budget: { count: number; bytes: number },
+  dataLength: number,
+): boolean {
+  if (
+    budget.count >= MAX_AGENT_IMAGES_PER_TURN ||
+    budget.bytes + dataLength > MAX_AGENT_IMAGE_BYTES_PER_TURN
+  ) {
+    return false
+  }
+  budget.count += 1
+  budget.bytes += dataLength
+  return true
+}
+
+/** 缩略图队列是否还有条数/字节预算（纯函数，便于单测边界）。 */
+export function thumbnailQueueHasRoom(
+  totalCount: number,
+  pendingBytes: number,
+  dataLength: number,
+): boolean {
+  return (
+    dataLength <= MAX_THUMBNAIL_SOURCE_BYTES &&
+    totalCount < MAX_QUEUED_THUMBS &&
+    pendingBytes + dataLength <= MAX_QUEUED_THUMB_BYTES
+  )
+}
+
+/** 已完成 turn 的 id 快照表上限（迟到缩略图补偿用；只保留最近几个 turn）。 */
+export const MAX_COMPLETED_TURN_SYNCS = 8
+
 /** preHydrateBuffer（hydrate 门控的帧缓冲）上限（2026-10-10 计划 ⑨a）：条数与
  *  UTF-8 字节两条同时守（§P1：帧大小由 agent 决定，只限条数等于没限）。取值与
  *  liveBuffer 同源——两者界的是同一类窗口（「WS 照投、消费方停摆」：liveBuffer
@@ -33,9 +96,19 @@ export const MAX_MANUAL_RESTORE_RETRIES = 3
  *  超限策略 = 丢最旧（新帧携带最新 seq 状态）+ 置 needsCatchUp 显式找回：被丢
  *  帧的内容后端累积器已落库，聚焦补拉的幂等合并会从 DB 拿回；**不能**像
  *  liveBuffer 那样「越界即提前消费」——hydrate 未落定前应用帧会让 hydrate 因
- *  messages 非空而 bail，丢的是整段历史。 */
+ *  messages 非空而 bail，丢的是整段历史。例外：只保留最新一帧时即使其自身超过
+ *  字节上限也不丢，且 turn_snapshot 永不被后续帧挤掉（携带图片侧存的快照是唯一
+ *  续接源；字节上限只豁免这些控制帧，且控制帧总量封顶 256KiB，峰值 = 一条
+ *  超大快照/单帧 + 256KiB 控制帧）。 */
 const PRE_HYDRATE_MAX_FRAMES = LIVE_BUFFER_MAX_ACTIONS
 const PRE_HYDRATE_MAX_BYTES = LIVE_BUFFER_MAX_BYTES
+
+/** preHydrateBuffer 中状态/终态控制帧豁免驱逐的自身字节上限（防止单条超大
+ *  prompt_error 等借「控制帧」名义绕过字节预算；turn_snapshot 不适用此上限）。 */
+const PRE_HYDRATE_PROTECTED_MAX_BYTES = 64 * 1024
+/** 字节驱逐后仅剩保护帧时，非 turn_snapshot 控制帧的豁免总字节预算（超出按到达
+ * 序丢最旧控制帧）；保证缓冲峰值 = 一条超大快照/单帧 + 256KiB 控制帧，严格有界。 */
+const PRE_HYDRATE_CONTROL_BUDGET_BYTES = 256 * 1024
 
 /** 已解决审批的 tombstone 上限（见 `resolvedPermIds`）：只需覆盖「resolved 帧领先
  *  其请求帧」的在途窗口——两帧走同一 mpsc + 同一 WS 的有序链路，倒置窗口实测
@@ -105,11 +178,19 @@ interface ServerFrame {
   /** turn_state: 连接时是否有进行中的 assistant turn。 */
   active?: boolean
   /** turn_snapshot: 进行中 turn 的 DB 行 id（= assistant 消息 id），供按 id 续接替换。
-   *  prompt_done: 刚结束 turn 的行 id，供前端把 cooked blocks 精确回写到那一行。 */
+   *  prompt_done / prompt_error: 刚结束 turn 的行 id，供前端把 cooked blocks 精确
+   *  回写到那一行（错误路径同样回写，避免 live 图片/缩略图丢失）。 */
   row_id?: string
-  /** turn_snapshot: 已累积的纯文本；blocks 为 `{"v":1,"frames":[...]}` 原始帧包裹 JSON。 */
+  /** turn_snapshot: 已累积的纯文本；blocks 为 `{"v":1,"frames":[...]}` 原始帧包裹 JSON
+   *  （后端会把帧窗口外的图片侧存按 seq 合并回来，故可能含原始大图帧）。 */
   text?: string
   blocks?: string
+  /** turn_snapshot: 快照是否覆盖整轮结构（无结构帧被驱逐/丢弃）。true = 可以正常
+   *  cooked 回写；false/缺省 = 只是窗口残片，须跳过回写以免把残缺 blocks 固化进 DB。 */
+  complete?: boolean
+  /** turn_snapshot: 本 turn 被后端图片预算拒收的图片张数（>0 时缺省省略）；前端据此
+   *  补一个合并 limit 占位块并耗尽本连接图片预算。 */
+  omitted_images?: number
   /** prompt_done: 后端在本 turn 定稿时刻结算的读数（ms / tps 估算，口径见后端
    *  `turn_accumulator`）。缺省 = 该 turn 未经累积器定稿；`tool_ms`/`tps` 缺省
    *  = 该读数为空（工具跟踪失效 / 无可测流式窗口）。`finished_at` = turn 定稿
@@ -241,6 +322,46 @@ function extractContentText(content: unknown): string | null {
   return null
 }
 
+/**
+ * 从 ACP ContentBlock 提取图片（`{type:'image', mimeType, data}`）。
+ *
+ * 兼容两种序列化形态：线格式（`sessionUpdate` 包装，`type` 小写）与 SDK 值形态
+ * （externally-tagged `{Image:{...}}`，turn_snapshot / 原始帧包裹都可能出现）。
+ * `mimeType` / `mime_type` 两种键名都认（§8 多实现兼容性）。
+ *
+ * MIME 走白名单 token：它会被拼进 `data:` URI，不能让外部输入的自由字符串改写
+ * URI 结构（S1）。data 只要求非空——解码失败由 `<img>` 自己降级，不在分类层
+ * 做昂贵的 base64 校验。
+ */
+function extractContentImage(content: unknown): { mimeType: string; data: string } | null {
+  if (!content || typeof content !== 'object') return null
+  const c = content as Record<string, unknown>
+  const type = typeof c['type'] === 'string' ? c['type'].toLowerCase() : null
+  const wrapped = c['Image'] ?? c['image']
+  const raw =
+    wrapped && typeof wrapped === 'object'
+      ? (wrapped as Record<string, unknown>)
+      : type === 'image'
+        ? c
+        : null
+  if (!raw) return null
+  const rawData = raw['data']
+  const rawMime = raw['mimeType'] ?? raw['mime_type']
+  if (typeof rawData !== 'string' || rawData.length === 0) return null
+  // 个别实现会把整个 data URI 塞进 `data`（协议要求是裸 base64）；剥掉前缀与
+  // MIME 参数，否则拼出的 `data:<mime>;base64,data:...` 必然解码失败。
+  // 只匹配前缀（不把数 MB 的 base64 捕获成第二个字符串）。
+  const dataUri = /^data:([^;,]+)[^,]*/is.exec(rawData)
+  const comma = dataUri ? rawData.indexOf(',') : -1
+  if (dataUri && comma < 0) return null
+  const data = comma >= 0 ? rawData.slice(comma + 1) : rawData
+  if (data.length === 0) return null
+  // mimeType 缺失时从 data URI 前缀回退（§8：不把单一实现的行为当协议全部事实）。
+  const mimeSource = typeof rawMime === 'string' ? rawMime : dataUri?.[1]
+  if (!mimeSource || !isImageMime(mimeSource)) return null
+  return { mimeType: mimeSource.split(';', 1)[0].trim(), data }
+}
+
 function getVariantInner(obj: Record<string, unknown>, variant: string): Record<string, unknown> | null {
   const inner = obj[variant]
   if (inner && typeof inner === 'object') return inner as Record<string, unknown>
@@ -320,13 +441,32 @@ function synthUnifiedDiff(d: Record<string, unknown>): string {
 
 // ToolCallLocation 按 ACP schema 是 { path, line? } 对象；个别实现直接给
 // 字符串路径。两种形态统一归一为路径字符串数组（§8 多实现兼容性）。
+//
+// 另有个别实现把一个字符串里的多条路径以 `; ` / `, ` 拼接
+// （实测 new-api 会话：`/home/pax/new-api/router;controller` 等多段形态）。
+// 整串传给文件读取必然 ENOENT，拆开才能逐条打开。
+// 只在「直接给字符串」形态上拆（对象形态的 path 是协议字段，不猜测）；
+// 逗号只认「逗号+空白」分隔，避免切坏 `a,b` 这类合法文件名；
+// 分号后的片段必须以路径起始符开头（`/`、盘符、`./`、`../`）才认作另一条
+// 独立路径，否则保留原文（`;controller` 这类裸相对片段没有可独立打开的语义）。
+const LOCATION_SEPARATOR = /;|,\s+/
+const LOCATION_PART_START = /^(?:\/|[A-Za-z]:[\\/]|\.\.?[\\/])/
+
+function splitLocationPath(raw: string): string[] {
+  const parts = raw.split(LOCATION_SEPARATOR).map((p) => p.trim()).filter(Boolean)
+  if (parts.length > 1 && parts.slice(1).every((p) => LOCATION_PART_START.test(p))) {
+    return parts
+  }
+  return [raw.trim()]
+}
+
 function extractLocations(inner: Record<string, unknown>): string[] | undefined {
   const raw = inner['locations']
   if (!Array.isArray(raw)) return undefined
   const out: string[] = []
   for (const l of raw) {
     if (typeof l === 'string') {
-      out.push(l)
+      out.push(...splitLocationPath(l))
     } else if (l && typeof l === 'object') {
       const p = (l as Record<string, unknown>)['path']
       if (typeof p === 'string') out.push(p)
@@ -468,11 +608,15 @@ function classifySessionUpdate(update: unknown): SessionUpdateAction {
   if (!update || typeof update !== 'object') return { kind: 'drop' }
   const obj = update as Record<string, unknown>
 
-  // AgentMessageChunk → text
+  // AgentMessageChunk → text / image
   const msgChunk = getVariantInner(obj, 'AgentMessageChunk')
   if (msgChunk) {
     const text = extractContentText(msgChunk['content']) ?? (typeof msgChunk['text'] === 'string' ? msgChunk['text'] : null)
     if (text !== null) return { kind: 'appendText', text }
+    // 图片块是 agent 的可见输出（如截图/生成图）。此前没有分支接住它，会一路
+    // 落到末尾的 pushSystem，在聊天流里多出一条 `[AgentMessageChunk]` 而图片消失。
+    const image = extractContentImage(msgChunk['content'])
+    if (image) return { kind: 'appendImage', ...image }
   }
 
   // UserMessageChunk → user message (ACP replay)
@@ -646,10 +790,16 @@ function classifySessionUpdate(update: unknown): SessionUpdateAction {
 // turn_snapshot 都要把这些原始帧还原成 blocks——复用同一套 live 分类器，杜绝
 // TS/Rust 双份分类逻辑（AGENTS.md §8 / 禁 Copy-Paste）。
 
-// 与后端 turn_accumulator 的 MAX_FRAMES 一致：只解码最近 N 帧。防御存量超大
-// blocks（修复前长 turn 可累积数万帧、上百 MB）在 hydrate 时逐帧分类卡死浏览器；
-// 文本完整性由消息的 text 字段兜底，截断的只是历史 UI 结构窗口。
-const MAX_BLOCKS_FRAMES = 2000
+// 与后端 turn_accumulator 快照帧总数上界一致（改后端常量须同步）：
+// MAX_FRAMES(2000 非 pin) + MAX_PINNED_NOTICES(64) + MAX_TURN_IMAGES(64 侧存图片)。
+const BACKEND_MAX_FRAMES = 2000
+const BACKEND_MAX_PINNED_NOTICES = 64
+const BACKEND_MAX_TURN_IMAGES = 64
+/** 只解码最近 N 帧：防御存量超大 blocks（修复前长 turn 可累积数万帧、上百 MB）在
+ *  hydrate 时逐帧分类卡死浏览器；截断过低会把快照里 seq 最靠前的侧存图片裁掉
+ *  （长 turn 丢旧图）。文本完整性由消息的 text 字段兜底。 */
+export const MAX_BLOCKS_FRAMES =
+  BACKEND_MAX_FRAMES + BACKEND_MAX_PINNED_NOTICES + BACKEND_MAX_TURN_IMAGES
 
 /**
  * 后端累积器帧窗口按字节/帧数双限界、从头部驱逐（turn_accumulator.rs MAX_BLOCKS_BYTES），
@@ -752,16 +902,49 @@ export function useAcpChat({ sessionId }: UseAcpChatOptions): UseAcpChatResult {
   // 一小时，缓冲就累积一小时，回来时第一个 rAF 一次性提交上万条 action，
   // `applyActionsToMessages` 每个 action 全量浅拷贝 messages，主线程阻塞数秒。
   const liveBuffer = useRef(new LiveBuffer())
+  // 图片缩略图任务：有界队列 + 小并发（P1/P4：张数与体积由 agent 决定）。
+  // 只用于并发/字节预算；落库不等待它们——prompt_done / replay_end 立即回写，
+  // 缩略图完成后再按 imageId 补写（见 attachImageThumb）。
+  const thumbQueue = useRef<Array<{ bytes: number; job: () => Promise<void> }>>([])
+  const thumbActive = useRef(0)
+  const thumbPendingBytes = useRef(0)
+  // 本 turn 已保留的图片张数/字节（turn_state active 与 prompt 终态重置）。
+  const turnImageBudget = useRef({ count: 0, bytes: 0 })
+  // replay 的写回快照：replay_end 先立即写回一次，之后迟到的缩略图仍能按同一
+  // id 快照 + baseline 补写（不做首次写前的等待）。
+  const replaySync = useRef<{
+    sid: string
+    ids: Set<string>
+    baseline: ChatMessage[]
+    wasManual: boolean
+    synced: boolean
+  } | null>(null)
+  const replayResyncTimer = useRef<number | null>(null)
+  // 已定稿 turn 的 id 快照（rowId -> 会话 + 本 turn 消息 id）：迟到的缩略图回填后
+  // 据此重同步该行。有界（MAX_COMPLETED_TURN_SYNCS），按插入序淘汰最旧。
+  const completedTurnSyncs = useRef(
+    new Map<string, { sid: string; ids: Set<string>; synced: boolean }>(),
+  )
+  const resyncTimers = useRef(new Map<string, number>())
   const liveRaf = useRef<number | null>(null)
   // 重连续接：进行中 turn 的 seq 高水位。收到 turn_snapshot 或 live session_update
   // 时推高；prompt_done/turn_state(inactive) 清空。subscribe-before-snapshot 造成的
   // 重叠帧（seq<=水位）据此丢弃，避免重复渲染（见 §4 对账）。
   const inProgressSeq = useRef<number | null>(null)
-  // 中途加入标记：收到 turn_snapshot（刷新/重连续接进行中 turn）即置位。此时 store 的
-  // 在建消息只含后端帧窗口残片（早期帧已被驱逐），prompt_done 的 cooked 回写会用残缺
-  // blocks 覆盖 DB 行、把早期正文永久固化丢失——故该 turn 的回写被跳过（见 prompt_done
-  // 分支）。本连接从头跑的 turn 不会收到 turn_snapshot，标记保持 false。
+  // 中途加入且快照不完整标记：收到 turn_snapshot 且 complete !== true 时置位。此时
+  // store 的在建消息只含后端帧窗口残片（早期结构帧已被驱逐），终态 cooked 回写会用
+  // 残缺 blocks 覆盖 DB 行、把早期内容永久固化丢失——故该 turn 的回写被跳过。
+  // complete === true 的快照覆盖整轮结构（含图片侧存），回写照常进行，图片得以落库。
   const joinedMidTurn = useRef(false)
+  // 崩溃看护与 dispatch_prompt Err 并发收尾时，可能收到同一 turn 的两条 prompt_error
+  // （其中一条可能因竞速 finalize 输掉而缺 row_id）。首个无 row_id 错误先把本 turn 的
+  // 消息 id 快照记在这里，后续带 row_id 的错误仍能据此完成 cooked 回写（markError 已
+  // 把 streaming 清掉，turnSyncMessageIds 此时找不到目标）。单槽、随新 turn/终态复位。
+  const pendingErrorTurnIds = useRef<{
+    sid: string
+    ids: string[]
+    skip: boolean
+  } | null>(null)
   // hydrate 门控：ChatView 的 GET /messages 落定前，把会影响消息列表的帧（turn_snapshot
   // /session_update/turn_state/prompt_*）攒在此缓冲，避免抢在 hydrate 之前建消息导致
   // hydrate 因 messages 非空而 bail（丢历史）。落定后按序回放。重连（无 remount）时
@@ -821,6 +1004,11 @@ export function useAcpChat({ sessionId }: UseAcpChatOptions): UseAcpChatResult {
     isManualRestore.current = false
     replayBuffer.current = []
     manualReplayBaseline.current = []
+    replaySync.current = null
+    if (replayResyncTimer.current !== null) {
+      window.clearTimeout(replayResyncTimer.current)
+      replayResyncTimer.current = null
+    }
     useChatStore.getState().setReplaying(sid, false)
   }, [])
 
@@ -834,13 +1022,6 @@ export function useAcpChat({ sessionId }: UseAcpChatOptions): UseAcpChatResult {
     postSyncPayload(sid, payload)
   }, [])
 
-  const syncToDb = useCallback(() => {
-    const sid = sessionIdRef.current
-    if (!sid) return
-    const msgs = useChatStore.getState().states[sid]?.messages ?? []
-    postSync(sid, messagesToSyncPayload(msgs))
-  }, [postSync])
-
   // turn 结束时把本 turn 的 **cooked** blocks 回写到后端累积器建的那一行。
   //
   // 为什么要回写：后端落的是原始 ACP 帧（`{"v":1,"frames":[...]}`），而 cook 会把同一
@@ -850,18 +1031,20 @@ export function useAcpChat({ sessionId }: UseAcpChatOptions): UseAcpChatResult {
   // 「后端已落库」成立，但两者体积差两个数量级，见计划 D2）。窗口上限
   // （MAX_BLOCKS_BYTES / MAX_FRAME_BYTES）仍是必需兜底：前端不在线时无人 cook。
   //
-  // 为什么不复用全量 syncToDb：那会在每个 turn 重写整个会话的全部消息（O(m²) 写放大）。
-  // replay_end 是手动恢复、罕见，全量可接受；prompt_done 每 turn 都发生。
-  //
-  // 为什么按 row_id 而非文本匹配：后端一个 turn 一行，前端本 turn 可能不止一条消息，
-  // 且 text 一致性靠的是「两侧都只追加 AgentMessageChunk」这个易漂移的不变式——对不上
-  // 就会 INSERT 重复行。带 id 时后端只更新那一行、不匹配就跳过（见 sync_messages）。
-  const syncTurnToDb = useCallback(
-    (sid: string, rowId: string | undefined) => {
-      // 无 row_id = 本 turn 未折叠任何帧（无行可写）。
-      if (!rowId) return
+  // 为什么按 id 快照而非 streaming 标记：prompt_done 需要先 markDone（否则
+  // 「工作中」收不了尾），而 markDone 会清掉 streaming；用 markDone 前取的消息 id
+  // 快照重建载荷。首次回写**立即**执行（不等待缩略图：延迟写会让聚焦补拉的消息
+  // 替换从 id 层面击穿快照），迟到的缩略图到达后按同一快照再写一次该行。
+  const syncTurnByIds = useCallback(
+    (sid: string, rowId: string, ids: ReadonlySet<string>) => {
       const msgs = useChatStore.getState().states[sid]?.messages ?? []
-      postSync(sid, turnToSyncPayload(msgs, rowId))
+      // 补偿写回前再核对快照：若 store 的消息已被 hydrate / 聚焦补拉替换（id 变化
+      // 或消失），只写剩余 id 会得到「部分 turn」并覆盖整行——宁可不写。首次回写
+      // 已在替换发生前完成，且补拉的 RAW 收敛会处理该行。
+      const present = new Set(msgs.map((m) => m.id))
+      for (const id of ids) if (!present.has(id)) return
+      const payload = turnToSyncPayloadByIds(msgs, rowId, ids)
+      if (payload.length > 0) postSync(sid, payload)
     },
     [postSync],
   )
@@ -932,6 +1115,319 @@ export function useAcpChat({ sessionId }: UseAcpChatOptions): UseAcpChatResult {
 
     // 帧派发核心：live 路径与 preHydrateBuffer 回放共用。挂到 ref 供 hydrated 落定
     // 后的 flush effect 调用（闭包捕获当前连接的 ws）。
+    /** 请求一次 rAF 批提交（已排定则不重复排）。 */
+    const scheduleLiveFlush = () => {
+      // 包一层：flushLiveBuffer 带 sid 参数（⑨b），不再兼容
+      // FrameRequestCallback 的 (time: number) 签名。
+      if (liveRaf.current === null) {
+        liveRaf.current = requestAnimationFrame(() => flushLiveBuffer())
+      }
+    }
+
+    /** 迟到的缩略图回填后，若该图片属于已定稿的 turn，重同步该行（防「同步时还没
+     *  缩略图 → 占位块被永久固化」）。每个 rowId 合并成一次延迟写。 */
+    const scheduleTurnResync = (
+      sidForImage: string,
+      rowId: string,
+      ids: ReadonlySet<string>,
+    ) => {
+      if (resyncTimers.current.has(rowId)) return
+      const timer = window.setTimeout(() => {
+        resyncTimers.current.delete(rowId)
+        // liveBuffer 是 hook 级共享缓冲（不按会话分区）：只有当前仍在该会话时才能
+        // flush（flush 把缓冲里的动作投给显式传入的 sid）。切走后旧会话的缩略图
+        // 已由 attachImageThumb 同步写入旧 store，新会话的缓冲绝不能错投给旧行。
+        if (sessionIdRef.current === sidForImage) flushLiveBuffer(sidForImage)
+        syncTurnByIds(sidForImage, rowId, ids)
+      }, SYNC_RESYNC_DEBOUNCE_MS)
+      resyncTimers.current.set(rowId, timer)
+    }
+
+    /** 按 replay 快照写回（对齐优先，失配退化为本次 replay 消息的全量无 id 写回）。 */
+    const runReplaySync = () => {
+      const snap = replaySync.current
+      if (!snap) return
+      const messages = useChatStore.getState().states[snap.sid]?.messages ?? []
+      const present = new Set(messages.map((m) => m.id))
+      for (const id of snap.ids) {
+        if (!present.has(id)) {
+          // 消息集合在等待期间被替换（hydrate / 聚焦补拉），宁可不写也不写残缺行。
+          snap.synced = true
+          return
+        }
+      }
+      const replayMessages = messages.filter((m) => snap.ids.has(m.id))
+      const alignedSync =
+        snap.wasManual && snap.baseline.length > 0
+          ? alignReplaySyncPayload(replayMessages, snap.baseline)
+          : []
+      if (alignedSync.length > 0) {
+        postSync(snap.sid, alignedSync)
+      } else {
+        if ((alignedSync as { degraded?: boolean }).degraded) {
+          console.warn(
+            `[acp] manual restore alignment degraded (total comparison budget spent); fell back to full id-less sync for session ${snap.sid}`,
+          )
+        }
+        postSync(snap.sid, messagesToSyncPayload(replayMessages))
+      }
+      snap.synced = true
+    }
+
+    /** replay 超时后迟到的缩略图：合并成一次按快照的补写。 */
+    const scheduleReplayResync = () => {
+      if (replayResyncTimer.current !== null) return
+      replayResyncTimer.current = window.setTimeout(() => {
+        replayResyncTimer.current = null
+        flushLiveBuffer()
+        runReplaySync()
+      }, SYNC_RESYNC_DEBOUNCE_MS)
+    }
+
+    /** 缩略图异步完成 → 原位回填到对应消息的图片块（落库用）。
+     *  会话已切换时直接落到旧会话 store（其 state 还在）；state 已不存在则静默丢失。 */
+    const attachImageThumb = (sidForImage: string, imageId: string, thumb: ImageThumb) => {
+      if (sessionIdRef.current === sidForImage) {
+        pushLiveAction({ kind: 'attachImageThumb', imageId, thumb })
+        scheduleLiveFlush()
+      } else if (useChatStore.getState().states[sidForImage]) {
+        useChatStore
+          .getState()
+          .applyReplayBatch(sidForImage, [{ kind: 'attachImageThumb', imageId, thumb }])
+      }
+      // 找到图片所在消息：它属于已定稿 turn 时触发该行补偿同步。
+      const messages = useChatStore.getState().states[sidForImage]?.messages ?? []
+      // 图片属于最近的 turn，从尾部向前找（避免每张图都从头扫整个会话）。
+      let owner: ChatMessage | undefined
+      for (let i = messages.length - 1; i >= 0; i--) {
+        if (messages[i].blocks.some((b) => b.type === 'image' && b.imageId === imageId)) {
+          owner = messages[i]
+          break
+        }
+      }
+      if (!owner) return
+      // replay 首次写回已完成后才需要补；未完成时（staging 中）这次 attach 会随
+      // commit 一起写进去。
+      const replaySnap = replaySync.current
+      if (
+        replaySnap?.synced &&
+        replaySnap.sid === sidForImage &&
+        replaySnap.ids.has(owner.id)
+      ) {
+        scheduleReplayResync()
+        return
+      }
+      for (const [rowId, snap] of completedTurnSyncs.current) {
+        // 首次回写（`syncCompletedTurn`）同步完成并置 synced 之后，迟到的回填才
+        // 需要补偿；同一次事件循环内不会交错，故这里不会漏掉「首次已写」的图。
+        if (snap.synced && snap.sid === sidForImage && snap.ids.has(owner.id)) {
+          scheduleTurnResync(sidForImage, rowId, snap.ids)
+          return
+        }
+      }
+    }
+
+    const pumpThumbQueue = () => {
+      while (thumbActive.current < MAX_CONCURRENT_THUMBS && thumbQueue.current.length > 0) {
+        const entry = thumbQueue.current.shift()!
+        thumbActive.current += 1
+        void entry.job().finally(() => {
+          thumbActive.current -= 1
+          pumpThumbQueue()
+        })
+      }
+    }
+
+    /**
+     * 排队生成缩略图（小并发 + 队列上限）。返回的任务只表达「回填动作已入队并
+     * 完成」，失败一律 resolve（缩略图是持久化优化，不是渲染前置条件）。
+     * `actionRef` 用于重放 staging：thumb 在 `commitReplay` 前完成时直接写进 action。
+     */
+    const requestThumbnail = (
+      sidForImage: string,
+      imageId: string,
+      data: string,
+      mimeType: string,
+      actionRef?: Extract<SessionUpdateAction, { kind: 'appendImage' }>,
+    ): Promise<void> => {
+      // 入队前先挡掉单张超限（不要等 job 真正执行才检查——排队期间仍持有 base64）。
+      if (
+        !thumbnailQueueHasRoom(
+          thumbQueue.current.length + thumbActive.current,
+          thumbPendingBytes.current,
+          data.length,
+        )
+      ) {
+        if (import.meta.env.DEV) {
+          console.debug('[ACP image] thumbnail queue budget spent; skipping', imageId)
+        }
+        return Promise.resolve()
+      }
+      thumbPendingBytes.current += data.length
+      const run = async () => {
+        let timer: number | undefined
+        const controller = new AbortController()
+        try {
+          const timedOut = new Promise<null>((resolve) => {
+            timer = window.setTimeout(() => {
+              // 超时同时取消底层 fetch（AbortSignal）；createImageBitmap 不可取消，
+              // makeThumbnailFromBase64 会在解码完成后检查 signal 并丢弃位图。
+              controller.abort()
+              resolve(null)
+            }, THUMBNAIL_TIMEOUT_MS)
+          })
+          const thumb = await Promise.race([
+            makeThumbnailFromBase64(data, mimeType, controller.signal),
+            timedOut,
+          ])
+          if (!thumb) return
+          if (actionRef) actionRef.thumb = thumb
+          attachImageThumb(sidForImage, imageId, thumb)
+        } finally {
+          if (timer !== undefined) window.clearTimeout(timer)
+          // 正常完成时 signal 未 abort；不额外 abort 以免误伤已返回的调用链。
+        }
+      }
+      const task = new Promise<void>((resolve) => {
+        thumbQueue.current.push({
+          bytes: data.length,
+          job: async () => {
+            try {
+              await run()
+            } catch (err) {
+              // makeThumbnail 内部已 catch；这里兜底防未处理 rejection，且保持可诊断。
+              if (import.meta.env.DEV) console.debug('[ACP image] thumbnail job failed', err)
+            } finally {
+              resolve()
+            }
+          },
+        })
+        pumpThumbQueue()
+      })
+      void task.finally(() => {
+        thumbPendingBytes.current = Math.max(0, thumbPendingBytes.current - data.length)
+      })
+      return task
+    }
+
+    /** prompt_done 的 turn 回写：**立即**写（文本/工具/已就绪的缩略图；未就绪的
+     *  图片按无缩略图兜底），不等待缩略图——延迟写会让聚焦补拉把消息 id 换掉，
+     *  从快照层面击穿回写。迟到的缩略图由 `attachImageThumb` 触发该行补偿写回。 */
+    const syncCompletedTurn = (sidForImage: string, rowId: string, ids: ReadonlySet<string>) => {
+      flushLiveBuffer()
+      syncTurnByIds(sidForImage, rowId, ids)
+      const snap = completedTurnSyncs.current.get(rowId)
+      if (snap) snap.synced = true
+    }
+
+    /** 登记已定稿 turn 的 id 快照（有界：只保留最近几个 turn）。 */
+    const registerCompletedTurn = (sidForImage: string, rowId: string, ids: string[]) => {
+      completedTurnSyncs.current.set(rowId, {
+        sid: sidForImage,
+        ids: new Set(ids),
+        synced: false,
+      })
+      while (completedTurnSyncs.current.size > MAX_COMPLETED_TURN_SYNCS) {
+        const oldest = completedTurnSyncs.current.keys().next().value
+        if (oldest === undefined) break
+        completedTurnSyncs.current.delete(oldest)
+        const timer = resyncTimers.current.get(oldest)
+        if (timer !== undefined) {
+          window.clearTimeout(timer)
+          resyncTimers.current.delete(oldest)
+        }
+      }
+    }
+
+    /** 终态帧（prompt_done / prompt_error）共用的 turn 回写：flush 残留流式动作 →
+     *  在改写消息状态前取本 turn 消息 id 快照 → 立即写回 cooked blocks（不等待
+     *  缩略图；迟到的缩略图由 attachImageThumb 按 completedTurnSyncs 补偿写回）。
+     *  `joinedMidTurn` 只对不完整快照跳过回写；无论是否回写都复位标记。
+     *  `captureErrorIds`：无 row_id 的 prompt_error 先缓存本 turn 消息 id，供同一
+     *  turn 迟到的带 row_id 错误补做回写（见 pendingErrorTurnIds 注释）。 */
+    const syncCompletedTurnOnTerminal = (
+      sidForTurn: string,
+      rowId: string | undefined,
+      captureErrorIds = false,
+    ): string[] => {
+      if (liveRaf.current !== null) {
+        cancelAnimationFrame(liveRaf.current)
+        liveRaf.current = null
+      }
+      flushLiveBuffer()
+      // flushLiveBuffer 刚把积压动作提交进 store，必须重新取 state。
+      const currentMsgs = useChatStore.getState().states[sidForTurn]?.messages ?? []
+      const streamingIds = turnSyncMessageIds(currentMsgs)
+      if (!rowId) {
+        if (captureErrorIds) {
+          pendingErrorTurnIds.current = {
+            sid: sidForTurn,
+            ids: streamingIds,
+            skip: joinedMidTurn.current,
+          }
+        } else {
+          pendingErrorTurnIds.current = null
+        }
+        joinedMidTurn.current = false
+        return []
+      }
+      const skipWriteback = joinedMidTurn.current
+      let turnIds = streamingIds
+      if (!skipWriteback && captureErrorIds) {
+        // 首个无 row_id 错误可能已把 streaming assistant 定稿，但若本 turn 还留有条
+        // 独立 system notice（turnSyncMessageIds 会返回它），streamingIds 非空会盖
+        // 掉「需要回写」的判断；这里把缓存 id 并集进来（仍受 sid/skip 守卫）。
+        const pending = pendingErrorTurnIds.current
+        if (pending && pending.sid === sidForTurn && !pending.skip && pending.ids.length > 0) {
+          turnIds = [...new Set([...turnIds, ...pending.ids])]
+        }
+      }
+      pendingErrorTurnIds.current = null
+      joinedMidTurn.current = false
+      if (!skipWriteback && turnIds.length > 0) {
+        registerCompletedTurn(sidForTurn, rowId, turnIds)
+        syncCompletedTurn(sidForTurn, rowId, new Set(turnIds))
+      }
+      return turnIds
+    }
+
+    /** 快照解码后的图片块补 imageId 与落库缩略图任务（快照图片此前没有 live 路径
+     *  的 appendImage 处理，不补的话大图无缩略图 → 回写退化占位块）。同时用快照
+     *  图片重置本 turn 图片预算，避免重连后新图绕过每 turn 总量。 */
+    const prepareSnapshotBlocks = (
+      sidForImage: string,
+      decoded: ContentBlock[],
+      omittedImages = 0,
+    ): ContentBlock[] => {
+      let count = 0
+      let bytes = 0
+      const blocks = decoded.map((b) => {
+        if (b.type !== 'image' || b.omitted || b.data.length === 0) return b
+        count += 1
+        bytes += b.data.length
+        const imageId = b.imageId ?? newImageId()
+        const prepared = b.imageId ? b : { ...b, imageId }
+        void requestThumbnail(sidForImage, imageId, b.data, b.mimeType)
+        return prepared
+      })
+      if (omittedImages > 0) {
+        // 后端本 turn 已有图片被预算拒收（>64 张 / >32MiB 原始帧字节）：补回一个
+        // 合并占位块保持 live 语义，并把本连接图片预算视为已耗尽（后端仍会拒新）。
+        blocks.push({
+          type: 'image',
+          mimeType: 'image/*',
+          data: '',
+          omitted: true,
+          omittedReason: 'limit',
+          omittedCount: omittedImages,
+        })
+        count = Math.max(count, MAX_AGENT_IMAGES_PER_MESSAGE)
+        bytes = MAX_AGENT_IMAGE_BYTES_PER_MESSAGE
+      }
+      turnImageBudget.current = { count, bytes }
+      return blocks
+    }
+
     const dispatchFrame = (frame: ServerFrame) => {
       const sid = sessionIdRef.current
       if (!sid) return
@@ -953,8 +1449,18 @@ export function useAcpChat({ sessionId }: UseAcpChatOptions): UseAcpChatResult {
             break
           }
           // 重放期间：全部攒进 staging 缓冲，replay_end 时一次性原子提交。
+          // 图片同样生成缩略图（replay 内的原图可能很大；不生成会让回写把已有
+          // 缩略图覆盖成占位/原图）。thumb 在 commit 前完成就直接写进 action；
+          // 之后完成则由 attachImageThumb 回填 store 并按 replay 快照补写该行。
           if (isReplaying.current && !suppressReplay.current) {
-            replayBuffer.current.push(action)
+            if (action.kind === 'appendImage') {
+              const imageId = newImageId()
+              const stagedAction = { ...action, imageId }
+              replayBuffer.current.push(stagedAction)
+              void requestThumbnail(sid, imageId, action.data, action.mimeType, stagedAction)
+            } else {
+              replayBuffer.current.push(action)
+            }
             break
           }
           // seq 去重：subscribe-before-snapshot 的重叠窗口会重复推送 seq<=水位 的帧，
@@ -983,34 +1489,42 @@ export function useAcpChat({ sessionId }: UseAcpChatOptions): UseAcpChatResult {
             case 'setConfigOptions':
             case 'appendSystemBlock':
             case 'pushSystem':
+            case 'attachImageThumb':
               pushLiveAction(action)
-              if (liveRaf.current === null) {
-                // 包一层：flushLiveBuffer 带 sid 参数（⑨b），不再兼容
-                // FrameRequestCallback 的 (time: number) 签名。
-                liveRaf.current = requestAnimationFrame(() => flushLiveBuffer())
-              }
+              scheduleLiveFlush()
               break
+            case 'appendImage': {
+              // 本 turn 的图片预算（按 turn 而非按消息：mid-turn SYSTEM 把同一
+              // turn 拆成多条 assistant 消息时，不能每条都重新获得配额）。
+              if (!consumeTurnImageBudget(turnImageBudget.current, action.data.length)) {
+                pushLiveAction({
+                  kind: 'appendImage',
+                  mimeType: action.mimeType,
+                  data: '',
+                  omittedReason: 'limit',
+                })
+                scheduleLiveFlush()
+                break
+              }
+              // 先按原图落块（立即显示，不阻塞后续 text/thought 帧的顺序），同时
+              // 排队生成落库缩略图；完成后按 imageId 原位回填。缩略图失败/超限
+              // 不影响 live 渲染，落库侧按预算写占位块。
+              const imageId = newImageId()
+              pushLiveAction({ ...action, imageId })
+              scheduleLiveFlush()
+              void requestThumbnail(sid, imageId, action.data, action.mimeType)
+              break
+            }
             case 'drop':
               if (import.meta.env.DEV) console.debug('[ACP drop]', frame.data?.update)
               break
           }
           break
         }
-        case 'prompt_done':
-          // 先 flush 残留流式 chunk，避免结尾丢字，再标记完成。
-          if (liveRaf.current !== null) {
-            cancelAnimationFrame(liveRaf.current)
-            liveRaf.current = null
-          }
-          flushLiveBuffer()
-          // 在 markDone 之前：本 turn 的 cooked blocks 靠 streaming 标记界定。
-          // 中途加入的 turn（joinedMidTurn）跳过回写：本端 blocks 只有帧窗口残片，
-          // 回写会把残缺内容固化进 DB（早期正文永久丢失）；DB 保留后端原始帧行，
-          // 其 text 列完整，hydrate/快照渲染会用 text 补前缀（prependEvictedProse）。
-          if (!joinedMidTurn.current) {
-            syncTurnToDb(sid, frame.row_id)
-          }
-          joinedMidTurn.current = false
+        case 'prompt_done': {
+          // helper 先取消挂起 rAF 并 flush 残留流式 chunk，再在 markDone 之前取
+          // 本 turn 消息 id 快照立即回写 cooked blocks（不完整快照自动跳过）。
+          syncCompletedTurnOnTerminal(sid, frame.row_id)
           // duration：后端定稿时刻结算的读数（工作 / 等审批 / 工具耗时 / 速率 /
           // 定稿时刻），随帧下发 → 读数当场出现（不等刷新 hydrate）。tool_ms/tps/
           // finished_at 缺省 = 该读数为空。
@@ -1034,9 +1548,10 @@ export function useAcpChat({ sessionId }: UseAcpChatOptions): UseAcpChatResult {
           // 仍是同一会话键）。
           clearLiveTurnStats(sid)
           // assistant turn 由后端累积器实时落库**原始帧**，前端在此把 cooked blocks
-          // 回写到同一行以收敛体积（见 syncTurnToDb）。清空 seq 水位，下一 turn 从零
+          // 回写到同一行以收敛体积（见 syncCompletedTurn）。清空 seq 水位，下一 turn 从零
           // 开始（不做 seq 门控）。
           inProgressSeq.current = null
+          turnImageBudget.current = { count: 0, bytes: 0 }
           // Drain queued follow-up: 用户在 agent 忙碌期按回车存到 chatStore.queuedMessage
           // 的下一条消息在 agent 跑完这一轮后自动发出。N=1 语义：只有一条可排队，发完即清空。
           // 与 useChatStore.addUserMessage/sendPrompt 等价的内联逻辑：避免调用 useCallback
@@ -1102,22 +1617,24 @@ export function useAcpChat({ sessionId }: UseAcpChatOptions): UseAcpChatResult {
             }
           }
           break
-        case 'prompt_error':
-          // 先 flush 再报错，与 prompt_done / system_message 两个分支同一出发点：
-          // turn 终态帧必须先把 liveBuffer 里已到的流式 prose 同步提交，再改 turn
-          // 状态。否则 markError 会把「此刻 store 里最后一条 assistant」finalize，
-          // 而 prose 还压在 rAF 里——flush 时 last.streaming 已为 false，prose 无处
-          // 可挂，appendProseToMessages 只能新建一条 assistant 行：既分裂成两个气泡，
-          // 又留下一条永远 streaming 的「思考中」残影（本分支无后续 markDone 兜底）。
-          // 迟到 chunk（prompt_error 之后才到）无法由此收敛，与 prompt_done 同样
-          // 暴露，属通道级时序问题，不在本次范围内。
-          flushLiveBuffer()
-          s.markError(sid, frame.message ?? 'prompt failed')
+        }
+        case 'prompt_error': {
+          // 先 flush 再报错，与 prompt_done 同一路径：终态帧必须先把 liveBuffer 里
+          // 已到的流式 prose 同步提交，再改 turn 状态，否则 markError 会把残留
+          // streaming 消息 finalize 而 prose 无处可挂（分裂气泡 + 孤儿流式残影）。
+          // 错误路径同样带 row_id（send_prompt 失败 / agent 崩溃）：立即回写 cooked
+          // blocks 把 live 内存里的图片缩略图/占位写入该行，刷新后不丢图；中途加入
+          // 且快照不完整时 helper 自动跳过。markError 同时把 row_id 落到 dbId。
+          const errIds = syncCompletedTurnOnTerminal(sid, frame.row_id, true)
+          s.markError(sid, frame.message ?? 'prompt failed', frame.row_id, errIds)
           // 实时读数随 turn 报错作废（同 prompt_done 的理由，见该分支注释）。
           clearLiveTurnStats(sid)
+          inProgressSeq.current = null
+          turnImageBudget.current = { count: 0, bytes: 0 }
           // 与 tmux 链路的 attention_reason=error 表现一致
           attention.fire(sid, sid, 'error')
           break
+        }
         case 'system_message':
           // 后端主动产生的系统通知（权限超时回收告知等）：以 system 消息显示在聊天流。
           // 断线期间产生的通知已由后端落库，hydrate 补上；此帧只服务在线连接。
@@ -1163,6 +1680,11 @@ export function useAcpChat({ sessionId }: UseAcpChatOptions): UseAcpChatResult {
         case 'replay_start': {
           isReplaying.current = true
           replayBuffer.current = []
+          replaySync.current = null
+          if (replayResyncTimer.current !== null) {
+            window.clearTimeout(replayResyncTimer.current)
+            replayResyncTimer.current = null
+          }
           const msgs = s.states[sid]?.messages
           // 手动恢复前快照 hydrate 的权威行：此刻 commitReplay 还没执行，store 仍是
           // 带 dbId 的 DB 历史。快照在 suppressReplay 判定**之前**取，与判定结果无关
@@ -1209,32 +1731,23 @@ export function useAcpChat({ sessionId }: UseAcpChatOptions): UseAcpChatResult {
               // 行（2026-09-19 计划 P1 的事故形态）。
               // 降级路径：非手动恢复 / 基线为空 / 对齐结果为空 / 整场扫描超出总量预算
               // → 原样全量写回，行为与今天完全一致（这正是翻盘条件要保留的兜底）。
-              // 不用 break/else 提前收尾：无论走哪条写回路径，下面
-              // setReplaying(false) 与 clearEnded(sid) 都必须照旧执行。
-              const alignedSync =
-                wasManual && baseline.length > 0
-                  ? alignReplaySyncPayload(
-                      useChatStore.getState().states[sid]?.messages ?? [],
-                      baseline,
-                    )
-                  : []
-              if (alignedSync.length > 0) {
-                postSync(sid, alignedSync)
-              } else {
-                // 走到这里只有两种可能：非手动恢复/基线为空（根本没试过对齐），或
-                // 对齐整场被总量预算降级（`degraded`）。后者是 D4 翻盘条件的真实
-                // 触发：各实现的 session/load 重放与累积器行无法稳定对齐时，宁可
-                // 全量无 id 写回（最坏 = 今天的 INSERT 重复行，可发现可删），也不
-                // 让半截对齐产物写进 DB。仅记一行 warn 供真实环境回填取证，
-                // 不弹 UI——恢复成功与否与对齐成功与否是两件事，用户视角下这次
-                // 恢复已经完成（内容都在内存里）。
-                if ((alignedSync as { degraded?: boolean }).degraded) {
-                  console.warn(
-                    `[acp] manual restore alignment degraded (total comparison budget spent); fell back to full id-less sync for session ${sid}`,
-                  )
-                }
-                syncToDb()
+              //
+              // 图片缩略图是异步的，但写回不能因此延迟：延迟窗口内聚焦补拉会把
+              // 消息换成 DB 行（id 变化），快照失配会让整次写回被跳过。故提交后
+              // **立即**按本次重放的消息 id 快照写回一次（未就绪的图片按无缩略图
+              // 兜底）；迟到的缩略图由 attachImageThumb 按同一快照补写该行，仍走
+              // 对齐写回，不另起全量同步（后者会绕开对齐、制造幽灵行）。
+              replaySync.current = {
+                sid,
+                ids: new Set(
+                  (useChatStore.getState().states[sid]?.messages ?? []).map((m) => m.id),
+                ),
+                baseline,
+                wasManual,
+                synced: false,
               }
+              flushLiveBuffer()
+              runReplaySync()
             } else {
               // 空重放：session/load 是否重放历史为 agent 可选行为，保留现有消息，
               // 仅应用状态同步帧；手动恢复时提示用户历史未返回。
@@ -1333,11 +1846,17 @@ export function useAcpChat({ sessionId }: UseAcpChatOptions): UseAcpChatResult {
           // 并把 seq 水位置为快照 seq——后续 live 帧 seq 需大于它才应用（丢弃
           // subscribe-before-snapshot 的重叠重复帧）。text 传给 rawFramesToBlocks：
           // 后端帧窗口从头部驱逐，快照 blocks 缺早期正文，用全量 text 补前缀。
-          const blocks = frame.blocks ? rawFramesToBlocks(frame.blocks, frame.text) : []
-          // 本连接是中途加入该 turn 的（刷新/重连）：store 里的 blocks 只有窗口残片，
-          // prompt_done 时若照常回写 cooked，会把残缺内容固化进 DB 行（早期正文永久
-          // 丢失）。置位标记让回写跳过，DB 保留后端原始帧窗口（含完整 text 列）。
-          joinedMidTurn.current = true
+          const decoded = frame.blocks ? rawFramesToBlocks(frame.blocks, frame.text) : []
+          // 后端快照已把图片侧存按 seq 合并回来；补 imageId + 缩略图任务（落库用）、
+          // 补回被预算拒收的合并占位块，并重置本 turn 图片预算。
+          const blocks = prepareSnapshotBlocks(sid, decoded, frame.omitted_images ?? 0)
+          // complete=true 表示快照覆盖整轮结构，可以照常 cooked 回写；只有残缺快照
+          // 才置 joinedMidTurn 跳过回写（避免把残缺 blocks 固化进 DB 行）。
+          joinedMidTurn.current = frame.complete !== true
+          pendingErrorTurnIds.current = null
+          // 快照存在即进行中 turn：确保 sending 为真（即使同连接缓存的 turn_state
+          // 因任何原因缺失/被驱逐），ChatInput 不会误判空闲而允许 supersede。
+          s.beginPrompt(sid)
           s.applyTurnSnapshot(sid, {
             rowId: frame.row_id ?? '',
             text: frame.text ?? '',
@@ -1366,10 +1885,17 @@ export function useAcpChat({ sessionId }: UseAcpChatOptions): UseAcpChatResult {
             // turn 在断连期间已结束的兜底：定稿任何残留 streaming 消息。
             s.markDone(sid)
             inProgressSeq.current = null
+            joinedMidTurn.current = false
+            pendingErrorTurnIds.current = null
             clearLiveTurnStats(sid)
+            turnImageBudget.current = { count: 0, bytes: 0 }
           } else if (frame.active === true) {
             // 重连到进行中 turn：置 sending 以显示思考指示器；实时读数由后端
             // 的 `turn_stats` 推送补齐（Started 后立刻一帧，不必等本端做任何事）。
+            // 新 turn 的图片预算从零开始（重连到进行中 turn 时也已计过零帧/重连
+            // 后的图片从本连接重新计数）。
+            turnImageBudget.current = { count: 0, bytes: 0 }
+            pendingErrorTurnIds.current = null
             s.beginPrompt(sid)
           }
           break
@@ -1389,6 +1915,8 @@ export function useAcpChat({ sessionId }: UseAcpChatOptions): UseAcpChatResult {
       const ws = new WebSocket(url)
       wsRef.current = ws
       inProgressSeq.current = null
+      joinedMidTurn.current = false
+      pendingErrorTurnIds.current = null
       preHydrateBuffer.current = []
       preHydrateBytesRef.current = 0
       permIdsThisConnect.current.clear()
@@ -1441,12 +1969,54 @@ export function useAcpChat({ sessionId }: UseAcpChatOptions): UseAcpChatResult {
           // 越界丢最旧 + 置聚焦补拉标记：被丢帧的内容后端已落库，补拉的幂等合并
           // 会从 DB 找回（宁走一次显式找回路径，不无界累积、也不静默丢弃）。
           let dropped = false
+          // 驱逐优先级：可重放的 session_update 先丢；turn_snapshot 与状态/终态控制帧
+          // （turn_state / prompt_* / replay_*）不可被驱逐——否则 >2MiB 的图片快照
+          // 会把随后的终态帧与 turn_state 全挤掉（sending 恒 false、终态丢失）。仅剩
+          // 不可丢帧时允许超字节预算退出（峰值 = 一条超大快照/单帧 + 少量控制帧）。
+          // 控制帧只有自身是常规体量（≤64KB）才豁免驱逐：单条超大错误消息等仍按
+          // 原字节预算策略丢弃（P1：单帧大小不受控）；turn_snapshot 无条件保留。
+          const isProtectedFrame = (entry: { frame: ServerFrame; bytes: number }) =>
+            entry.frame.type === 'turn_snapshot' ||
+            (entry.bytes <= PRE_HYDRATE_PROTECTED_MAX_BYTES &&
+              (entry.frame.type === 'turn_state' ||
+                entry.frame.type === 'prompt_done' ||
+                entry.frame.type === 'prompt_error' ||
+                entry.frame.type === 'replay_start' ||
+                entry.frame.type === 'replay_end'))
+          while (preHydrateBuffer.current.length > PRE_HYDRATE_MAX_FRAMES) {
+            // 条数越界沿用「丢最旧」；只有最旧恰是 turn_snapshot 时跳过它（它是
+            // 一次性续接源，不能被后续高频帧挤出）。
+            let dropIdx = 0
+            if (preHydrateBuffer.current[0]?.frame.type === 'turn_snapshot') {
+              const next = preHydrateBuffer.current.findIndex(
+                (entry) => entry.frame.type !== 'turn_snapshot',
+              )
+              if (next < 0) break
+              dropIdx = next
+            }
+            const [head] = preHydrateBuffer.current.splice(dropIdx, 1)
+            preHydrateBytesRef.current -= head.bytes
+            dropped = true
+          }
           while (
-            preHydrateBuffer.current.length > PRE_HYDRATE_MAX_FRAMES ||
+            preHydrateBuffer.current.length > 1 &&
             preHydrateBytesRef.current > PRE_HYDRATE_MAX_BYTES
           ) {
-            const head = preHydrateBuffer.current.shift()
-            if (!head) break
+            let idx = preHydrateBuffer.current.findIndex((entry) => !isProtectedFrame(entry))
+            if (idx < 0) {
+              // 只剩 turn_snapshot（可超预算）与保护控制帧：给控制帧总字节封顶，
+              // 超出按到达序丢最旧控制帧（仍保留 turn_snapshot）。
+              const controlBytes = preHydrateBuffer.current.reduce(
+                (sum, entry) => (entry.frame.type === 'turn_snapshot' ? sum : sum + entry.bytes),
+                0,
+              )
+              if (controlBytes <= PRE_HYDRATE_CONTROL_BUDGET_BYTES) break
+              idx = preHydrateBuffer.current.findIndex(
+                (entry) => entry.frame.type !== 'turn_snapshot',
+              )
+              if (idx < 0) break
+            }
+            const [head] = preHydrateBuffer.current.splice(idx, 1)
             preHydrateBytesRef.current -= head.bytes
             dropped = true
           }
@@ -1591,11 +2161,37 @@ export function useAcpChat({ sessionId }: UseAcpChatOptions): UseAcpChatResult {
       // ref 已指向新会话，缓冲里的积压动作属于旧会话（⑨b，防跨会话错投）。
       flushLiveBuffer(sessionId)
       frameHandlerRef.current = null
+      // 缩略图队列收尾：未开始的排队任务丢弃（释放其持有的 base64，并只从字节账
+      // 扣掉这些未运行任务；运行中的 ≤2 个任务完成时会自行扣账）。运行中的任务
+      // 继续完成并回填到旧会话 store + 按保留的 completedTurnSyncs 补偿写回旧行
+      // （切会话不再一律丢弃在途缩略图）。`thumbActive` 不复位防并发计数变负、
+      // 放宽新会话上限。
+      for (const queued of thumbQueue.current) {
+        thumbPendingBytes.current = Math.max(0, thumbPendingBytes.current - queued.bytes)
+      }
+      thumbQueue.current = []
+      // 切会话时丢弃未提交的重放 staging：否则旧 replay 的 base64 图块滞留内存，
+      // 且 isReplaying 残留会让新会话的 live 帧继续被攒进 staging。
+      abortReplay(sessionId)
+      // 手动恢复已发出 load_session 但 replay_start 未到达时 abortReplay 会早退；
+      // 这些标记/计数属于旧连接，无条件复位，避免泄漏给下一个会话。已定稿 turn
+      // 的补偿快照/定时器**刻意保留**：有界（MAX_COMPLETED_TURN_SYNCS），且切会话
+      // 后在途缩略图完成时仍需据此补写旧会话的那一行。
+      isManualRestore.current = false
+      pendingRestoreRetry.current = false
+      restoreRetry.current = 0
+      if (replayResyncTimer.current !== null) {
+        window.clearTimeout(replayResyncTimer.current)
+        replayResyncTimer.current = null
+      }
+      replaySync.current = null
+      pendingErrorTurnIds.current = null
+      turnImageBudget.current = { count: 0, bytes: 0 }
       const ws = wsRef.current
       if (ws && ws.readyState === WebSocket.OPEN) ws.close()
       wsRef.current = null
     }
-  }, [sessionId])
+  }, [sessionId, abortReplay])
 
   // hydrate 落定 → 放行 preHydrateBuffer：按序回放缓冲帧到当前连接的派发器。
   // 重连（无 remount）时 hydrated 早已 true，缓冲恒空，此 effect 为 no-op。
@@ -1604,7 +2200,7 @@ export function useAcpChat({ sessionId }: UseAcpChatOptions): UseAcpChatResult {
     hydratedRef.current = true
     // 方案 B（2026-08-18 计划 P0）：hydrate 落定后，把 RAW 残留行收敛成 cooked。
     // 残留来源：turn 结束时前端 WS 不在线（切走/关页面），prompt_done 的
-    // syncTurnToDb 无人执行，该行停在原始帧包裹态（{"v":1,"frames":[...]}，
+    // syncCompletedTurn 无人执行，该行停在原始帧包裹态（{"v":1,"frames":[...]}，
     // 体积比 cooked 大两个数量级）。hydrate 已把包裹解码成 cooked blocks，此处带
     // dbId 回写——后端 id 路径只 UPDATE blocks 不 INSERT（不产生幽灵行）。streaming
     // 行跳过：后端累积器仍在写它，prompt_done 的正常路径会接管。每会话只执行一次。
@@ -1703,6 +2299,9 @@ export function useAcpChat({ sessionId }: UseAcpChatOptions): UseAcpChatResult {
         }))
       }
       ws.send(JSON.stringify(frame))
+      // 新 turn 开始：重置本 turn 的图片预算（turn_state active 到达前也可能先有帧）。
+      turnImageBudget.current = { count: 0, bytes: 0 }
+      pendingErrorTurnIds.current = null
       // 用户已回到本会话继续输入 → 知晓最新状况，清除旧通知（done/error/decision）。
       // 清除放在 send 成功之后：发送失败时用户正面对错误提示，通知语义不破坏。
       attention.clearAlert(sid)

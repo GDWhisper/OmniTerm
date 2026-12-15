@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { ChatView } from './ChatView'
+import { useAppStore } from '../../stores/appStore'
 import { advanceClock } from '../../test/timers'
 import {
   userMsg,
@@ -12,9 +13,10 @@ import {
   chatScrollEl,
   mockScrollMetrics,
   fireScroll,
+  installResizeObserverSpy,
 } from './ChatView.testUtils'
 
-// 「上次输入」悬浮卡片：消息区顶部居中悬浮，单行展示最近一次已送达的用户输入，
+// 「上次输入」悬浮卡片：消息区顶部靠右悬浮，单行展示最近一次已送达的用户输入，
 // 点击跳回那个气泡（accent 描边 + ring 闪烁）。undelivered（断连留痕，
 // 从未真正发往 agent）不算一次输入——不作为展示内容，也不作为跳转目标。
 // 显隐三分：气泡在视口内、或用户上翻越过它进入更早历史（气泡沉到视口下方）
@@ -28,6 +30,8 @@ beforeEach(() => {
   document.body.appendChild(container)
   root = createRoot(container)
   setupChatViewStores()
+  // 本文件专测旧「顶部卡片」形态；书签栏/关闭形态由 ChatView.promptnav.test.tsx 覆盖。
+  useAppStore.setState({ promptNavMode: 'card' })
 })
 
 afterEach(() => {
@@ -56,6 +60,44 @@ describe('ChatView last-prompt card', () => {
     expect(card).toBeTruthy()
     expect(card!.textContent).toContain('first question')
     expect(card!.textContent).not.toContain('lost message')
+    // 顶部靠右：贴消息列右缘（与 .chat-msg-row 的 12px 内边距同档），不再水平居中。
+    expect(card!.style.right).toBe('12px')
+    expect(card!.style.left).toBe('')
+    expect(card!.style.margin).toBe('')
+  })
+
+  it('keeps the card clear of the scrollbar gutter (right = row inset + gutter)', () => {
+    const ro = installResizeObserverSpy()
+    try {
+      seedChatMessages([userMsg('m1', 'first question'), assistantMsg('m2', 'answer')])
+      renderView()
+      // jsdom 不跑布局：槽宽默认为 0，与行内边距 12px 同档。
+      expect(lastPromptCard()!.style.right).toBe('12px')
+
+      // 模拟 10px 滚动条槽：卡片右缘须跨过槽宽，才能与气泡右缘重合。
+      const scroller = chatScrollEl(container)
+      Object.defineProperty(scroller, 'offsetWidth', { configurable: true, get: () => 645 })
+      Object.defineProperty(scroller, 'clientWidth', { configurable: true, get: () => 635 })
+      act(() => ro.fire(scroller))
+      expect(lastPromptCard()!.style.right).toBe('22px')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('hides the card in off/rail modes and restores it in card mode', () => {
+    seedChatMessages([userMsg('m1', 'first question'), assistantMsg('m2', 'answer')])
+    renderView()
+    expect(lastPromptCard()).toBeTruthy()
+
+    act(() => useAppStore.getState().setPromptNavMode('off'))
+    expect(lastPromptCard()).toBeNull()
+
+    act(() => useAppStore.getState().setPromptNavMode('rail'))
+    expect(lastPromptCard()).toBeNull()
+
+    act(() => useAppStore.getState().setPromptNavMode('card'))
+    expect(lastPromptCard()).toBeTruthy()
   })
 
   it('renders no card when there is no user message', () => {

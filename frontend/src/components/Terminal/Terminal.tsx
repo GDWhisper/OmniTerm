@@ -18,6 +18,16 @@ import { useKeyboardHeight, useIsLandscape } from '../../hooks/useMediaQuery'
  *  shrinkage stays <=110px. Falls back to "closed" on odd WebViews. */
 const KEYBOARD_OPEN_MIN_PX = 150
 
+/** 无会话 / 会话名暂不可用时的标题栏装饰（空态与主分支共用，避免两处 JSX 漂移）。 */
+function TerminalDecorTitle() {
+  return (
+    <>
+      <span>◆</span>
+      <span>terminal</span>
+    </>
+  )
+}
+
 export function Terminal() {
   const { t } = useTranslation()
   const containerRef = useRef<HTMLDivElement>(null)
@@ -322,8 +332,7 @@ export function Terminal() {
         style={{ background: 'var(--bg-base)', color: 'var(--text-faint)', fontFamily: READER_FONT }}
       >
         <div className="panel-title-bar">
-          <span>◆</span>
-          <span>terminal</span>
+          <TerminalDecorTitle />
         </div>
         <div className="flex-1 flex items-center justify-center">
           <div style={{ textAlign: 'center' }}>
@@ -351,12 +360,13 @@ export function Terminal() {
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--bg-base)' }}>
       <div className="panel-title-bar">
-        <span>◆</span>
-        <span>terminal</span>
-        {activeSessionName && (
+        {/* 有会话时由会话名直接占据标题位，不再叠一层 `◆ TERMINAL` 装饰 */}
+        {activeSessionName ? (
           <span className="title-bar-session-name" title={activeSessionName}>
             {activeSessionName}
           </span>
+        ) : (
+          <TerminalDecorTitle />
         )}
         <span className="title-bar-spacer" />
         {hasSession && <span className="title-bar-badge">● LIVE</span>}

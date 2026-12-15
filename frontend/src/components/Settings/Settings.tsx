@@ -5,6 +5,7 @@ import { useAppStore, DEFAULT_UI_ZOOM, MIN_DISCONNECT_MIN, MAX_DISCONNECT_MIN, P
 import { TERMINAL_ENGINES, terminalEngineLabel } from '../../utils/terminalEngine'
 import { THINKING_EFFECTS } from '../../utils/thinkingEffects'
 import { THINKING_COLLAPSED_MODES } from '../../utils/thinkingCollapsed'
+import { PROMPT_NAV_MODES } from '../../utils/promptNavMode'
 import { permTimeoutDuration } from '../../utils/permTimeout'
 import { BetaBadge } from '../Common/BetaBadge'
 import { api } from '../../api/client'
@@ -708,7 +709,7 @@ function SoundItem({ labelKey, hintKey, value, onToggle, onPreview }: SoundItemP
   )
 }
 
-/** 会话内容展示：聊天面板里默认展开什么。 */
+/** 会话内容展示：聊天面板里默认展开什么，以及提问导航的形态。 */
 function SessionDisplaySection() {
   const { t } = useTranslation()
   const expandThinking = useAppStore(s => s.expandThinking)
@@ -717,6 +718,8 @@ function SessionDisplaySection() {
   const setExpandThinking = useAppStore(s => s.setExpandThinking)
   const setExpandToolCalls = useAppStore(s => s.setExpandToolCalls)
   const setCollapsedMode = useAppStore(s => s.setThinkingCollapsedMode)
+  const promptNavMode = useAppStore(s => s.promptNavMode)
+  const setPromptNavMode = useAppStore(s => s.setPromptNavMode)
 
   return (
     <>
@@ -758,6 +761,30 @@ function SessionDisplaySection() {
         value={expandToolCalls}
         onToggle={() => setExpandToolCalls(!expandToolCalls)}
       />
+      {/* 三态互斥：书签栏 / 顶部卡片 / 关闭（形态与迁移的唯一真源在
+          `utils/promptNavMode.ts`）。用与思考收起态同款的分段按钮行。 */}
+      <section className="space-y-2">
+        <SectionTitle>{t('settings.promptNav')}</SectionTitle>
+        <div className="flex gap-1.5">
+          {PROMPT_NAV_MODES.map((opt) => {
+            const isActive = promptNavMode === opt.id
+            return (
+              <button
+                key={opt.id}
+                onClick={() => setPromptNavMode(opt.id)}
+                aria-pressed={isActive}
+                className="flex-1"
+                style={{ ...(isActive ? btnActive : btnBase), fontSize: 12, padding: '5px 8px' }}
+                onMouseEnter={btnHover}
+                onMouseLeave={(e) => btnLeave(e, isActive)}
+              >
+                {t(opt.labelKey)}
+              </button>
+            )
+          })}
+        </div>
+        <p style={{ fontSize: 11, color: 'var(--text-faint)', lineHeight: 1.5 }}>{t('settings.promptNavHint')}</p>
+      </section>
     </>
   )
 }

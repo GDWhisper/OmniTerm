@@ -43,6 +43,24 @@ describe('ChatView title bar session name', () => {
     expect(name!.getAttribute('title')).toBe('demo-session')
   })
 
+  it('replaces the CHAT decoration with the session name', () => {
+    act(() => root.render(<ChatView />))
+    const bar = container.querySelector<HTMLElement>('.panel-title-bar')!
+    expect(bar.firstElementChild?.textContent).toBe('demo-session')
+    expect(bar.textContent).not.toContain('◆')
+    const spans = Array.from(bar.querySelectorAll('span')).map((el) => el.textContent)
+    expect(spans).not.toContain('chat')
+  })
+
+  it('keeps the CHAT decoration when there is no active session', () => {
+    useAppStore.setState({ activeSessionId: null, sessions: {} })
+    act(() => root.render(<ChatView />))
+    const bar = container.querySelector<HTMLElement>('.panel-title-bar')!
+    expect(bar.textContent).toContain('◆')
+    expect(bar.textContent).toContain('chat')
+    expect(bar.querySelector('.title-bar-session-name')).toBeNull()
+  })
+
   it('falls back to agent_title when the session has no user-written name', () => {
     useAppStore.setState({
       sessions: { p1: [{ ...baseSession, agent_title: 'Agent Title' } as never] },

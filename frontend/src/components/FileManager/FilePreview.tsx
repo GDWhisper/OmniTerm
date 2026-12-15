@@ -117,7 +117,7 @@ export function FilePreview({ filePath, sessionId, workspaceId, projectId, fileN
         <span>◆</span>
         <span>preview</span>
       </div>
-      <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, overflow: 'auto', minHeight: 0 }}>
+      <div className="native-scrollbar" style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, overflow: 'auto', minHeight: 0 }}>
         <button
           type="button"
           className="fm-preview-image-btn"

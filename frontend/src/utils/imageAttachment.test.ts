@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import {
   processImageFile,
   dataUrlToAttachment,
@@ -6,6 +6,8 @@ import {
   imageSrc,
   imageFullSrc,
   extractImageFiles,
+  makeThumbnailFromBase64,
+  MAX_THUMBNAIL_SOURCE_BYTES,
   ImageAttachmentError,
 } from './imageAttachment'
 
@@ -25,6 +27,9 @@ describe('isImageMime', () => {
     expect(isImageMime('image/webp')).toBe(true)
     expect(isImageMime('image/gif')).toBe(true)
     expect(isImageMime('image/svg+xml')).toBe(true)
+    expect(isImageMime('image/x-ms-bmp')).toBe(true)
+    // `#` 在 data: URI 里是 fragment 分隔符，不能进 MIME。
+    expect(isImageMime('image/png#frag')).toBe(false)
     expect(isImageMime('application/pdf')).toBe(false)
     expect(isImageMime('text/plain')).toBe(false)
     expect(isImageMime('')).toBe(false)
@@ -101,5 +106,55 @@ describe('extractImageFiles', () => {
   it('handles null/undefined item lists', () => {
     expect(extractImageFiles(null)).toEqual([])
     expect(extractImageFiles(undefined)).toEqual([])
+  })
+})
+
+describe('makeThumbnailFromBase64（agent 图片落库缩略图）', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('skips oversized sources before decoding (P1 bound)', async () => {
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
+    const oversized = 'A'.repeat(MAX_THUMBNAIL_SOURCE_BYTES + 1)
+    expect(await makeThumbnailFromBase64(oversized, 'image/png')).toBeNull()
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('returns null when the source cannot be decoded (thumbnail is optional)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('decode failed')))
+    expect(await makeThumbnailFromBase64('AAAA', 'image/png')).toBeNull()
+  })
+
+  it('respects an already-aborted signal without starting a fetch', async () => {
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
+    const controller = new AbortController()
+    controller.abort()
+    expect(await makeThumbnailFromBase64('AAAA', 'image/png', controller.signal)).toBeNull()
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('passes the abort signal to fetch so a timed-out decode can be cancelled', async () => {
+    const controller = new AbortController()
+    let seen: RequestInit | undefined
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        seen = init
+        return { blob: async () => ({}) } as Response
+      }),
+    )
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(async () => {
+        controller.abort()
+        return { width: 1, height: 1, close: vi.fn() } as unknown as ImageBitmap
+      }),
+    )
+    expect(await makeThumbnailFromBase64('AAAA', 'image/png', controller.signal)).toBeNull()
+    expect(seen?.signal).toBe(controller.signal)
   })
 })

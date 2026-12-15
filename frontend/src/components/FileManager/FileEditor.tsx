@@ -101,25 +101,8 @@ const omnitermTheme = EditorView.theme({
   '.cm-searchMatch.cm-searchMatch-selected': {
     backgroundColor: 'rgba(255, 166, 87, 0.4)',
   },
-  // Scrollbar styling (matches FileManager scrollbar exactly)
-  '& .cm-scroller::-webkit-scrollbar': {
-    width: '8px',
-    height: '8px',
-  },
-  '& .cm-scroller::-webkit-scrollbar-track': {
-    background: 'var(--scrollbar-track)',
-  },
-  '& .cm-scroller::-webkit-scrollbar-thumb': {
-    background: 'var(--scrollbar-thumb)',
-    borderRadius: '2px',
-  },
-  '& .cm-scroller::-webkit-scrollbar-thumb:hover': {
-    background: 'var(--accent)',
-  },
-  '& .cm-scroller': {
-    scrollbarColor: 'var(--scrollbar-thumb) var(--scrollbar-track)',
-    scrollbarWidth: 'thin',
-  },
+  // 滚动条样式与文件表格共用 index.css 的「常显主题化滚动条」规则：
+  // .omni-code-editor .cm-scroller（类名挂在 .cm-editor 根上，见下方扩展）。
 })
 
 type LangLoader = () => Promise<Extension>
@@ -252,6 +235,8 @@ export function FileEditor({ content, editable, fileName, onChange, onSave, sear
         indentOnInput(),
         bracketMatching(),
         foldGutter(),
+        // 滚动条样式由 index.css 的 `.omni-code-editor .cm-scroller` 统一提供。
+        EditorView.editorAttributes.of({ class: 'omni-code-editor' }),
         omnitermTheme,
         syntaxHighlighting(omnitermHighlight),
         searchDecorationField,

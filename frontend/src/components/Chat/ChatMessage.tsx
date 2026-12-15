@@ -787,6 +787,96 @@ function SystemBlockView({
 }
 
 /**
+ * 图片块（user 附件 / assistant 输出共用）：气泡内显示缩略图，点击打开原图浮层。
+ *
+ * 落库超限的块（`omitted`）只有说明文字——历史行里没有原图可预览，不能画成
+ * 可点击的坏图（点击后 Modal 只会显示空白）。
+ */
+function ImageBlockView({ block }: { block: ImageBlock }) {
+  const { t } = useTranslation()
+  const [preview, setPreview] = useState(false)
+  const closePreview = useCallback(() => setPreview(false), [])
+
+  const displaySource = block.thumb ?? { data: block.data, mimeType: block.mimeType }
+  if (block.omitted || displaySource.data.length === 0) {
+    // 超限占位是合并的（`omittedCount` 张合并成一个 chip），数量 >1 时显示计数，
+    // 否则用户会以为只丢了这一张。
+    const label =
+      block.omittedReason === 'limit'
+        ? (block.omittedCount ?? 1) > 1
+          ? t('chat.msg.imageLimitCount', { count: block.omittedCount })
+          : t('chat.msg.imageLimit')
+        : t('chat.msg.imageUnavailable')
+    return (
+      <span
+        data-chat-body="true"
+        title={label}
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          padding: '4px 8px',
+          border: '1px solid var(--border-subtle)',
+          background: 'var(--bg-base)',
+          fontFamily: READER_FONT,
+          fontSize: 12,
+          color: 'var(--text-muted)',
+        }}
+      >
+        {label}
+      </span>
+    )
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        data-chat-body="true"
+        onClick={() => setPreview(true)}
+        title={t('chat.msg.imagePreview')}
+        aria-label={t('chat.msg.imagePreview')}
+        style={{
+          display: 'block',
+          padding: 0,
+          border: 'none',
+          background: 'none',
+          cursor: 'zoom-in',
+          lineHeight: 0,
+        }}
+      >
+        <img
+          src={imageSrc(block)}
+          alt=""
+          style={{
+            maxWidth: 240,
+            maxHeight: 200,
+            borderRadius: 0,
+            border: '1px solid var(--border-subtle)',
+            display: 'block',
+          }}
+        />
+      </button>
+      {preview && (
+        <Modal open onClose={closePreview} title={t('chat.msg.imagePreview')} maxWidth="max-w-5xl">
+          <img
+            src={imageFullSrc(block)}
+            alt=""
+            style={{
+              display: 'block',
+              margin: '0 auto',
+              maxWidth: '100%',
+              maxHeight: '75vh',
+              objectFit: 'contain',
+              background: 'var(--bg-base)',
+            }}
+          />
+        </Modal>
+      )}
+    </>
+  )
+}
+
+/**
  * 渲染单个块。`maxWidth` 是调用方给的宽度上限，**不是块自己的属性**：
  *
  * - 平铺在消息行下的块（最终 text 结论、system 块）传 `BUBBLE_MAX_WIDTH`（85% 行宽）；
@@ -829,8 +919,8 @@ function renderBlock(
         <SystemBlockView key={idx} label={block.label} detail={block.detail} maxWidth={maxWidth} />
       )
     case 'image':
-      // 图片块只出现在用户消息（附件），用户气泡有独立渲染路径；assistant 侧忽略。
-      return null
+      // user 附件与 assistant 输出（agent 的 image content block）共用同一渲染。
+      return <ImageBlockView key={idx} block={block} />
   }
 }
 
@@ -1019,9 +1109,6 @@ export const ChatMessageView = memo(function ChatMessageView({ message, sessionI
   const [hovered, setHovered] = useState(false)
   // 移动端长按动作菜单锚点（D3）
   const [actionMenu, setActionMenu] = useState<ActionMenuPosition | null>(null)
-  // 用户消息附件：点击气泡缩略图 → 大图预览（Modal portal）。
-  const [previewImage, setPreviewImage] = useState<ImageBlock | null>(null)
-  const closeImagePreview = useCallback(() => setPreviewImage(null), [])
   const isMobile = useAppStore((s) => s.isMobile)
 
   // 组装动作 handlers（D2）：copy/quote/regenerate 由 ChatView 注入稳定回调。
@@ -1237,33 +1324,7 @@ export const ChatMessageView = memo(function ChatMessageView({ message, sessionI
                 return (
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: message.text ? 6 : 0 }}>
                     {images.map((img, i) => (
-                      <button
-                        key={i}
-                        type="button"
-                        onClick={() => setPreviewImage(img)}
-                        title={t('chat.msg.imagePreview')}
-                        aria-label={t('chat.msg.imagePreview')}
-                        style={{
-                          display: 'block',
-                          padding: 0,
-                          border: 'none',
-                          background: 'none',
-                          cursor: 'zoom-in',
-                          lineHeight: 0,
-                        }}
-                      >
-                        <img
-                          src={imageSrc(img)}
-                          alt=""
-                          style={{
-                            maxWidth: 240,
-                            maxHeight: 200,
-                            borderRadius: 0,
-                            border: '1px solid var(--border-subtle)',
-                            display: 'block',
-                          }}
-                        />
-                      </button>
+                      <ImageBlockView key={i} block={img} />
                     ))}
                     {/* 文件只落元数据：历史里以文件名 chip 还原「当时发了什么」，内容不可回看 */}
                     {files.map((f, i) => (
@@ -1315,27 +1376,6 @@ export const ChatMessageView = memo(function ChatMessageView({ message, sessionI
           menu={actionMenu}
           onCloseMenu={closeActionMenu}
         />
-        {previewImage && (
-          <Modal
-            open
-            onClose={closeImagePreview}
-            title={t('chat.msg.imagePreview')}
-            maxWidth="max-w-5xl"
-          >
-            <img
-              src={imageFullSrc(previewImage)}
-              alt=""
-              style={{
-                display: 'block',
-                margin: '0 auto',
-                maxWidth: '100%',
-                maxHeight: '75vh',
-                objectFit: 'contain',
-                background: 'var(--bg-base)',
-              }}
-            />
-          </Modal>
-        )}
       </div>
     )
   }
@@ -1348,8 +1388,18 @@ export const ChatMessageView = memo(function ChatMessageView({ message, sessionI
   // 调用收尾；也不能取第一个 text 块：ACP 的 prose chunk 被工具调用切成多个 text
   // 块（`appendProseBlock` 只在**连续同类**时合并），靠前的那些是中间输出。
   let finalTextIdx = -1
+  let firstImageIdx = -1
   for (let i = 0; i < message.blocks.length; i++) {
     if (message.blocks[i].type === 'text') finalTextIdx = i
+    else if (message.blocks[i].type === 'image' && firstImageIdx < 0) firstImageIdx = i
+  }
+  // 结论边界还要把**图片**算进来：图片是 agent 的可见产出（截图/生成图），不能
+  // 被收进折叠容器——纯图片回复没有 text 时整条消息只剩一行「◈已工作」；图片
+  // 出现在结论文字之前时也会被折叠隐藏。故容器只收「第一个图片块之前」的过程块，
+  // 图片及其后的内容一律原位渲染（顺序不变）。
+  let conclusionIdx = finalTextIdx
+  if (firstImageIdx >= 0) {
+    conclusionIdx = conclusionIdx < 0 ? firstImageIdx : Math.min(conclusionIdx, firstImageIdx)
   }
   // 归组规则（2026-10-15 用户报告「每个小输出都折叠起来」后改为**整轮一个容器**，
   // 2026-10-16 修流式顺序后拆分点收敛为「结论之前」）：
@@ -1379,7 +1429,7 @@ export const ChatMessageView = memo(function ChatMessageView({ message, sessionI
   let containerSlot = -1
   for (let i = 0; i < message.blocks.length; i++) {
     const b = message.blocks[i]
-    if (isSystem || (finalTextIdx >= 0 && i >= finalTextIdx)) {
+    if (isSystem || (conclusionIdx >= 0 && i >= conclusionIdx)) {
       bodyNodes.push(renderBlock(b, i, i === lastIdx, streaming, BUBBLE_MAX_WIDTH))
       continue
     }

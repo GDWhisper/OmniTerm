@@ -7,6 +7,7 @@ export function DiffView({ text }: { text: string }) {
   return (
     <pre
       data-x-scroll=""
+      className="native-scrollbar"
       style={{
         margin: 0,
         padding: '6px 8px',

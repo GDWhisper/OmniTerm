@@ -219,7 +219,19 @@ pub enum TurnEvent {
     },
     Error {
         message: String,
+        /// 刚结束 turn 的 DB 行 id（`None` = 本 turn 未折叠可见帧 / 无行可写）。
+        /// 错误路径（send_prompt 失败）同样要带它：前端据此把 live 内存里的图片
+        /// 缩略图/占位回写到该行，刷新后不留空图。
+        row_id: Option<String>,
     },
+}
+
+/// 连接任务崩溃时经 `crash_tx` 广播的事件：崩溃原因 + 刚定稿的 turn 行 id
+/// （崩溃看护会先 `finalize_turn`，与 `TurnEvent::Error` 的 `row_id` 同源）。
+#[derive(Debug, Clone)]
+pub struct CrashEvent {
+    pub message: String,
+    pub row_id: Option<String>,
 }
 
 /// 后端主动产生的系统通知载荷（当前唯一产生者是 reaper 的权限超时行动）。
@@ -303,9 +315,10 @@ pub struct AcpClient {
     session_id: SessionId,
     session_update_tx: broadcast::Sender<SeqNotification>,
     _shutdown_tx: Mutex<Option<oneshot::Sender<()>>>,
-    /// agent 连接任务崩溃时广播错误原因，供 WS 层即时透传给前端。
-    /// 取代原先 `disconnect` 中 `let _ = connection_task.await` 被静默丢弃的错误。
-    crash_tx: broadcast::Sender<String>,
+    /// agent 连接任务崩溃时广播错误原因 + 刚定稿 turn 的行 id，供 WS 层即时
+    /// 透传为 `prompt_error{row_id?}` 给前端。取代原先 `disconnect` 中
+    /// `let _ = connection_task.await` 被静默丢弃的错误。
+    crash_tx: broadcast::Sender<CrashEvent>,
     /// 后端主动产生的系统通知（如权限超时回收告知），广播给所有 WS 连接，
     /// 由 WS 层转成 `system_message` 帧显示在聊天流里。
     system_notice_tx: broadcast::Sender<SystemNotice>,
@@ -431,7 +444,7 @@ pub struct AcpClient {
 fn spawn_crash_watcher(
     connection_task: JoinHandle<Result<(), AcpError>>,
     abort_rx: oneshot::Receiver<()>,
-    crash_tx: broadcast::Sender<String>,
+    crash_tx: broadcast::Sender<CrashEvent>,
     accumulator: Arc<TurnAccumulator>,
     alive: Arc<AtomicBool>,
 ) {
@@ -449,10 +462,13 @@ fn spawn_crash_watcher(
                 {
                     // 进程崩溃也算 turn 结束：定稿进行中的 assistant 行（幂等），
                     // 使已折叠的部分内容不丢，且不会永远停留在 streaming 状态。
-                    // 返回值不消费：崩溃原因经 crash_tx 走 prompt_error 帧，前端
-                    // 不读耗时（该 turn 无结算语义）。
-                    let _ = accumulator.finalize_turn();
-                    let _ = crash_tx.send(format!("{}", e));
+                    // 定稿返回的 row_id 随崩溃事件下发（前端据此回写 cooked blocks，
+                    // 与正常 prompt_done 同一闭环）；耗时仍不消费（崩溃无结算语义）。
+                    let timing = accumulator.finalize_turn();
+                    let _ = crash_tx.send(CrashEvent {
+                        message: format!("{}", e),
+                        row_id: timing.and_then(|t| t.row_id),
+                    });
                 }
             }
             _ = abort_rx => {
@@ -901,7 +917,7 @@ impl AcpClient {
         let transport = AcpAgent::from_args(all_args)?;
 
         let (session_update_tx, _) = broadcast::channel(SESSION_UPDATE_CHANNEL_CAPACITY);
-        let (crash_tx, _) = broadcast::channel::<String>(16);
+        let (crash_tx, _) = broadcast::channel::<CrashEvent>(16);
         let (system_notice_tx, _) = broadcast::channel::<SystemNotice>(8);
         let (terminal_event_tx, _) = broadcast::channel::<TerminalActivity>(64);
         let (turn_event_tx, _) = broadcast::channel::<TurnEvent>(16);
@@ -1237,8 +1253,8 @@ impl AcpClient {
         self.session_update_tx.subscribe()
     }
 
-    /// 订阅 agent 进程崩溃错误（仅在连接任务非正常退出时收到）。
-    pub fn crash_subscribe(&self) -> broadcast::Receiver<String> {
+    /// 订阅 agent 进程崩溃事件（仅在连接任务非正常退出时收到；含 turn row_id）。
+    pub fn crash_subscribe(&self) -> broadcast::Receiver<CrashEvent> {
         self.crash_tx.subscribe()
     }
 
@@ -1257,8 +1273,14 @@ impl AcpClient {
         self.turn_event_tx.subscribe()
     }
 
+    /// 是否有活跃 turn（轻量：不构造完整快照）。
+    pub fn is_turn_active(&self) -> bool {
+        self.accumulator.is_turn_active()
+    }
+
     /// 当前（或刚结束的）turn 的 DB 行 id。专用轻量访问器：`turn_snapshot()`
-    /// 会克隆全量 `text` 并序列化整个帧窗口（可达 128KB），为拿一个 id 不值得。
+    /// 会克隆全量 `text` 并序列化帧窗口（128KB）+ 图片侧存（最多 32MiB+4MiB），
+    /// 为拿一个 id 不值得。
     pub fn turn_row_id(&self) -> Option<String> {
         self.accumulator.turn_row_id()
     }
@@ -2642,5 +2664,39 @@ mod tests {
     fn normalize_agent_cwd_keeps_root() {
         // 根目录不被裁空：裁光后必须回退原路径（"" 会破坏所有 agent 的 cwd）。
         assert_eq!(normalize_agent_cwd(Path::new("/")), PathBuf::from("/"));
+    }
+
+    // ── 崩溃看护：row_id 随 CrashEvent 下发 ─────────────────────────────
+
+    #[tokio::test]
+    async fn crash_watcher_reports_finalized_turn_row_id() {
+        let acc = Arc::new(TurnAccumulator::new());
+        acc.begin_turn();
+        let notif = SessionNotification::new(
+            SessionId::new("s-crash-test"),
+            SessionUpdate::AgentMessageChunk(agent_client_protocol::schema::v1::ContentChunk::new(
+                ContentBlock::Text(TextContent::new("partial")),
+            )),
+        );
+        acc.fold(&notif);
+        let row_id = acc.turn_row_id().expect("可见帧应开行");
+
+        let (crash_tx, mut crash_rx) = broadcast::channel(4);
+        let (_abort_tx, abort_rx) = oneshot::channel();
+        let alive = Arc::new(AtomicBool::new(true));
+        // 触发 JoinError（panic）让 crash watcher 走广播分支；row_id 必须来自
+        // finalize_turn 的结算结果。
+        let handle: JoinHandle<Result<(), AcpError>> = tokio::spawn(async {
+            panic!("agent boom");
+        });
+        spawn_crash_watcher(handle, abort_rx, crash_tx, acc.clone(), alive);
+
+        let event = tokio::time::timeout(Duration::from_secs(1), crash_rx.recv())
+            .await
+            .expect("crash watcher 超时未广播")
+            .expect("crash 通道关闭");
+        assert_eq!(event.row_id.as_deref(), Some(row_id.as_str()));
+        assert!(event.message.contains("boom") || !event.message.is_empty());
+        assert!(!acc.is_turn_active(), "崩溃看护应已定稿进行中的 turn");
     }
 }
