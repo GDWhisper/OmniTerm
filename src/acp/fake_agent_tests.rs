@@ -1541,6 +1541,136 @@ async fn async_tasks_block_idle_recycle_until_terminal() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// spawn_and_load 的真实 fake agent 夹具（load replay 相关测试共用）。
+async fn spawn_load_replay_fixture(mode: &str, tag: &str) -> (AcpClient, PathBuf) {
+    let dir = unique_dir(tag);
+    let workspace = dir.join("ws");
+    std::fs::create_dir_all(&workspace).expect("create workspace");
+    let script = write_fake_agent(&dir);
+    let client = tokio::time::timeout(
+        SPAWN_TIMEOUT,
+        AcpClient::spawn_and_load(
+            agent_for(&script, mode, &dir),
+            workspace,
+            "fake-session".to_string(),
+            &HashMap::new(),
+        ),
+    )
+    .await
+    .expect("spawn_and_load 超时：fake agent 未响应 initialize")
+    .expect("spawn_and_load 失败");
+    (client, dir)
+}
+
+async fn system_row_count(db: &sqlx::SqlitePool) -> i64 {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM chat_messages WHERE session_id = 's1' AND role = 'system'",
+    )
+    .fetch_one(db)
+    .await
+    .expect("count system rows")
+}
+
+async fn recv_notice_label(
+    notices: &mut tokio::sync::broadcast::Receiver<crate::acp::client::SystemNotice>,
+) -> String {
+    tokio::time::timeout(UNWIND_TIMEOUT, notices.recv())
+        .await
+        .expect("未在限时内收到 system 通知")
+        .expect("system notice channel closed")
+        .label
+}
+
+/// `session/load` 重放期收到历史 `async_task_*` 帧时必须整段丢弃：它们属于旧进程
+/// 的事件回放，不是新事件。此前每次恢复都会把历史任务开始/结束再落一遍 system 行
+/// 并广播（正式库 50f5f430 出现多组重复任务通知），且未结束的历史任务会残留在
+/// 注册表里阻塞 reaper 回收。普通重放帧（正文等）仍须照常转发；load 完成后实时
+/// `async_task_*` 帧必须恢复生效（屏蔽计数已复位）。
+#[tokio::test]
+async fn session_load_replay_drops_historical_async_task_frames() {
+    let _guard = spawn_test_lock_async().await;
+    let (client, dir) = spawn_load_replay_fixture("load_async_replay", "load-async-replay").await;
+    let workspace = dir.join("ws");
+    let db = crate::acp::test_db::test_pool().await;
+    client.attach_config_prefs(db.clone(), "s1".to_string(), "agent1".to_string()).await;
+    let mut updates = client.session_update_subscribe();
+    let mut notices = client.system_notice_subscribe();
+
+    tokio::time::timeout(UNWIND_TIMEOUT, client.load_session("fake-session", workspace))
+        .await
+        .expect("load_session 未在限时内返回（挂死）")
+        .expect("load_session 失败");
+
+    // 普通重放正文帧照常转发（屏蔽只作用于历史 async_task_* 帧）。
+    let frame = tokio::time::timeout(UNWIND_TIMEOUT, updates.recv())
+        .await
+        .expect("未收到重放的 session/update 广播")
+        .expect("session/update 通道关闭");
+    assert!(
+        matches!(frame.notification.update, SessionUpdate::AgentMessageChunk(_)),
+        "重放正文应照常转发"
+    );
+
+    // 历史帧是**未结束**的 spawned：若未被丢弃会留在注册表并已落 system 行。
+    assert_eq!(client.active_async_task_count(), 0, "历史后台任务不得驻留注册表");
+    assert!(
+        matches!(notices.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)),
+        "历史后台任务帧不得广播 system 通知"
+    );
+    assert_eq!(system_row_count(&db).await, 0, "历史后台任务帧不得落 system 行");
+
+    // load 完成后实时 async_task 帧必须恢复生效（重放屏蔽计数已清零）。
+    let response = tokio::time::timeout(
+        UNWIND_TIMEOUT,
+        client.send_prompt("live task", vec![], vec![], vec![]),
+    )
+    .await
+    .expect("send_prompt 未在限时内返回（挂死）")
+    .expect("prompt failed");
+    assert_eq!(response.stop_reason, StopReason::EndTurn);
+    assert_eq!(recv_notice_label(&mut notices).await, "system.asyncTask.started");
+    assert_eq!(recv_notice_label(&mut notices).await, "system.asyncTask.finished");
+    assert_eq!(client.active_async_task_count(), 0);
+    assert_eq!(system_row_count(&db).await, 2, "实时后台任务应正常落 system 行");
+
+    client.shutdown().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn session_load_failure_resets_replay_guard_for_live_async_tasks() {
+    let _guard = spawn_test_lock_async().await;
+    let (client, dir) = spawn_load_replay_fixture("load_fail_async", "load-fail-async").await;
+    let workspace = dir.join("ws");
+    let db = crate::acp::test_db::test_pool().await;
+    client.attach_config_prefs(db.clone(), "s1".to_string(), "agent1".to_string()).await;
+    let mut notices = client.system_notice_subscribe();
+
+    let load_result =
+        tokio::time::timeout(UNWIND_TIMEOUT, client.load_session("fake-session", workspace))
+            .await
+            .expect("load_session 未在限时内返回（挂死）");
+    assert!(load_result.is_err(), "fake agent 应回 JSON-RPC 错误");
+    assert_eq!(client.active_async_task_count(), 0);
+    assert_eq!(system_row_count(&db).await, 0);
+
+    // 失败路径的 guard 必须在返回前递减：随后实时帧不得被当成重放吞掉。
+    let response = tokio::time::timeout(
+        UNWIND_TIMEOUT,
+        client.send_prompt("live after failure", vec![], vec![], vec![]),
+    )
+    .await
+    .expect("send_prompt 未在限时内返回（挂死）")
+    .expect("prompt failed");
+    assert_eq!(response.stop_reason, StopReason::EndTurn);
+    assert_eq!(recv_notice_label(&mut notices).await, "system.asyncTask.started");
+    assert_eq!(recv_notice_label(&mut notices).await, "system.asyncTask.finished");
+    assert_eq!(system_row_count(&db).await, 2);
+
+    client.shutdown().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// workspace 路径的字符串形态（fake agent 原样回抄，测试端按同形态断言）。
 fn ws_str(ws: &Path) -> String {
     ws.to_string_lossy().into_owned()

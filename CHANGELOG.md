@@ -47,6 +47,21 @@ Prefix each entry with the area it affects:
 
 ---
 
+## [0.3.11] - 2026-12-19
+
+### Added
+
+- [frontend] 移动端底部导航栏右侧新增淡化的沉浸模式（全屏）切换按钮：44×44 触控目标、默认 0.8 透明度不抢主 tab 焦点（两主题对比度均 ≥3:1），hover / 按下 / 聚焦时提亮，激活态换为退出全屏图标并着色强调；全屏能力不可用时与设置页同口径隐藏 (`frontend/src/components/Layout/MobileNav.tsx`、`frontend/src/components/FileManager/icons.tsx`、`frontend/src/index.css`、`frontend/src/locales/{en,zh}/translation.json`) (2026-12-19 07:46)
+
+### Fixed
+
+- [frontend] 移动端提问导航列表行改为 `flex: 0 0 auto`，两行正文的行不再被纵向 flex 容器压回 44px min-height、时间戳不再压到分隔线上 (`frontend/src/index.css`) (2026-12-19 07:54)
+- [frontend] 移动端文件表不再保留 132px 常驻「操作」列：触屏与桌面统一为零宽 sticky 悬浮（桌面 hover / 键盘焦点显形，触屏用行级长按菜单执行复制/编辑/重命名/删除），名称与修改时间列不再被操作列挤压，390px 宽下三列可完整显示 (`frontend/src/components/FileManager/FileManager.tsx`、`fileTableLayout.ts`、`frontend/src/hooks/useMediaQuery.ts`、`frontend/src/index.css`) (2026-12-19 04:30)
+- [backend] ACP `session/load` 重放不再把历史后台任务通知当实时事件处理（load 在途计数期间丢弃重放 `async_task_*` 帧，避免重复落 system 行/广播与加载窗口阻止 reaper 回收，失败或并发 load 也能正确复位）；`sync_messages` 新增 user 附件防覆盖守卫（按图片/文件类型分别比较、区分真实附件与 `omitted` 占位并支持 cooked/RAW 形态），纯文本重放不再抹掉已落库的图片缩略图与文件元数据；同步接口支持 `exclude_ids`/`consumed_ids` 分批回写并显式放宽至 4MiB 请求体上限 (`src/acp/client.rs`、`src/acp/chat_persistence.rs`、`src/api/sessions.rs`) (2026-12-19 07:11)
+- [frontend] ACP 会话重放的用户消息仅在重放分类时过滤 Claude 适配器的合成摘要/中断标记，同一 `messageId` 的文字与图片分片合并为一条用户消息（空 `messageId` 不合并、重复文本片段不丢字、图片守单消息 64 张/32MiB 上限）并生成缩略图，未知 content 不再落成假 SYSTEM 气泡；重放 staging 缓冲增加条数/字节上限与超限显式提示；重放用户图片落库共用 assistant 的缩略图/体积预算并抽取共享图片预算函数，同步载荷按 2MiB 分批且失败重试并提示 `chat.replay.syncFailed`；修复手动恢复后用户图片附件丢失与重复 user 行 (`frontend/src/hooks/useAcpChat.ts`、`frontend/src/stores/chatStore.ts`、`frontend/src/utils/replayBuffer.ts`、`frontend/src/utils/syncMessages.ts`) (2026-12-19 07:11)
+
+---
+
 ## [0.3.10] - 2026-12-19
 
 ### Changed

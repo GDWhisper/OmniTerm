@@ -1014,21 +1014,14 @@ body.fm-dragging * {
 /* ── Table rows ──
    行高 = 24px 动作图标（preflight 已清掉 td 默认 padding）；虚拟滚动常量
    FM_ROW_HEIGHT（fileListWindow.ts）与此同步，改任一处须同步另一处。
-   悬浮模式（.fm-actions-overlay）下图标组脱离文档流，行高改由
-   `.fm-table.fm-actions-overlay tbody tr { height: 24px }` 显式锁住。 */
+   图标组脱离文档流（绝对定位），行高改由 `.fm-table tbody tr { height: 24px }`
+   显式锁住。 */
 .fm-table tr:not(.fm-spacer-row):hover td {
   background: var(--accent-10);
 }
 
 .fm-tr-selected td {
   background: var(--accent-14) !important;
-}
-
-/* 选中行底色是半透明 --accent-14：sticky 操作列若同色，横向溢出时 mtime/size
-   会从操作列底下透出来——给操作列单独的不透明底色（悬浮模式零宽透明，不套用）。 */
-.fm-table:not(.fm-actions-overlay) .fm-tr-selected .fm-td-actions-cell {
-  background: var(--accent-14) !important;
-  background: color-mix(in srgb, var(--accent) 14%, var(--bg-base)) !important;
 }
 
 /* 目录浏览弹窗的截断提示（服务端过滤目录后套 MAX_LIST_ENTRIES） */
@@ -1083,39 +1076,35 @@ body.fm-dragging * {
   line-height: 0;
 }
 
-/* Actions cell — flex centers the row action icons (copy / edit / rename / delete; edit 与超阈值退让图标按行二选一) */
+/* Actions cell — 零宽 sticky 单元格：不占布局宽度（名称列拿回全部），组内图标
+   绝对定位浮在行右缘（copy / edit / rename / delete；edit 与超阈值退让图标二选一）。
+   保持 table-cell（勿改回 flex）：table-cell 高度等于行高，才是 top: 50% 的正确
+   包含块；display:flex 会让盒子塌成 0 高、悬浮层整体上移半行。 */
 .fm-td-actions-cell {
-  width: 132px;
-  min-width: 132px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
+  width: 0;
+  min-width: 0;
+  padding: 0;
   vertical-align: middle;
   position: sticky;
   right: 0;
   z-index: 2;
-  background: var(--bg-base);
-  box-shadow: -2px 0 0 var(--border-subtle);
-  border-left: 1px solid var(--border-subtle);
-}
-
-/* Override row hover — actions cell must stay opaque so sticky
-   covers mtime/size content underneath. 悬浮模式下单元格本身零宽透明，
-   由 .fm-act-group 自带底色（见下方 .fm-actions-overlay 规则）。 */
-.fm-table tr:hover .fm-td-actions-cell {
-  background: var(--bg-base);
-}
-.fm-table.fm-actions-overlay tr:hover .fm-td-actions-cell {
   background: transparent;
+  border: none;
+  overflow: visible;
 }
 
-/* Actions column header — sticky both top (via thead) and right */
+/* Actions column header — sticky both top (via thead) and right；零宽隐藏文字 */
 .fm-table .fm-th-actions {
   position: sticky;
   right: 0;
   z-index: 6;
+  width: 0;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: none;
   background: var(--bg-base);
+  color: transparent;
   text-align: center;
 }
 
@@ -1174,7 +1163,8 @@ body.fm-dragging * {
   font: inherit;
   cursor: pointer;
   transition: all 0.15s ease;
-  color: var(--text-faint);
+  /* 悬浮层底色是 --bg-base，静止态图标色提一档（--text-faint 只有 2.25:1） */
+  color: var(--text-secondary);
 }
 
 .fm-act-icon:hover {
@@ -1192,51 +1182,12 @@ body.fm-dragging * {
   color: var(--danger-text);
 }
 
-/* 图标组：触屏下就是操作列里的普通 flex 行。 */
+/* 图标组：脱离文档流浮在行右缘，hover / 键盘焦点进入该行才显形。
+   触屏没有 hover，由长按上的同一组动作菜单兜底（不再保留常驻操作列）。 */
 .fm-act-group {
   display: flex;
   align-items: center;
   gap: 4px;
-}
-
-/* 桌面悬浮模式（类由 useHoverCapable 决定，判据与列宽算式同源）：
-   操作列变成**零宽 sticky** 单元格——不占布局宽度（名称列拿回全部），但仍钉在
-   可视区右缘，横向滚动时动作不跑出屏幕；组内图标 hover / 键盘焦点进入该行时
-   浮在行右缘。触屏不套用：没有 hover，隐藏即不可达。 */
-/* 图标组脱离文档流后行高不再由 24px 图标撑起——虚拟滚动常量 FM_ROW_HEIGHT=24
-   （fileListWindow.ts）按行高算 spacer，必须显式锁住，否则大目录会错位/露白。 */
-.fm-table.fm-actions-overlay tbody tr {
-  height: 24px;
-}
-.fm-table.fm-actions-overlay .fm-td-actions-cell {
-  /* 必须回到 table-cell：基础样式的 display:flex 会让这个盒子变成「匿名单元格里
-     的 flex 盒」，内容（悬浮组）绝对定位后它的高度塌成 0，`top: 50%` 失去参照，
-     悬浮层会整体上移半行（实测偏移 -12px）。table-cell 的高度等于行高，才是
-     正确的包含块；触屏常驻列仍用 flex 居中，不受此规则影响。 */
-  display: table-cell;
-  vertical-align: middle;
-  width: 0;
-  min-width: 0;
-  padding: 0;
-  border-left: none;
-  background: transparent;
-  overflow: visible;
-}
-.fm-table.fm-actions-overlay .fm-th-actions {
-  width: 0;
-  min-width: 0;
-  padding: 0;
-  overflow: hidden;
-  border: none;
-  color: transparent;
-}
-/* 悬浮层底色是 --bg-base，静止态图标色提一档（--text-faint 只有 2.25:1）。
-   用 :where() 把这条的特异性压到 (0,1,0)：否则它会盖过 `.fm-act-icon:hover`
-   (0,2,0) 的 hover 色与后文 `.fm-act-icon-disabled` 的退让色。 */
-:where(.fm-table.fm-actions-overlay) .fm-act-icon {
-  color: var(--text-secondary);
-}
-.fm-table.fm-actions-overlay .fm-act-group {
   position: absolute;
   right: 0;
   top: 50%;
@@ -1247,11 +1198,16 @@ body.fm-dragging * {
   pointer-events: none;
   transition: opacity 0.15s ease;
 }
+/* 图标组脱离文档流后行高不再由 24px 图标撑起——虚拟滚动常量 FM_ROW_HEIGHT=24
+   （fileListWindow.ts）按行高算 spacer，必须显式锁住，否则大目录会错位/露白。 */
+.fm-table tbody tr {
+  height: 24px;
+}
 /* 左侧羽化：悬浮块原先用 `border-left` 画一条硬分界线，改成一条向左淡出的
    过渡带。颜色用 `background-color: inherit` 跟随组的底色（静止 / hover /
    选中三态自动一致），`mask-image` 不支持时退化为同色实块（不比原来差）。
    `pointer-events: none` 保证羽化区不拦底下的点击与选区。 */
-.fm-table.fm-actions-overlay .fm-act-group::before {
+.fm-act-group::before {
   content: '';
   position: absolute;
   top: 0;
@@ -1263,18 +1219,31 @@ body.fm-dragging * {
   mask-image: linear-gradient(to left, #000 0%, transparent 100%);
   pointer-events: none;
 }
-.fm-table.fm-actions-overlay tbody tr:hover .fm-act-group,
-.fm-table.fm-actions-overlay tbody tr:focus-within .fm-act-group {
+/* 触屏没有 hover，且点按后 :hover 会粘滞（同抽屉拖拽条的既有约定）：
+   hover 显形限定到有 hover 能力的设备，否则移动端点过的行会重新浮出可点操作层；
+   键盘 / 读屏焦点显形不受此限。 */
+@media (hover: hover) {
+  .fm-table tbody tr:hover .fm-act-group {
+    opacity: 1;
+    pointer-events: auto;
+    /* 底色跟行走：hover 行是 --accent-10，选中行是 --accent-14（都半透明，
+       这里用 color-mix 换成等价的不透明色，遮住被盖住的 SIZE 列） */
+    background: var(--accent-10);
+    background: color-mix(in srgb, var(--accent) 10%, var(--bg-base));
+  }
+  .fm-table .fm-tr-selected:hover .fm-act-group {
+    background: var(--accent-14);
+    background: color-mix(in srgb, var(--accent) 14%, var(--bg-base));
+  }
+}
+.fm-table tbody tr:focus-within .fm-act-group {
   opacity: 1;
   pointer-events: auto;
-  /* 底色跟行走：hover 行是 --accent-10，选中行是 --accent-14（都半透明，
-     这里用 color-mix 换成等价的不透明色，遮住被盖住的 SIZE 列） */
   background: var(--accent-10);
   background: color-mix(in srgb, var(--accent) 10%, var(--bg-base));
 }
-.fm-table.fm-actions-overlay .fm-tr-selected .fm-act-group,
-.fm-table.fm-actions-overlay .fm-tr-selected:hover .fm-act-group,
-.fm-table.fm-actions-overlay .fm-tr-selected:focus-within .fm-act-group {
+.fm-table .fm-tr-selected .fm-act-group,
+.fm-table .fm-tr-selected:focus-within .fm-act-group {
   background: var(--accent-14);
   background: color-mix(in srgb, var(--accent) 14%, var(--bg-base));
 }
@@ -2974,6 +2943,10 @@ input[type="range"]:active::-webkit-slider-thumb {
   outline: none;
 }
 .chat-prompt-row {
+  /* 列表容器是纵向 flex（OverlayScroll contentStyle），默认 flex-shrink: 1
+     会把两行正文的行压缩回 min-height 44px，时间戳压到分隔线上、内容重叠。
+     行高必须由内容撑开，禁止收缩。 */
+  flex: 0 0 auto;
   display: flex;
   align-items: flex-start;
   gap: 7px;
@@ -5439,6 +5412,42 @@ select optgroup option {
 @keyframes mobileNavPulse {
   0%, 100% { transform: scale(1); }
   50% { transform: scale(1.18); }
+}
+
+/* 移动端底栏右侧的沉浸模式（全屏）切换：刻意淡化，不与主 tab 争焦点；
+   保留 44×44 触控目标，hover / 按下 / 键盘聚焦时提亮。 */
+.mobile-nav-immersive {
+  position: absolute;
+  top: 2px;
+  right: max(8px, env(safe-area-inset-right, 0px));
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0.8;
+  cursor: pointer;
+  transition: opacity 0.15s ease, color 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.mobile-nav-immersive.is-active {
+  color: var(--accent-text);
+  opacity: 0.9;
+}
+.mobile-nav-immersive:hover,
+.mobile-nav-immersive:active,
+.mobile-nav-immersive:focus-visible {
+  opacity: 1;
+}
+.mobile-nav-immersive:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
 }
 
 .mobikey-btn {

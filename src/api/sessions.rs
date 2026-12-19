@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{DefaultBodyLimit, Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
     routing::{get, patch, post},
@@ -23,6 +23,12 @@ use crate::models::session::{
     AdoptSession, CreateSession, ExternalSessionResponse, RuntimeKind, Session, UpdateSession,
 };
 
+/// `/messages/sync` 单次请求体硬上限，必须与前端
+/// `frontend/src/utils/syncMessages.ts::MAX_SYNC_REQUEST_BYTES` 保持一致。
+/// 前端按 2 MiB 分批顺序发送（带 `exclude_ids` 保持跨批匹配语义），此上限给单条
+/// 消息/排除 id 列表留余量；超出由 axum 返回 413，前端把同步标为失败可重试。
+pub const MAX_SYNC_REQUEST_BYTES: usize = 4 * 1024 * 1024;
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/projects/{pid}/sessions", get(list_sessions).post(create_session))
@@ -33,7 +39,10 @@ pub fn routes() -> Router<AppState> {
         .route("/sessions/{id}/unarchive", post(unarchive_session))
         .route("/sessions/{id}/messages", get(list_messages))
         .route("/sessions/{id}/messages/search", get(search_messages))
-        .route("/sessions/{id}/messages/sync", post(sync_messages))
+        .route(
+            "/sessions/{id}/messages/sync",
+            post(sync_messages).layer(DefaultBodyLimit::max(MAX_SYNC_REQUEST_BYTES)),
+        )
         .route("/sessions/external", get(list_external_sessions))
         .route("/sessions/archived", get(list_archived_sessions))
         .route("/sessions/adopt", post(adopt_session))
@@ -1106,8 +1115,8 @@ async fn sync_messages(
     Path(id): Path<String>,
     Json(body): Json<SyncMessagesRequest>,
 ) -> impl IntoResponse {
-    let rows: Vec<crate::acp::chat_persistence::SyncMessageInput> = body
-        .messages
+    let SyncMessagesRequest { messages, exclude_ids } = body;
+    let rows: Vec<crate::acp::chat_persistence::SyncMessageInput> = messages
         .into_iter()
         .filter(|m| m.role == "user" || m.role == "assistant")
         .map(|m| crate::acp::chat_persistence::SyncMessageInput {
@@ -1117,8 +1126,14 @@ async fn sync_messages(
             blocks: m.blocks,
         })
         .collect();
-    match crate::acp::chat_persistence::sync_messages(&state.db, &id, &rows).await {
-        Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))),
+    let exclude: HashSet<String> = exclude_ids.into_iter().collect();
+    match crate::acp::chat_persistence::sync_messages_excluding(&state.db, &id, &rows, &exclude)
+        .await
+    {
+        Ok(consumed) => {
+            let consumed_ids: Vec<String> = consumed.into_iter().collect();
+            (StatusCode::OK, Json(json!({ "ok": true, "consumed_ids": consumed_ids })))
+        }
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))),
     }
 }
@@ -1126,6 +1141,9 @@ async fn sync_messages(
 #[derive(serde::Deserialize)]
 struct SyncMessagesRequest {
     messages: Vec<SyncMessage>,
+    /// 前序分批已消费的行 id（由上一批响应返回）；无 id 文本匹配跳过这些行。
+    #[serde(default)]
+    exclude_ids: Vec<String>,
 }
 
 #[derive(serde::Deserialize)]
