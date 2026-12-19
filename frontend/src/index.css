@@ -5445,6 +5445,42 @@ select optgroup option {
   50% { transform: scale(1.18); }
 }
 
+/* 移动端底栏右侧的沉浸模式（全屏）切换：刻意淡化，不与主 tab 争焦点；
+   保留 44×44 触控目标，hover / 按下 / 键盘聚焦时提亮。 */
+.mobile-nav-immersive {
+  position: absolute;
+  top: 2px;
+  right: max(8px, env(safe-area-inset-right, 0px));
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0.8;
+  cursor: pointer;
+  transition: opacity 0.15s ease, color 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.mobile-nav-immersive.is-active {
+  color: var(--accent-text);
+  opacity: 0.9;
+}
+.mobile-nav-immersive:hover,
+.mobile-nav-immersive:active,
+.mobile-nav-immersive:focus-visible {
+  opacity: 1;
+}
+.mobile-nav-immersive:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
+}
+
 .mobikey-btn {
   -webkit-tap-highlight-color: transparent;
   user-select: none;

@@ -47,6 +47,12 @@ Prefix each entry with the area it affects:
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- [frontend] 移动端底部导航栏右侧新增淡化的沉浸模式（全屏）切换按钮：44×44 触控目标、默认 0.8 透明度不抢主 tab 焦点（两主题对比度均 ≥3:1），hover / 按下 / 聚焦时提亮，激活态换为退出全屏图标并着色强调；全屏能力不可用时与设置页同口径隐藏 (`frontend/src/components/Layout/MobileNav.tsx`、`frontend/src/components/FileManager/icons.tsx`、`frontend/src/index.css`、`frontend/src/locales/{en,zh}/translation.json`) (2026-12-19 07:46)
+
 ## [0.3.10] - 2026-12-19
 
 ### Changed

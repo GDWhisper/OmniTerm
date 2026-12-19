@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useAppStore } from '../../stores/appStore'
+import { canFullscreen } from '../../hooks/useImmersive'
 import { findSessionById } from '../../utils/sessionLookup'
 import { IconSessions, IconTerminal, IconChat, IconFiles } from '../Icons/MobileIcons'
+import { IconFullscreen, IconExitFullscreen } from '../FileManager/icons'
 import { hapticTap } from '../../utils/haptics'
 
 export function MobileNav() {
   const { t } = useTranslation()
-  const { activeTab, setActiveTab, activeSessionId, sessions, archivedSessions } = useAppStore()
+  const { activeTab, setActiveTab, activeSessionId, sessions, archivedSessions, immersiveMode, setImmersiveMode } = useAppStore()
   const [pulseTab, setPulseTab] = useState<string | null>(null)
 
   // 中间 tab 承载「会话内容」：ACP 会话里显示的是聊天而不是终端，图标与
@@ -37,6 +39,7 @@ export function MobileNav() {
   return (
     <div
       style={{
+        position: 'relative',
         display: 'flex',
         justifyContent: 'center',
         // Vertical padding kept minimal: the 44pt touch target lives inside the
@@ -102,6 +105,24 @@ export function MobileNav() {
           )
         })}
       </nav>
+      {/* 沉浸模式（全屏）切换：刻意低调淡化，不抢三个主 tab 的视觉焦点；
+          能力不支持时与 Settings 的 ImmersiveSection 同口径隐藏。 */}
+      {canFullscreen() && (
+        <button
+          type="button"
+          className={`mobile-nav-immersive${immersiveMode ? ' is-active' : ''}`}
+          aria-label={t('mobile.immersiveMode')}
+          aria-pressed={immersiveMode}
+          onClick={() => {
+            hapticTap()
+            setImmersiveMode(!immersiveMode)
+          }}
+        >
+          {immersiveMode
+            ? <IconExitFullscreen width={18} height={18} />
+            : <IconFullscreen width={18} height={18} />}
+        </button>
+      )}
     </div>
   )
 }

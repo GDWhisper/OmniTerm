@@ -353,3 +353,27 @@ export function IconExpandAll(props: SVGProps<SVGSVGElement>) {
   )
 }
 
+/** 进入沉浸模式：四角向外展开。 */
+export function IconFullscreen(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg {...base} {...props}>
+      <polyline points="2.5,6 2.5,2.5 6,2.5" />
+      <polyline points="10,2.5 13.5,2.5 13.5,6" />
+      <polyline points="13.5,10 13.5,13.5 10,13.5" />
+      <polyline points="6,13.5 2.5,13.5 2.5,10" />
+    </svg>
+  )
+}
+
+/** 退出沉浸模式：四角向内收拢。 */
+export function IconExitFullscreen(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg {...base} {...props}>
+      <polyline points="6,2.5 6,6 2.5,6" />
+      <polyline points="10,2.5 10,6 13.5,6" />
+      <polyline points="13.5,10 10,10 10,13.5" />
+      <polyline points="2.5,10 6,10 6,13.5" />
+    </svg>
+  )
+}
+

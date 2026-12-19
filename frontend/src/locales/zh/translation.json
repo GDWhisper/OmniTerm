@@ -734,6 +734,7 @@
   "mobile.files": "文件",
   "mobile.sessions": "会话",
   "mobile.settings": "设置",
+  "mobile.immersiveMode": "沉浸模式",
   "modal.confirm": "确认",
   "modal.cancel": "取消",
   "modal.processing": "处理中...",

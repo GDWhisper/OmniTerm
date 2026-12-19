@@ -734,6 +734,7 @@
   "mobile.files": "Files",
   "mobile.sessions": "Sessions",
   "mobile.settings": "Settings",
+  "mobile.immersiveMode": "Immersive mode",
   "modal.confirm": "Confirm",
   "modal.cancel": "Cancel",
   "modal.processing": "Processing...",
