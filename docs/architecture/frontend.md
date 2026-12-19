@@ -324,6 +324,20 @@ FileManager 的文件图标通过 `useFileDrag` 的 Pointer 拖拽落到 ChatInp
   `chatScrollMemory` 的取舍）。`ChatInput` 挂载时读取、之后逐次写穿；发送
   （`doSend`）显式清除。单条草稿超过总预算时不缓存（留在当前会话组件 state）。
 
+### 聊天配置底座与 composer grid
+
+`ChatView` 不再把 `ConfigToolbar` 作为独立兄弟节点，而是经 `ChatInput` 的
+`configToolbar` prop 传入，渲染在 composer grid 的第三行（extras / 输入行 /
+配置栏），使发送按钮与配置栏同属一个布局上下文。`ConfigToolbar` 本身只负责
+配置底座：权限模式芯片（`category === 'mode'` 的第一项）独立在左，模型 / 思考
+等级 / 其余所有配置项（含同类第二项、`model_config`、未知类别）收进右侧合并
+底座，根菜单两级下钻（Model / Thinking / Advanced），模型面板选项 >8 时提供
+搜索，高级项行内展开。自适应发送按钮的尺寸与跨行规则全部由 `index.css` 的
+`.chat-input` 容器查询 + `@media (min-height: 640px)` 驱动（见 ui-style-guide
+§7.13）；JS 只负责在存在配置栏时给根节点加 `has-config-toolbar`、移动端
+`is-mobile` 类，以及 `ConfigToolbar` 根节点按是否有合并底座加 `has-combo`
+（`ChatInput` 另有 extras 时的 `has-extras`），勿在组件内写死宽度/断点。
+
 **已发送图片的大图预览**：气泡缩略图是 `<button>`，点击经 `Modal`（portal）
 打开预览。预览源恒为 `imageFullSrc`（块的 `data`）：live 消息 `data` 是原图
 （`thumb` 仅索引缩略图），hydrate 的历史行按「只落缩略图」决策（见

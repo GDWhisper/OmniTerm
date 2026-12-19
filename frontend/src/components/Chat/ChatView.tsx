@@ -1534,7 +1534,7 @@ export function ChatView() {
         <TodoBoard entries={chatState.todos} title={chatState.todosTitle} />
       </div>
 
-      {/* ChatInput / ConfigToolbar 不参与收缩：输入必须始终可见。 */}
+      {/* ChatInput（含配置栏）不参与收缩：输入必须始终可见。 */}
       <div style={{ flexShrink: 0 }}>
         <ChatInput
           key={activeSessionId}
@@ -1550,14 +1550,15 @@ export function ChatView() {
           imageSupported={chatState.imageSupported}
           fileSupported={chatState.embeddedContextSupported}
           workspacePath={activeSession?.workspace_path}
-        />
-      </div>
-
-      <div style={{ flexShrink: 0 }}>
-        <ConfigToolbar
-          configOptions={chatState.configOptions}
-          onSetConfigOption={setConfigOption}
-          readOnly={chatState.configReadOnly === true || chatState.sessionEnded}
+          configToolbar={
+            chatState.configOptions.length > 0 ? (
+              <ConfigToolbar
+                configOptions={chatState.configOptions}
+                onSetConfigOption={setConfigOption}
+                readOnly={chatState.configReadOnly === true || chatState.sessionEnded}
+              />
+            ) : undefined
+          }
         />
       </div>
 

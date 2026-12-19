@@ -6,128 +6,6 @@ import type { ConfigOption } from '../../stores/chatStore'
 import { useAppStore } from '../../stores/appStore'
 import i18n from '../../i18n'
 
-// 回归测试：打开 model 下拉时搜索框不得自动聚焦（移动端会自动弹软键盘挡住
-// 选项列表）。不聚焦后 Esc 必须由 document 层兜底关闭，否则键盘用户关不掉。
-
-const MODEL_OPTION: ConfigOption = {
-  id: 'model',
-  name: 'Model',
-  category: 'model',
-  currentValue: 'm0',
-  options: Array.from({ length: 10 }, (_, i) => ({ name: `model-${i}`, value: `m${i}` })),
-}
-
-let container: HTMLDivElement
-let root: ReturnType<typeof createRoot>
-
-beforeEach(() => {
-  container = document.createElement('div')
-  document.body.appendChild(container)
-  root = createRoot(container)
-})
-
-afterEach(() => {
-  act(() => root.unmount())
-  container.remove()
-  useAppStore.setState({ isMobile: false })
-})
-
-function render(opts?: {
-  readOnly?: boolean
-  options?: ConfigOption[]
-  mobile?: boolean
-}) {
-  const onSetConfigOption = vi.fn()
-  useAppStore.setState({ isMobile: opts?.mobile === true })
-  act(() => {
-    root.render(
-      <ConfigToolbar
-        configOptions={opts?.options ?? [MODEL_OPTION]}
-        onSetConfigOption={onSetConfigOption}
-        readOnly={opts?.readOnly}
-      />,
-    )
-  })
-  return { onSetConfigOption }
-}
-
-/** 按可见文案找按钮（移动端收纳按钮、面板行都用文案定位）。 */
-function findButton(text: string): HTMLButtonElement | undefined {
-  return Array.from(container.querySelectorAll('button')).find((b) =>
-    b.textContent?.includes(text),
-  )
-}
-
-function searchInput(): HTMLInputElement | null {
-  return document.querySelector<HTMLInputElement>('input[placeholder="Search..."]')
-}
-
-function openDropdown() {
-  const trigger = Array.from(container.querySelectorAll('button')).find((b) =>
-    b.textContent?.includes('model-0'),
-  )
-  expect(trigger, 'model trigger button').toBeTruthy()
-  act(() => {
-    trigger!.click()
-  })
-}
-
-describe('ConfigToolbar dropdown', () => {
-  it('does not focus the search input when opened', () => {
-    render()
-    openDropdown()
-
-    const input = searchInput()
-    expect(input, 'search input should render for >8 options').toBeTruthy()
-    expect(document.activeElement).not.toBe(input)
-  })
-
-  it('still closes on Escape when the search input is not focused', () => {
-    render()
-    openDropdown()
-    expect(searchInput()).toBeTruthy()
-
-    act(() => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    })
-    expect(searchInput()).toBeNull()
-  })
-})
-
-// 已结束会话的配置快照：只读置灰（样式与活跃一致、整体 opacity 0.5），
-// 下拉按钮 disabled，点击不触发 onSelect、不弹选项列表。
-describe('ConfigToolbar readOnly', () => {
-  it('disables dropdowns and does not open the option list on click', () => {
-    const { onSetConfigOption } = render({ readOnly: true })
-
-    const trigger = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('model-0'),
-    )
-    expect(trigger, 'model trigger button').toBeTruthy()
-    expect(trigger!.disabled).toBe(true)
-
-    act(() => {
-      trigger!.click()
-    })
-    expect(onSetConfigOption).not.toHaveBeenCalled()
-    // 未弹出选项列表（disabled 按钮不触发 open state）。
-    expect(searchInput()).toBeNull()
-    expect(container.querySelector('button')!.textContent).not.toContain('model-1')
-  })
-
-  it('stays interactive when readOnly is false', () => {
-    render()
-    const trigger = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('model-0'),
-    )
-    expect(trigger!.disabled).toBe(false)
-  })
-})
-
-// ── 移动端收纳：配置项超过 3 个时只留 权限/模型/思考 在行内，其余进「高级」 ──
-// ACP §12.3 的四个类别 + 未知类别：mode 与 thought_level 没有 model 那么长的
-// 选项列表，用两个选项足够验证「当前值是行内展示的那一个」。
-
 const MODE_OPTION: ConfigOption = {
   id: 'mode',
   name: 'Session Mode',
@@ -137,6 +15,14 @@ const MODE_OPTION: ConfigOption = {
     { value: 'ask', name: 'Ask' },
     { value: 'code', name: 'Code' },
   ],
+}
+
+const MODEL_OPTION: ConfigOption = {
+  id: 'model',
+  name: 'Model',
+  category: 'model',
+  currentValue: 'm0',
+  options: Array.from({ length: 10 }, (_, i) => ({ name: `model-${i}`, value: `m${i}` })),
 }
 
 const THOUGHT_OPTION: ConfigOption = {
@@ -172,7 +58,6 @@ const UNKNOWN_OPTION: ConfigOption = {
   ],
 }
 
-/** 5 个配置项：主位 3 + 收纳 2（model_config + 未知类别）。 */
 const OVERFLOW_OPTIONS: ConfigOption[] = [
   MODE_OPTION,
   MODEL_OPTION,
@@ -180,172 +65,6 @@ const OVERFLOW_OPTIONS: ConfigOption[] = [
   CONFIG_OPTION,
   UNKNOWN_OPTION,
 ]
-
-describe('ConfigToolbar mobile overflow', () => {
-  beforeEach(async () => {
-    await i18n.changeLanguage('en')
-  })
-
-  it('keeps mode/model/thinking inline and moves the rest behind Advanced', () => {
-    render({ mobile: true, options: OVERFLOW_OPTIONS })
-
-    // 主位三项照常展示，且为紧凑态（不带「Mode:」类别前缀）
-    expect(findButton('Ask')).toBeTruthy()
-    expect(findButton('model-0')).toBeTruthy()
-    expect(findButton('High')).toBeTruthy()
-    expect(findButton('Mode:')).toBeUndefined()
-
-    // 收纳入口：按钮在（角标为收纳数量），面板未开
-    const trigger = findButton('Advanced')
-    expect(trigger, 'Advanced trigger').toBeTruthy()
-    expect(trigger!.getAttribute('aria-label')).toContain('2')
-    expect(findButton('Brave Mode')).toBeUndefined()
-    expect(findButton('Weird Knob')).toBeUndefined()
-  })
-
-  it('opens the panel and applies a collapsed option', () => {
-    const { onSetConfigOption } = render({ mobile: true, options: OVERFLOW_OPTIONS })
-
-    act(() => {
-      findButton('Advanced')!.click()
-    })
-    expect(container.textContent).toContain('Advanced options')
-
-    const row = findButton('Brave Mode')
-    expect(row, 'collapsed row').toBeTruthy()
-    act(() => {
-      row!.click()
-    })
-
-    act(() => {
-      findButton('On')!.click()
-    })
-    expect(onSetConfigOption).toHaveBeenCalledWith('brave_mode', 'true')
-  })
-
-  it('hides the Advanced trigger when every option fits inline', () => {
-    render({ mobile: true, options: [MODE_OPTION, MODEL_OPTION, THOUGHT_OPTION] })
-
-    expect(findButton('Advanced')).toBeUndefined()
-    expect(findButton('Ask')).toBeTruthy()
-  })
-
-  it('disables the Advanced trigger for a read-only snapshot', () => {
-    render({ mobile: true, options: OVERFLOW_OPTIONS, readOnly: true })
-
-    const trigger = findButton('Advanced')
-    expect(trigger).toBeTruthy()
-    expect(trigger!.disabled).toBe(true)
-    act(() => {
-      trigger!.click()
-    })
-    expect(container.textContent).not.toContain('Advanced options')
-  })
-
-  it('closes the panel on Escape', () => {
-    render({ mobile: true, options: OVERFLOW_OPTIONS })
-
-    act(() => {
-      findButton('Advanced')!.click()
-    })
-    expect(container.textContent).toContain('Advanced options')
-
-    act(() => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    })
-    expect(container.textContent).not.toContain('Advanced options')
-  })
-
-  it('closes the panel when the trigger is clicked again (no double-toggle)', () => {
-    render({ mobile: true, options: OVERFLOW_OPTIONS })
-    const trigger = () => findButton('Advanced')!
-
-    act(() => {
-      trigger().click()
-    })
-    expect(container.textContent).toContain('Advanced options')
-
-    // 触发器与面板同属一个 ref 容器：mousedown 不算外部点击，第二次点击必须是
-    // 纯 toggle（否则 mousedown 先关、click 又开，面板永远关不掉）。
-    act(() => {
-      trigger().click()
-    })
-    expect(container.textContent).not.toContain('Advanced options')
-  })
-
-  it('renders every selector inline on desktop (no Advanced trigger)', () => {
-    render({ mobile: false, options: OVERFLOW_OPTIONS })
-
-    expect(findButton('Advanced')).toBeUndefined()
-    // 桌面端保留类别前缀（非紧凑态）
-    expect(findButton('Mode:')).toBeTruthy()
-
-    // 回归：桌面端不得收纳，收纳项必须原样行内渲染。曾按 showAdvanced = isMobile
-    // 只渲染主位三项，导致模型参数/未知类别在 PC 端既不进行内也不进面板、
-    // 直接消失（移动端「高级」里反而看得到）。
-    const config = findButton('Config:')
-    expect(config, 'model_config inline on desktop').toBeTruthy()
-    expect(config!.textContent).toContain('Off') // brave_mode 当前值
-    const weird = findButton('Weird Knob:')
-    expect(weird, 'unknown category inline on desktop').toBeTruthy()
-    expect(weird!.textContent).toContain('A') // something_else 当前值
-    // 5 个配置项 = 5 个触发器，一个都不能少
-    expect(container.querySelectorAll('button')).toHaveLength(5)
-  })
-
-  // jsdom 不做布局，单行保证只能靠样式契约守住：nowrap + 可收缩（min-width:0）。
-  // 历史上正是漏了 min-width:0（弹性子项默认 auto、当前值 nowrap）导致 360px
-  // 下四个控件换行成两行——这里把那条契约钉成断言。
-  it('pins the single-row style contract (nowrap + shrinkable triggers)', () => {
-    render({ mobile: true, options: OVERFLOW_OPTIONS })
-
-    const row = container.firstElementChild as HTMLElement
-    expect(row.style.flexWrap).toBe('nowrap')
-
-    const trigger = findButton('Ask') as HTMLButtonElement
-    expect(trigger.style.minWidth).toBe('0px')
-    expect(trigger.style.width).toBe('100%')
-
-    // 桌面端不钉单行（保持原有 wrap 行为）
-    render({ mobile: false, options: OVERFLOW_OPTIONS })
-    expect((container.firstElementChild as HTMLElement).style.flexWrap).toBe('wrap')
-  })
-
-  // 行内宽度按「当前值文案视觉宽度」分配，不再等分：短值（Ask/High）只占自然宽，
-  // 富余空间归长值（模型名）。basis 必须是 auto（自然宽）——固定 chrome（箭头、
-  // 内边距）若参与等分，短值反而会被挤到截断。jsdom 不做布局，只钉 flex 契约。
-  it('weights the leftover width by value length instead of splitting it evenly', () => {
-    render({ mobile: true, options: [MODE_OPTION, MODEL_OPTION, THOUGHT_OPTION] })
-
-    const wrapperOf = (text: string) => findButton(text)!.parentElement as HTMLElement
-    // grow = 文案长度：'model-0' 7 / 'High' 4 / 'Ask' 3；shrink 只给最长值
-    // （溢出时由它独吞，短值保持完整可读——短值收 1px 就会出省略号），其余为 0。
-    expect(wrapperOf('model-0').style.flex).toBe('7 7 auto')
-    expect(wrapperOf('High').style.flex).toBe('4 0 auto')
-    expect(wrapperOf('Ask').style.flex).toBe('3 0 auto')
-  })
-
-  it('counts full-width CJK values as two columns when weighting', () => {
-    const zhThought: ConfigOption = {
-      ...THOUGHT_OPTION,
-      options: [{ value: 'high', name: '高' }],
-    }
-    render({ mobile: true, options: [zhThought] })
-
-    expect((findButton('高')!.parentElement as HTMLElement).style.flex).toBe('2 2 auto')
-  })
-
-  it('leaves desktop triggers at their natural width (no flex weighting)', () => {
-    render({ mobile: false, options: [MODE_OPTION, MODEL_OPTION, THOUGHT_OPTION] })
-
-    expect((findButton('Mode:')!.parentElement as HTMLElement).style.flex).toBe('')
-  })
-})
-
-// ── 同名选项的 description（模型消耗倍率）：只在展开的选项列表可见 ──────
-// ACP 下发的同名模型仅靠 SessionConfigSelectOption.description 区分（实测
-// "Hy3" x0.00 / "Hy3" x0.05 credits）。常驻态（配置按钮 / 高级行头）不显示：
-// 行内等分宽度下它永远最先被截断成残句，反而比不显示更糟。
 
 /** 复刻实测数据：name 相同、倍率在 description。 */
 const CREDITS_OPTION: ConfigOption = {
@@ -359,31 +78,367 @@ const CREDITS_OPTION: ConfigOption = {
   ],
 }
 
-describe('ConfigToolbar option descriptions', () => {
-  beforeEach(async () => {
-    await i18n.changeLanguage('en')
+let container: HTMLDivElement
+let root: ReturnType<typeof createRoot>
+
+beforeEach(async () => {
+  await i18n.changeLanguage('en')
+  useAppStore.setState({ isMobile: false })
+  container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+  useAppStore.setState({ isMobile: false })
+  vi.unstubAllGlobals()
+})
+
+function render(opts?: {
+  readOnly?: boolean
+  options?: ConfigOption[]
+  mobile?: boolean
+}) {
+  const onSetConfigOption = vi.fn()
+  useAppStore.setState({ isMobile: opts?.mobile === true })
+  act(() => {
+    root.render(
+      <ConfigToolbar
+        configOptions={opts?.options ?? [MODEL_OPTION]}
+        onSetConfigOption={onSetConfigOption}
+        readOnly={opts?.readOnly}
+      />,
+    )
+  })
+  return { onSetConfigOption }
+}
+
+function toolbar(): HTMLElement {
+  return container.querySelector<HTMLElement>('.config-toolbar')!
+}
+
+function comboTrigger(): HTMLButtonElement {
+  return container.querySelector<HTMLButtonElement>('.config-combo-trigger')!
+}
+
+function permissionTrigger(): HTMLButtonElement {
+  return container.querySelector<HTMLButtonElement>('.config-permission-trigger')!
+}
+
+function click(el: HTMLElement) {
+  act(() => {
+    el.click()
+  })
+}
+
+function openCombo() {
+  click(comboTrigger())
+}
+
+function rootRows(): HTMLButtonElement[] {
+  return Array.from(container.querySelectorAll<HTMLButtonElement>('.config-root-row'))
+}
+
+function rootRow(label: string): HTMLButtonElement | undefined {
+  return rootRows().find((b) => b.textContent?.includes(label))
+}
+
+function optionRows(): HTMLButtonElement[] {
+  return Array.from(container.querySelectorAll<HTMLButtonElement>('.config-option-row'))
+}
+
+function optionRow(text: string): HTMLButtonElement | undefined {
+  return optionRows().find((b) => b.textContent?.includes(text))
+}
+
+function advRows(): HTMLButtonElement[] {
+  return Array.from(container.querySelectorAll<HTMLButtonElement>('.config-adv-row'))
+}
+
+function advRow(text: string): HTMLButtonElement | undefined {
+  return advRows().find((b) => b.textContent?.includes(text))
+}
+
+function advChoices(): HTMLButtonElement[] {
+  return Array.from(container.querySelectorAll<HTMLButtonElement>('.config-adv-choice'))
+}
+
+function advChoice(text: string): HTMLButtonElement | undefined {
+  return advChoices().find((b) => b.textContent?.includes(text))
+}
+
+function searchInput(): HTMLInputElement | null {
+  return container.querySelector<HTMLInputElement>('input[placeholder="Search..."]')
+}
+
+function typeSearch(value: string) {
+  const input = searchInput()!
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  act(() => {
+    setter.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+function pressEscape() {
+  act(() => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  })
+}
+
+describe('ConfigToolbar combined base', () => {
+  it('keeps the permission chip separate from the combined model/thinking base', () => {
+    render({ options: OVERFLOW_OPTIONS })
+
+    expect(permissionTrigger()).toBeTruthy()
+    expect(permissionTrigger().textContent).toContain('Mode:')
+    expect(permissionTrigger().textContent).toContain('Ask')
+
+    expect(comboTrigger()).toBeTruthy()
+    expect(comboTrigger().textContent).toContain('Model:')
+    expect(comboTrigger().textContent).toContain('model-0')
+    expect(comboTrigger().textContent).toContain('Thinking')
+    expect(comboTrigger().textContent).toContain('High')
+    expect(comboTrigger().textContent).not.toContain('Ask')
   })
 
-  it('renders each same-named option with its own description in the dropdown', () => {
-    render({ options: [CREDITS_OPTION] })
+  it('opens a root menu with Model / Thinking / Advanced and drills into Model', () => {
+    const { onSetConfigOption } = render({ options: OVERFLOW_OPTIONS })
+    openCombo()
+
+    expect(rootRows()).toHaveLength(3)
+    expect(rootRow('Model')?.textContent).toContain('model-0')
+    expect(rootRow('Thinking')?.textContent).toContain('High')
+    expect(rootRow('Advanced')?.textContent).toContain('Off · A')
+    expect(container.querySelector('.config-pane-title')?.textContent).toContain(
+      'Model & Config',
+    )
+
+    click(rootRow('Model')!)
+    expect(searchInput(), 'search input should render for >8 options').toBeTruthy()
+    expect(optionRows()).toHaveLength(10)
+    expect(optionRow('model-0')?.classList.contains('is-selected')).toBe(true)
+
+    click(optionRow('model-3')!)
+    expect(onSetConfigOption).toHaveBeenCalledWith('model', 'm3')
+    expect(container.querySelector('.config-combo-popover')).toBeNull()
+  })
+
+  it('navigates back to the root pane and closes via the title-bar buttons', () => {
+    render({ options: OVERFLOW_OPTIONS })
+    openCombo()
+    click(rootRow('Model')!)
+    expect(container.querySelector('.config-combo-popover.pane-model')).toBeTruthy()
+
+    click(container.querySelector<HTMLButtonElement>('[aria-label="Back"]')!)
+    expect(container.querySelector('.config-combo-popover.pane-root')).toBeTruthy()
+    expect(rootRows()).toHaveLength(3)
+
+    click(container.querySelector<HTMLButtonElement>('[aria-label="Close"]')!)
+    expect(container.querySelector('.config-combo-popover')).toBeNull()
+  })
+
+  it('drills into Thinking and applies an option', () => {
+    const { onSetConfigOption } = render({ options: OVERFLOW_OPTIONS })
+    openCombo()
+    click(rootRow('Thinking')!)
+    expect(container.querySelector('.config-combo-popover.pane-thinking')).toBeTruthy()
+    expect(optionRow('Low')).toBeTruthy()
+    expect(optionRow('High')?.classList.contains('is-selected')).toBe(true)
+
+    click(optionRow('Low')!)
+    expect(onSetConfigOption).toHaveBeenCalledWith('thought_level', 'low')
+    expect(container.querySelector('.config-combo-popover')).toBeNull()
+  })
+
+  it('drills into Advanced and applies a collapsed option inline', () => {
+    const { onSetConfigOption } = render({ options: OVERFLOW_OPTIONS })
+    openCombo()
+    click(rootRow('Advanced')!)
+
+    expect(advRows()).toHaveLength(2)
+    expect(advRow('Brave Mode')?.textContent).toContain('Off')
+    expect(advRow('Weird Knob')?.textContent).toContain('A')
+    expect(advChoices()).toHaveLength(0)
+
+    click(advRow('Brave Mode')!)
+    expect(advChoices()).toHaveLength(2)
+    click(advChoice('On')!)
+
+    expect(onSetConfigOption).toHaveBeenCalledWith('brave_mode', 'true')
+    // 高级项点选后收起该行，面板保持打开（可继续改其他项）。
+    expect(advChoices()).toHaveLength(0)
+    expect(advRows()).toHaveLength(2)
+  })
+
+  it('keeps the search box unfocused and handles Escape step by step', () => {
+    render({ options: [MODEL_OPTION] })
+    openCombo()
+    click(rootRow('Model')!)
+
+    const input = searchInput()
+    expect(input, 'search input should render for >8 options').toBeTruthy()
+    expect(document.activeElement).not.toBe(input)
+
+    typeSearch('model-1')
+    expect(optionRows()).toHaveLength(1)
+    expect(optionRow('model-1')).toBeTruthy()
+
+    typeSearch('zzz')
+    expect(optionRows()).toHaveLength(0)
+    expect(container.textContent).toContain('No matches')
+
+    // 第一次 Esc 清搜索词；第二次回根级；第三次关闭菜单。
+    pressEscape()
+    expect(searchInput()?.value).toBe('')
+    expect(optionRows()).toHaveLength(10)
+    expect(container.querySelector('.config-combo-popover.pane-model')).toBeTruthy()
+
+    pressEscape()
+    expect(container.querySelector('.config-combo-popover.pane-root')).toBeTruthy()
+
+    pressEscape()
+    expect(container.querySelector('.config-combo-popover')).toBeNull()
+  })
+
+  it('dims and disables every trigger for a read-only snapshot', () => {
+    const { onSetConfigOption } = render({ options: OVERFLOW_OPTIONS, readOnly: true })
+
+    expect(toolbar().style.opacity).toBe('0.5')
+    expect(toolbar().title).toContain('Session ended')
+    expect(permissionTrigger().disabled).toBe(true)
+    expect(comboTrigger().disabled).toBe(true)
+
+    click(comboTrigger())
+    expect(container.querySelector('.config-combo-popover')).toBeNull()
+    click(permissionTrigger())
+    expect(container.querySelector('.config-permission-popover')).toBeNull()
+    expect(onSetConfigOption).not.toHaveBeenCalled()
+  })
+
+  it('closes on a second trigger click and on an outside mousedown', () => {
+    render({ options: OVERFLOW_OPTIONS })
+
+    openCombo()
+    expect(container.querySelector('.config-combo-popover')).toBeTruthy()
+    click(comboTrigger())
+    expect(container.querySelector('.config-combo-popover')).toBeNull()
+
+    openCombo()
     act(() => {
-      findButton('Hy3')!.click()
+      document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
     })
-
-    const buttons = Array.from(container.querySelectorAll('button'))
-    expect(buttons.find((b) => b.textContent?.includes('x0.00 credits'))).toBeTruthy()
-    expect(buttons.find((b) => b.textContent?.includes('x0.05 credits'))).toBeTruthy()
+    expect(container.querySelector('.config-combo-popover')).toBeNull()
   })
 
-  it('keeps the description off the resident trigger', () => {
+  it('omits the Advanced root row when no advanced options are reported', () => {
+    render({ options: [MODE_OPTION, MODEL_OPTION, THOUGHT_OPTION] })
+    openCombo()
+    expect(rootRows()).toHaveLength(2)
+    expect(rootRow('Model')).toBeTruthy()
+    expect(rootRow('Thinking')).toBeTruthy()
+    expect(rootRow('Advanced')).toBeUndefined()
+  })
+
+  it('renders a mode-only toolbar without a combined trigger', () => {
+    render({ options: [MODE_OPTION] })
+    expect(permissionTrigger()).toBeTruthy()
+    expect(container.querySelector('.config-combo-trigger')).toBeNull()
+  })
+
+  it('keeps advanced-only and duplicate-category options reachable', () => {
+    const duplicateModel: ConfigOption = {
+      ...MODEL_OPTION,
+      id: 'model_extra',
+      name: 'Backup Model',
+      currentValue: 'm2',
+    }
+    render({ options: [MODEL_OPTION, duplicateModel, CONFIG_OPTION] })
+
+    openCombo()
+    expect(rootRows()).toHaveLength(2) // Model + Advanced
+    expect(rootRow('Model')?.textContent).toContain('model-0')
+    expect(rootRow('Advanced')?.textContent).toContain('Off')
+    click(rootRow('Advanced')!)
+    expect(advRow('Backup Model')?.textContent).toContain('model-2')
+    expect(advRow('Brave Mode')?.textContent).toContain('Off')
+  })
+
+  it('renders an Advanced-only trigger when no model/thinking option exists', () => {
+    render({ options: [CONFIG_OPTION] })
+    expect(comboTrigger().textContent).toContain('Advanced:')
+    expect(comboTrigger().textContent).toContain('Off')
+    openCombo()
+    expect(rootRows()).toHaveLength(1)
+    expect(rootRow('Advanced')).toBeTruthy()
+  })
+})
+
+describe('ConfigToolbar mobile layout', () => {
+  it('uses compact trigger labels and still exposes all three root entries', () => {
+    render({ mobile: true, options: OVERFLOW_OPTIONS })
+
+    expect(toolbar().classList.contains('is-mobile')).toBe(true)
+    expect(permissionTrigger().textContent).toContain('Ask')
+    expect(permissionTrigger().textContent).not.toContain('Mode:')
+    expect(comboTrigger().textContent).toContain('model-0')
+    expect(comboTrigger().textContent).toContain('High')
+    expect(comboTrigger().textContent).not.toContain('Model:')
+    expect(comboTrigger().textContent).not.toContain('Thinking')
+
+    openCombo()
+    expect(rootRows()).toHaveLength(3)
+    expect(rootRow('Model')).toBeTruthy()
+    expect(rootRow('Thinking')).toBeTruthy()
+    expect(rootRow('Advanced')).toBeTruthy()
+  })
+
+  it('opens the permission chip menu and applies a mode', () => {
+    const { onSetConfigOption } = render({ mobile: true, options: OVERFLOW_OPTIONS })
+    click(permissionTrigger())
+    expect(container.querySelector('.config-permission-popover')).toBeTruthy()
+    expect(optionRow('Ask')?.classList.contains('is-selected')).toBe(true)
+    click(optionRow('Code')!)
+    expect(onSetConfigOption).toHaveBeenCalledWith('mode', 'code')
+    expect(container.querySelector('.config-permission-popover')).toBeNull()
+  })
+
+  it('closes the permission chip menu on Escape and toggles via its trigger', () => {
+    render({ mobile: true, options: OVERFLOW_OPTIONS })
+    click(permissionTrigger())
+    expect(container.querySelector('.config-permission-popover')).toBeTruthy()
+    pressEscape()
+    expect(container.querySelector('.config-permission-popover')).toBeNull()
+
+    click(permissionTrigger())
+    expect(container.querySelector('.config-permission-popover')).toBeTruthy()
+    click(permissionTrigger())
+    expect(container.querySelector('.config-permission-popover')).toBeNull()
+  })
+
+  it('marks the root with has-combo only when the combined base is present', () => {
+    render({ mobile: true, options: OVERFLOW_OPTIONS })
+    expect(toolbar().classList.contains('has-combo')).toBe(true)
+
+    render({ mobile: true, options: [MODE_OPTION] })
+    expect(toolbar().classList.contains('has-combo')).toBe(false)
+  })
+})
+
+describe('ConfigToolbar option descriptions', () => {
+  it('renders each same-named option with its own description in the Model pane', () => {
     render({ options: [CREDITS_OPTION] })
+    expect(comboTrigger().textContent).not.toContain('x0.05 credits')
 
-    const trigger = findButton('Hy3')
-    expect(trigger, 'trigger with current value').toBeTruthy()
-    expect(trigger!.textContent).not.toContain('x0.05 credits')
+    openCombo()
+    click(rootRow('Model')!)
+    expect(optionRow('x0.00 credits')).toBeTruthy()
+    expect(optionRow('x0.05 credits')).toBeTruthy()
   })
 
-  it('renders descriptions in the mobile Advanced panel option list', () => {
+  it('renders descriptions in Advanced choices, not on the row header', () => {
     const config: ConfigOption = {
       ...CONFIG_OPTION,
       options: [
@@ -391,38 +446,18 @@ describe('ConfigToolbar option descriptions', () => {
         { value: 'false', name: 'Off', description: 'x1 credit' },
       ],
     }
-    render({ mobile: true, options: [MODE_OPTION, MODEL_OPTION, THOUGHT_OPTION, config] })
+    render({ options: [MODE_OPTION, MODEL_OPTION, THOUGHT_OPTION, config] })
 
-    act(() => {
-      findButton('Advanced')!.click()
-    })
-    act(() => {
-      findButton('Brave Mode')!.click()
-    })
+    openCombo()
+    click(rootRow('Advanced')!)
+    click(advRow('Brave Mode')!)
 
-    const buttons = Array.from(container.querySelectorAll('button'))
-    expect(buttons.find((b) => b.textContent?.includes('x2 credits'))).toBeTruthy()
-    expect(buttons.find((b) => b.textContent?.includes('x1 credit'))).toBeTruthy()
-
-    // 行头（「Brave Mode」那一行）自身不带倍率，倍率只在展开的选项行里。
-    expect(findButton('Brave Mode')!.textContent).toContain('Off')
-    expect(findButton('Brave Mode')!.textContent).not.toContain('x1 credit')
-  })
-
-  it('keeps the description off a desktop trigger', () => {
-    render({ options: [CREDITS_OPTION] })
-
-    const trigger = findButton('Model:')
-    expect(trigger, 'desktop trigger with category prefix').toBeTruthy()
-    expect(trigger!.textContent).toContain('Hy3')
-    expect(trigger!.textContent).not.toContain('x0.05 credits')
+    expect(advChoice('x2 credits')).toBeTruthy()
+    expect(advChoice('x1 credit')).toBeTruthy()
+    expect(advRow('Brave Mode')!.textContent).toContain('Off')
+    expect(advRow('Brave Mode')!.textContent).not.toContain('x1 credit')
   })
 })
-
-// ── 移动端当前值溢出：右缘渐隐 + 慢速往返轮播 ─────────────────────────
-// 窄栏里模型名被硬截断（尾字直接消失，只剩半句）。改为「右缘渐隐 + 慢速往返
-// 轮播」：渐隐吃掉硬边，轮播让完整名字有机会被读完。jsdom 不做布局，溢出
-// 判据靠桩几何（内容宽 - 视口宽，与 SessionRow 同一实现）。
 
 describe('ConfigToolbar mobile value marquee', () => {
   let resizeCallback: ResizeObserverCallback | undefined
@@ -439,91 +474,59 @@ describe('ConfigToolbar mobile value marquee', () => {
     vi.stubGlobal('ResizeObserver', SpyResizeObserver as unknown as typeof ResizeObserver)
   })
 
-  afterEach(() => {
-    vi.unstubAllGlobals()
-  })
-
   /** 桩出「内容比视口宽 93px」的几何并触发一次测量。 */
-  function stubOverflow() {
-    const viewport = container.querySelector('.config-value') as HTMLElement
-    const track = container.querySelector('.config-value-track') as HTMLElement
+  function stubOverflow(viewport: HTMLElement, track: HTMLElement) {
     Object.defineProperty(track, 'offsetWidth', { configurable: true, value: 234 })
     Object.defineProperty(viewport, 'clientWidth', { configurable: true, value: 141 })
     act(() => {
       resizeCallback?.([], null as unknown as ResizeObserver)
     })
-    return viewport
   }
 
-  it('挂渐隐 class 并写入轮播距离与时长（行程 = 溢出宽度 + 渐隐带）', () => {
+  it('marks the combined trigger value with marquee vars and pauses it when open', () => {
     render({ mobile: true, options: [MODEL_OPTION] })
 
-    const viewport = stubOverflow()
-
-    expect(viewport.classList.contains('is-overflowing')).toBe(true)
-    // 行程 = 溢出 93 + 渐隐带 16 = 109px：滚到尽头时尾字落在渐隐带内侧
-    expect(viewport.style.getPropertyValue('--cfg-marquee-distance')).toBe('109px')
-    expect(viewport.style.getPropertyValue('--cfg-fade-width')).toBe('16px')
-    // 时长 = 行程 ÷ 速度 ÷ 单程占比 = 109 ÷ 20 ÷ 0.36 ≈ 15s
-    expect(viewport.style.getPropertyValue('--cfg-marquee-duration')).toBe('15s')
-  })
-
-  it('内容放得下时不挂渐隐 class、也不写轮播变量', () => {
-    render({ mobile: true, options: [MODEL_OPTION] })
-
-    const viewport = container.querySelector('.config-value') as HTMLElement
+    const viewport = container.querySelector<HTMLElement>(
+      '.config-combo-trigger .config-value',
+    )!
+    const track = container.querySelector<HTMLElement>(
+      '.config-combo-trigger .config-value-track',
+    )!
     expect(viewport.classList.contains('is-overflowing')).toBe(false)
     expect(viewport.style.getPropertyValue('--cfg-marquee-distance')).toBe('')
-    expect(viewport.style.getPropertyValue('--cfg-marquee-duration')).toBe('')
-  })
+    stubOverflow(viewport, track)
 
-  it('下拉展开时挂 is-open（暂停轮播，选项列表里已能看到完整名字）', () => {
-    render({ mobile: true, options: [MODEL_OPTION] })
+    expect(viewport.classList.contains('is-overflowing')).toBe(true)
+    // 行程 = 溢出 93 + 渐隐带 16 = 109px；时长 = 109 ÷ 20 ÷ 0.36 ≈ 15s
+    expect(viewport.style.getPropertyValue('--cfg-marquee-distance')).toBe('109px')
+    expect(viewport.style.getPropertyValue('--cfg-fade-width')).toBe('16px')
+    expect(viewport.style.getPropertyValue('--cfg-marquee-duration')).toBe('15s')
 
-    act(() => {
-      findButton('model-0')!.click()
-    })
-
-    const viewport = container.querySelector('.config-value') as HTMLElement
+    openCombo()
     expect(viewport.classList.contains('is-open')).toBe(true)
   })
 
-  it('桌面端保持省略号截断（不引入轮播结构）', () => {
+  it('marks the permission chip value when it overflows', () => {
+    render({ mobile: true, options: [MODE_OPTION] })
+
+    const viewport = container.querySelector<HTMLElement>(
+      '.config-permission-trigger .config-value',
+    )!
+    const track = container.querySelector<HTMLElement>(
+      '.config-permission-trigger .config-value-track',
+    )!
+    expect(viewport.classList.contains('is-overflowing')).toBe(false)
+    stubOverflow(viewport, track)
+    expect(viewport.classList.contains('is-overflowing')).toBe(true)
+    expect(viewport.style.getPropertyValue('--cfg-marquee-distance')).toBe('109px')
+  })
+
+  it('uses ellipsis truncation on desktop without marquee markup', () => {
     render({ mobile: false, options: [MODEL_OPTION] })
 
-    expect(container.querySelector('.config-value'), 'desktop uses no marquee markup').toBeNull()
-    const trigger = findButton('Model:') as HTMLButtonElement
-    const content = trigger.firstElementChild as HTMLElement
-    // 内容块内第二个 span 是当前值（第一个是「Model:」前缀）
-    const value = content.children[1] as HTMLElement
+    expect(container.querySelector('.config-value')).toBeNull()
+    const value = container.querySelector<HTMLElement>('.config-combo-trigger .cfg-value')!
     expect(value.style.textOverflow).toBe('ellipsis')
-  })
-})
-
-// ── 触发器内容居中 / 右截断契约 ────────────────────────────────────────
-// 期望行为：空间充足（内容窄于按钮）时文字居中；不够时保持左对齐右截断。
-// 实现是纯 CSS 表达（内层内容块 max-content + auto 外边距 + max-width 上限），
-// jsdom 不做布局，只能把样式契约钉成断言；视觉验证见浏览器回归。
-
-describe('ConfigToolbar centered trigger content', () => {
-  it('pins the centered-content contract on the trigger', () => {
-    render({ mobile: true, options: [MODE_OPTION, MODEL_OPTION, THOUGHT_OPTION] })
-
-    const trigger = findButton('Ask') as HTMLButtonElement
-    const content = trigger.firstElementChild as HTMLElement
-    expect(content, 'inner content block').toBeTruthy()
-    // 自然宽（有富余空间时 auto 外边距吸收并居中）
-    expect(content.style.width).toBe('max-content')
-    // 溢出上限（装不下时从左侧起排，内部 ellipsis 右截断）
-    expect(content.style.maxWidth).toBe('100%')
-    expect(content.style.minWidth).toBe('0px')
-    // React 会把 `margin: 0 auto` 展开为左右 auto
-    expect(content.style.marginLeft).toBe('auto')
-    expect(content.style.marginRight).toBe('auto')
-
-    // 桌面端（带 label 前缀）同样适用同一内容块契约
-    render({ mobile: false, options: [MODE_OPTION, MODEL_OPTION, THOUGHT_OPTION] })
-    const desktopTrigger = findButton('Mode:') as HTMLButtonElement
-    expect((desktopTrigger.firstElementChild as HTMLElement).style.maxWidth).toBe('100%')
+    expect(value.textContent).toBe('model-0')
   })
 })

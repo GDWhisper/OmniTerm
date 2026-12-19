@@ -3151,6 +3151,575 @@ input[type="range"]:active::-webkit-slider-thumb {
   }
 }
 
+/* ── Chat composer grid：输入行 + 配置栏 + 自适应发送按钮 ────────────
+   发送按钮与输入区同属一个 grid：宽 ≥600px 时横向占 2 格（72px）；同时
+   视口高 ≥640px 且存在配置栏时纵向跨「输入行 + 配置行」两格（不新增行、
+   不抬高输入区）；空间不足依次回退 72×36 / 36×36。 */
+.chat-input {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto auto;
+  align-items: start;
+  position: relative;
+  /* container-type creates a stacking context; lift the composer above the
+     chat-area overlays (jump-to-bottom z-index 20) so config popovers paint on top. */
+  z-index: 30;
+  container-type: inline-size;
+  container-name: chat-composer;
+}
+.chat-input-extras {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  min-width: 0;
+  padding: 8px 12px 0;
+}
+.chat-input-main {
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+  padding: 8px 12px;
+}
+.chat-input.has-extras .chat-input-main {
+  padding-top: 0;
+}
+.chat-send-btn {
+  grid-column: 2;
+  grid-row: 2;
+  align-self: end;
+  width: 36px;
+  height: 36px;
+  margin: 8px 12px 8px 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+}
+@container chat-composer (min-width: 600px) {
+  .chat-send-btn {
+    width: 72px;
+    font-size: 12px;
+    letter-spacing: 0.04em;
+  }
+}
+@media (min-height: 640px) {
+  @container chat-composer (min-width: 600px) {
+    .chat-input.has-config-toolbar .config-toolbar {
+      grid-column: 1;
+    }
+    .chat-input.has-config-toolbar .chat-send-btn {
+      grid-row: 2 / span 2;
+      align-self: stretch;
+      width: 72px;
+      height: auto;
+      margin: 8px 12px 8px 0;
+      font-size: 13px;
+      letter-spacing: 0.06em;
+    }
+  }
+}
+.chat-input.has-extras .chat-send-btn {
+  margin-top: 0;
+}
+.chat-input.is-mobile .chat-input-extras {
+  padding: 8px 10px 0;
+}
+.chat-input.is-mobile .chat-input-main {
+  padding: 8px 10px;
+}
+.chat-input.is-mobile.has-extras .chat-input-main {
+  padding-top: 0;
+}
+.chat-input.is-mobile .chat-send-btn {
+  margin-right: 10px;
+}
+
+/* ── Unified config toolbar：权限芯片独立 + 模型/思考/高级合并底座 ── */
+.config-toolbar {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 5px 12px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+  position: relative;
+  flex-shrink: 0;
+}
+.config-toolbar.is-mobile {
+  flex-wrap: nowrap;
+  padding: 6px 8px;
+  gap: 6px;
+  min-height: 56px;
+}
+
+.cfg-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-family: var(--reader-font);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.cfg-chip:hover:not(:disabled) {
+  background: var(--bg-surface);
+}
+.cfg-chip.is-open {
+  background: var(--bg-surface);
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+.cfg-chip:disabled {
+  cursor: not-allowed;
+}
+.cfg-label {
+  font-size: 10px;
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+.cfg-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cfg-caption {
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.cfg-dot {
+  color: var(--text-faint);
+  font-size: 10px;
+  flex-shrink: 0;
+}
+.cfg-chevron {
+  font-size: 9px;
+  color: var(--text-faint);
+  flex-shrink: 0;
+  margin-left: 1px;
+}
+
+.config-permission {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-shrink: 0;
+}
+.config-permission-popover {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  min-width: min(220px, calc(100cqw - 24px));
+  max-width: min(320px, calc(100cqw - 24px));
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  overflow: hidden;
+}
+
+.config-combo {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex: 0 1 auto;
+  margin-left: auto;
+}
+.config-combo-trigger {
+  max-width: 100%;
+}
+.config-combo-popover {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  width: 344px;
+  max-width: calc(100cqw - 24px);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  overflow: hidden;
+}
+.config-combo-popover.pane-model {
+  width: 322px;
+}
+.config-combo-popover.pane-thinking {
+  width: 278px;
+}
+.config-combo-popover.pane-advanced {
+  width: 344px;
+}
+
+.config-pane-title {
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 7px;
+  gap: 6px;
+  font-size: 11px;
+  letter-spacing: 1.5px;
+  border-bottom: 2px solid var(--wood-shadow);
+  flex-shrink: 0;
+}
+.config-titlebar-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: #FAF2DE;
+  cursor: pointer;
+  flex-shrink: 0;
+  font-family: var(--reader-font);
+  font-size: 13px;
+  line-height: 1;
+}
+.config-titlebar-btn:hover {
+  background: rgba(250, 242, 222, 0.12);
+}
+
+.config-root-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--reader-font);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.config-root-row + .config-root-row {
+  border-top: 1px solid var(--border-subtle);
+}
+.config-root-row:hover,
+.config-root-row:focus-visible {
+  background: var(--accent-10);
+  outline: none;
+}
+.config-root-label {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  font-size: 11px;
+}
+.config-root-value {
+  margin-left: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-weight: 600;
+  font-size: 11.5px;
+}
+.config-root-chev {
+  color: var(--text-faint);
+  flex-shrink: 0;
+  font-size: 12px;
+}
+
+.config-search-wrap {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+.config-search-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-faint);
+  font-size: 11px;
+  line-height: 1;
+}
+.config-search-box svg {
+  flex-shrink: 0;
+  color: var(--text-faint);
+}
+.config-search-box input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--reader-font);
+  font-size: inherit;
+  line-height: inherit;
+  padding: 0;
+}
+.config-search-box input::placeholder {
+  color: var(--text-faint);
+}
+
+.config-option-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--reader-font);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.config-option-row:hover,
+.config-option-row:focus-visible {
+  background: var(--accent-10);
+  outline: none;
+}
+.config-option-row.is-selected {
+  background: var(--accent-14);
+}
+.config-option-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.config-option-name {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.config-option-desc {
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.config-option-row.is-selected .config-option-name,
+.config-adv-choice.is-selected .config-option-name {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.config-option-check {
+  width: 14px;
+  flex-shrink: 0;
+  text-align: center;
+  color: var(--accent-text);
+  font-size: 12px;
+}
+.config-no-matches {
+  padding: 12px 10px;
+  font-size: 11px;
+  color: var(--text-faint);
+  text-align: center;
+}
+
+.config-adv-row-wrap + .config-adv-row-wrap {
+  border-top: 1px solid var(--border-subtle);
+}
+.config-adv-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  font-family: var(--reader-font);
+  font-size: 12px;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+.config-adv-row:hover {
+  background: var(--accent-10);
+}
+.config-adv-expand {
+  background: var(--bg-base);
+  border-top: 1px solid var(--border-subtle);
+}
+.config-adv-choice {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 12px 7px 22px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--reader-font);
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+.config-adv-choice:hover {
+  background: var(--accent-10);
+}
+.config-adv-choice.is-selected {
+  background: var(--accent-14);
+}
+.config-adv-choice .config-option-check {
+  margin-top: 1px;
+}
+.config-adv-choice .config-option-desc {
+  white-space: normal;
+}
+
+/* Mobile: 44px controls, compact trigger labels, full-width panel above bar */
+.config-toolbar.is-mobile .cfg-chip {
+  height: 44px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.config-toolbar.is-mobile .config-permission {
+  position: static;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 41%;
+}
+.config-toolbar.is-mobile:not(.has-combo) .config-permission {
+  flex: 1 1 auto;
+  max-width: none;
+}
+.config-toolbar.is-mobile .config-permission-trigger {
+  width: 100%;
+  min-width: 0;
+  padding: 0 6px;
+  font-size: 11px;
+}
+.config-toolbar.is-mobile .config-permission-trigger .config-value {
+  min-width: 0;
+}
+.config-toolbar.is-mobile .config-permission-popover {
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 6px);
+  min-width: 0;
+  max-width: none;
+  width: auto;
+}
+.config-toolbar.is-mobile .config-combo {
+  position: static;
+  flex: 1 1 auto;
+  margin-left: 0;
+}
+.config-toolbar.is-mobile .config-combo-trigger {
+  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 3px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+.config-toolbar.is-mobile .config-combo-trigger .config-value {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.config-toolbar.is-mobile .config-combo-popover {
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 6px);
+  width: auto;
+  max-width: none;
+}
+.config-toolbar.is-mobile .config-pane-title {
+  height: 44px;
+  padding: 0 4px 0 8px;
+  font-size: 12px;
+  letter-spacing: 1px;
+}
+.config-toolbar.is-mobile .config-titlebar-btn {
+  width: 44px;
+  height: 44px;
+  font-size: 18px;
+}
+.config-toolbar.is-mobile .config-root-row {
+  min-height: 50px;
+  padding: 10px 14px;
+  font-size: 13px;
+}
+.config-toolbar.is-mobile .config-root-label {
+  font-size: 12px;
+}
+.config-toolbar.is-mobile .config-root-value {
+  font-size: 12.5px;
+}
+.config-toolbar.is-mobile .config-search-wrap {
+  padding: 8px 10px;
+}
+.config-toolbar.is-mobile .config-search-box {
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.config-toolbar.is-mobile .config-search-box svg {
+  align-self: center;
+}
+.config-toolbar.is-mobile .config-search-box input {
+  align-self: stretch;
+}
+.config-toolbar.is-mobile .config-option-row {
+  min-height: 48px;
+  padding: 8px 14px;
+}
+.config-toolbar.is-mobile .config-option-name {
+  font-size: 13px;
+  line-height: 18px;
+}
+.config-toolbar.is-mobile .config-option-desc {
+  font-size: 11px;
+  line-height: 15px;
+}
+.config-toolbar.is-mobile .config-adv-row {
+  min-height: 48px;
+  padding: 10px 14px;
+  font-size: 13px;
+}
+.config-toolbar.is-mobile .config-adv-choice {
+  min-height: 48px;
+  padding: 9px 14px 9px 26px;
+  font-size: 12px;
+}
+.config-toolbar.is-mobile .config-adv-choice .config-option-desc {
+  white-space: normal;
+}
+
 /* ── 聊天面板顶部错误条 ────────────────────────────────────────
    一次性错误（发送失败 / 配置项设置失败 / 帧错误）在会话内没有天然收尾事件，
    必须给显式关闭出口，否则会一直占住消息区上方直到用户下一次发送。 */

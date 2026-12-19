@@ -47,6 +47,15 @@ Prefix each entry with the area it affects:
 
 ---
 
+## [Unreleased]
+
+### Changed
+
+- [frontend] ACP 聊天底部配置栏合并为「模型 / 思考等级 / 高级设置」单一底座（权限模式芯片保持独立靠左）：触发器显示当前模型与思考等级，点开根菜单三格下钻（Model / Thinking / Advanced），模型/思考点选即生效，高级项行内展开；移动端控件 44px、菜单改为配置栏上方全宽浮层、模型名/权限名沿用右缘渐隐轮播，桌面端合并底座与浮层右对齐触发器、极窄配置栏换行兜底；只读快照整体 opacity 0.5 (`frontend/src/components/Chat/ConfigToolbar.tsx`、`frontend/src/index.css`、`frontend/src/locales/{en,zh}/translation.json`) (2026-12-18 23:58)
+- [frontend] ACP 输入区改为 extras / 输入行 / 配置栏 / 发送按钮同 grid 布局，发送按钮自适应扩大：宽 ≥600px 时 72px 宽，同时视口高 ≥640px 且存在配置栏时纵向跨输入行 + 配置行两格（不新增行、不抬高输入区），空间不足依次回退 72×36 / 36×36 (`frontend/src/components/Chat/ChatInput.tsx`、`ChatView.tsx`、`frontend/src/index.css`) (2026-12-18 23:58)
+
+---
+
 ## [0.3.9] - 2026-12-15
 
 ### Added
