@@ -77,6 +77,13 @@ const FAKE_AGENT_LIFETIME: &str = "25";
 /// - `FAKE_MODE=title` / `title_null`：收到 prompt 后推一条 `session_info_update`
 ///   （前者带 `title`，后者 `title: null` 即协议规定的「清除」语义）再以
 ///   `end_turn` 收尾——覆盖 agent 侧标题快照的写入与清除；
+/// - `FAKE_MODE=load_async_replay`：`session/load` 响应前回放一条普通
+///   `agent_message_chunk` 与一条**未结束**的历史 `async_task_spawned` 帧（若
+///   未被丢弃会驻留 active 注册表并落 system 行）；之后收到 prompt 时再发一条
+///   实时 `async_task_*` 生命周期（开始+结束）——覆盖「重放期历史帧丢弃」与
+///   「load 完成后实时帧恢复生效」；
+/// - `FAKE_MODE=load_fail_async`：`session/load` 返回 JSON-RPC 错误，之后 prompt
+///   时发实时 `async_task_*` 生命周期——覆盖「load 失败/出错后重放屏蔽必须复位」；
 /// - 任意模式启动时若 `FAKE_DUP` / `FAKE_DUP_FILE` 同时存在，把 `$FAKE_DUP`
 ///   写入文件——钉「重复 env 键最后一条胜出」语义（计划 D4）。
 ///
@@ -132,7 +139,18 @@ while IFS= read -r line; do
       id=$(printf '%s' "$line" | sed -n 's/.*"id":"\([0-9a-f-][0-9a-f-]*\)".*/\1/p')
       load_cwd=$(printf '%s' "$line" | sed -n 's/.*"cwd":"\([^"]*\)".*/\1/p')
       log_event "load-cwd $load_cwd"
-      printf '{"jsonrpc":"2.0","id":"%s","result":{}}\n' "$id"
+      if [ "$FAKE_MODE" = "load_async_replay" ]; then
+        # 复刻 Claude 适配器 session/load 历史回放：普通 session/update 应照常转发，
+        # 历史 async_task_* 帧是旧进程事件回放，客户端不得再落库/广播/更新注册表。
+        # 刻意不发 terminal state——若未丢弃会留在 active 注册表阻塞 reaper。
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"replayed history"}}}}\n'
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake-session","update":{"sessionUpdate":"async_task_spawned","asyncTaskId":"hist-task","name":"old workflow","taskType":"workflow","description":"historical"}}}\n'
+      fi
+      if [ "$FAKE_MODE" = "load_fail_async" ]; then
+        printf '{"jsonrpc":"2.0","id":"%s","error":{"code":-32603,"message":"load failed"}}\n' "$id"
+      else
+        printf '{"jsonrpc":"2.0","id":"%s","result":{}}\n' "$id"
+      fi
       ;;
     *'"method":"session/delete"'*)
       # agent 侧记录删除（sessionCapabilities.delete）：把收到的 sessionId 记入
@@ -204,6 +222,13 @@ while IFS= read -r line; do
           ;;
         prompt_ok)
           printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hello-from-agent"}}}}\n'
+          printf '{"jsonrpc":"2.0","id":"%s","result":{"stopReason":"end_turn"}}\n' "$prompt_id"
+          ;;
+        load_async_replay|load_fail_async)
+          # load 完成/失败后的实时后台任务：开始+结束（若屏蔽计数未复位，这两帧
+          # 会被当作重放吞掉，测试据此发现泄漏）。
+          printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake-session","update":{"sessionUpdate":"async_task_spawned","asyncTaskId":"live-task","name":"live workflow","taskType":"workflow","description":"live"}}}\n'
+          printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake-session","update":{"sessionUpdate":"async_task_state_update","asyncTaskId":"live-task","state":"completed","summary":"live done"}}}\n'
           printf '{"jsonrpc":"2.0","id":"%s","result":{"stopReason":"end_turn"}}\n' "$prompt_id"
           ;;
         async_task)

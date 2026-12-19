@@ -415,8 +415,9 @@ export function ChatView() {
       // RAW 残留收敛（2026-08-18 方案 B 同源）：turn 在断连期间结束 ⇒ prompt_done
       // 无人接收 ⇒ 该行停在原始帧态（体积大两个数量级）。合并进来的完整行若
       // rawStored，带 dbId 回写——后端 id 路径只 UPDATE blocks 不 INSERT，不产
-      // 幽灵行。失败容错与 hook 内同路径一致（.catch 静默，下次 hydrate 仍收敛）。
-      postSyncPayload(
+      // 幽灵行。写回失败不阻塞补拉落定（postSyncPayload 已在上层日志记录失败，
+      // 下次 hydrate 仍会收敛）。
+      void postSyncPayload(
         sid,
         merged.flatMap((m) => {
           const entry = storedRawRowToSyncPayload(m)

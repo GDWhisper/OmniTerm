@@ -424,6 +424,8 @@
   "chat.search.truncated": "Only the most recent {{rows}} rows were searched — older messages were not",
   "chat.search.termsTruncated": "Too many keywords — only the first few were searched",
   "chat.replay.empty": "Restore returned no history; local messages kept",
+  "chat.replay.tooLarge": "Restore history exceeded the size limit; existing messages kept",
+  "chat.replay.syncFailed": "Failed to save restored history after retries; refresh to try again",
   "chat.jumpToBottom": "Back to bottom",
   "chat.lastPrompt": "Last prompt",
   "chat.lastPromptAttachment": "[attachment]",

@@ -1664,6 +1664,19 @@ Client MUST 在文件不存在时创建它。
 
 宿主侧落地见 `docs/architecture/backend.md`「agent 侧会话标题回填」与 `docs/dev/plans/2026-10-16-session-title-backfill.md`。
 
+### 17.5 `session/load` 重放：多实现实测（2026-12-19，勿把单一实现当约定）
+
+协议只规定 agent 可接受 `session/load` 并按实现选择回放历史，具体回放什么由实现决定：
+
+| 维度 | 实测 Claude 适配器（claude-agent-acp） | 宿主兜底 |
+|------|----------------------------------------|----------|
+| 内部合成用户条目 | 压缩续写摘要（`This session is being continued from a previous conversation that ran out of context…`）与 `[Request interrupted by user]` / `[Request interrupted by user for tool use]` 以 `user_message_chunk` 回放 | 前端重放分类时用 `isSyntheticReplayUserText` 丢弃已确认形态（live/RAW 解码不过滤），不落成 user 行 |
+| 用户图片附件 | 与文字共享同一 `messageId` 的独立 `user_message_chunk`（image content block） | 前端按 `messageId` 合并文字/图片（重复文本片段也追加，空 `messageId` 不合并）并异步生成缩略图，单消息图片守 64 张/32MiB；重放 user 落库与 assistant 共用缩略图优先 + 单张 512KiB / 单条 1MiB 预算（超限占位），同步按 2MiB 目标分批并受 4MiB 请求体上限约束；未知 content 不落 SYSTEM 气泡 |
+| 历史 `async_task_*` 通知 | load 期间原样重放历史后台任务生命周期 | 后端 load 在途计数期间丢弃重放帧（`AcpClient::load_replay_active`），否则重复落 system 行并污染 active 注册表 |
+| 回放缺失的附件块 | 部分路径/旧前端只重建文字，sync 回写会覆盖 DB user 附件 | 后端 `sync_messages_excluding::would_drop_user_attachments` 按图片/文件类型分别计数并区分真实附件与 `omitted` 占位（真实附件不得减少），保留原 blocks；批量同步以 `exclude_ids`/`consumed_ids` 保持一行只消费一次 |
+
+其它实现不保证具备上述形态（可能回放全量、部分或空历史，也可能不重放历史后台任务）；宿主只对已实测形态做识别，不得据 Claude 行为推断协议约定。细节见 `docs/architecture/frontend.md`「用户消息重放」与 `docs/architecture/backend.md`「Multi-implementation compatibility」。
+
 ## 18. Client 实现清单
 
 ### 18.1 Client → Agent 方法（Client 调用）

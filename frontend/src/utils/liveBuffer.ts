@@ -38,7 +38,7 @@ const utf8Len = (s: string): number => byteEncoder.encode(s).length
  * 都由 agent 输出决定（正文 chunk、工具 content 都无上界），逐个字段列白名单
  * 必然漏——漏一个就是一个新的无界维度。序列化还顺带覆盖了结构体字段本身。
  */
-const actionBytes = (action: SessionUpdateAction): number =>
+export const serializedActionBytes = (action: SessionUpdateAction): number =>
   utf8Len(JSON.stringify(action))
 
 /**
@@ -114,7 +114,7 @@ export class LiveBuffer {
       this.bytes += merged.addedBytes
     } else {
       this.actions.push(action)
-      this.bytes += actionBytes(action)
+      this.bytes += serializedActionBytes(action)
     }
     return this.overBudget()
   }

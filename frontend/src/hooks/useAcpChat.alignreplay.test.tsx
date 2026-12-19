@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { useAcpChat } from './useAcpChat'
+import { decodeStoredBlocks, useAcpChat } from './useAcpChat'
 import { AttentionContext } from '../hooks/useAttention'
 import type { AttentionContextValue } from '../components/Attention/AttentionProvider'
 import { useChatStore, type ChatMessage } from '../stores/chatStore'
@@ -10,6 +10,7 @@ import {
   getChatScrollMemory,
   setChatScrollMemory,
 } from '../utils/chatScrollMemory'
+import { REPLAY_BUFFER_MAX_ACTIONS } from '../utils/replayBuffer'
 
 // 手动恢复重放按 id 收敛（docs/dev/plans/2026-09-19-acp-failure-visibility.md D4 / P1）：
 // 手动 restore 时 suppressReplay 恒为 false → replay_end 必走 commitReplay（store 从
@@ -241,6 +242,182 @@ describe('manual restore — replay sync aligns to existing rows (no duplicate I
     const body = lastSyncBody()
     expect(body.messages.map((m: { text: string }) => m.text)).toEqual(['first reply ever'])
     expect(body.messages[0]).not.toHaveProperty('id')
+  })
+
+  it('replay overflow keeps existing messages, skips sync, and emits tooLarge notice', () => {
+    // P1 有界累积：重放缓冲超过条数上限后清空暂存并置 overflow，replay_end
+    // 不写回、保留 hydrate 现有消息，只补一条本地 system 告知（不落库）。
+    const ws = mount()
+    act(() => {
+      ws.onopen?.()
+    })
+    settleHydrate([
+      mkMsg({ role: 'user', text: 'existing', dbId: 'row-u1', id: 'row-u1' }),
+    ])
+
+    restore(ws)
+    send(ws, { type: 'replay_start' })
+    const frame = JSON.stringify(replayChunkFrame('x'))
+    act(() => {
+      for (let i = 0; i <= REPLAY_BUFFER_MAX_ACTIONS; i++) {
+        ws.onmessage?.({ data: frame })
+      }
+    })
+    send(ws, { type: 'replay_end' })
+
+    expect(syncCallCount()).toBe(0)
+    const messages = useChatStore.getState().states['s1'].messages
+    expect(messages).toHaveLength(2)
+    expect(messages[0].text).toBe('existing')
+    expect(messages[1].role).toBe('system')
+    expect(messages[1].blocks[0]).toMatchObject({
+      type: 'system',
+      label: 'chat.replay.tooLarge',
+    })
+  })
+
+  it('retries failed replay sync (non-2xx) and surfaces a local failure notice', async () => {
+    fetchMock.mockResolvedValue({ ok: false, status: 413 })
+    const ws = mount()
+    act(() => {
+      ws.onopen?.()
+    })
+    settleHydrate([])
+
+    restore(ws)
+    send(ws, { type: 'replay_start' })
+    send(ws, replayChunkFrame('replayed reply'))
+    send(ws, { type: 'replay_end' })
+    expect(syncCallCount()).toBe(1)
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1_000))
+    })
+    expect(syncCallCount()).toBeGreaterThanOrEqual(4)
+    const callsAfterRetries = syncCallCount()
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600))
+    })
+    expect(syncCallCount()).toBe(callsAfterRetries)
+    const failureNotices = useChatStore
+      .getState()
+      .states['s1'].messages.filter(
+        (m) => m.role === 'system' && m.text === '[chat.replay.syncFailed]',
+      )
+    expect(failureNotices).toHaveLength(1)
+  })
+
+  it('drops adapter-synthetic user replay chunks instead of inserting them as user rows', () => {
+    // Claude 适配器 session/load 会把压缩续写摘要与中断标记当 user_message_chunk
+    // 回放（正式库 50f5f430 实测）；它们不是用户消息，必须在分类层丢弃，且其它
+    // 不认识的 UserMessageChunk content 也不能变成 SYSTEM 气泡。
+    const ws = mount()
+    act(() => {
+      ws.onopen?.()
+    })
+    settleHydrate([
+      mkMsg({ role: 'user', text: 'real question', dbId: 'row-u1', id: 'row-u1' }),
+      mkMsg({ role: 'assistant', text: 'answer', dbId: 'row-a1', id: 'row-a1' }),
+    ])
+
+    restore(ws)
+    send(ws, { type: 'replay_start' })
+    send(
+      ws,
+      userReplayFrame(
+        'This session is being continued from a previous conversation that ran out of context. Summary: ...',
+      ),
+    )
+    send(ws, userReplayFrame('[Request interrupted by user]'))
+    send(ws, userReplayFrame('[Request interrupted by user for tool use]'))
+    send(ws, {
+      type: 'session_update',
+      data: {
+        update: {
+          UserMessageChunk: {
+            content: { type: 'resource_link', uri: 'file:///tmp/a' },
+            messageId: 'u-x',
+          },
+        },
+      },
+    })
+    send(ws, userReplayFrame('real question'))
+    send(ws, replayChunkFrame('answer'))
+    send(ws, { type: 'replay_end' })
+
+    const msgs = useChatStore.getState().states['s1'].messages
+    expect(msgs.map((m) => m.text)).toEqual(['real question', 'answer'])
+    expect(msgs.some((m) => m.role === 'system')).toBe(false)
+    const body = lastSyncBody()
+    expect(body.messages.map((m: { id?: string }) => m.id)).toEqual(['row-u1', 'row-a1'])
+  })
+
+  it('keeps synthetic-looking user text outside replay (RAW history decode is not filtered)', () => {
+    const wrapper = JSON.stringify({
+      v: 1,
+      frames: [
+        {
+          sessionUpdate: 'user_message_chunk',
+          messageId: 'u1',
+          content: { type: 'text', text: '[Request interrupted by user]' },
+        },
+      ],
+    })
+    expect(decodeStoredBlocks(wrapper)).toEqual([
+      { type: 'text', text: '[Request interrupted by user]' },
+    ])
+  })
+
+  it('merges replayed user text/image chunks by messageId and keeps the attachment on the aligned row', () => {
+    // 与上个用例同源的另一半：同一个 messageId 的文字与图片分片必须合成一条用户
+    // 消息，且对齐回写时把图片带回既有 user 行（而不是把图片丢成 SYSTEM 或只写文字）。
+    const ws = mount()
+    act(() => {
+      ws.onopen?.()
+    })
+    settleHydrate([
+      mkMsg({ role: 'user', text: 'what is this', dbId: 'row-u1', id: 'row-u1' }),
+      mkMsg({ role: 'assistant', text: 'a cat', dbId: 'row-a1', id: 'row-a1' }),
+    ])
+
+    restore(ws)
+    send(ws, { type: 'replay_start' })
+    send(ws, {
+      type: 'session_update',
+      data: {
+        update: {
+          UserMessageChunk: {
+            content: { Text: { text: 'what is this' } },
+            messageId: 'u1',
+          },
+        },
+      },
+    })
+    send(ws, {
+      type: 'session_update',
+      data: {
+        update: {
+          UserMessageChunk: {
+            content: { type: 'image', mimeType: 'image/jpeg', data: 'USERIMG' },
+            messageId: 'u1',
+          },
+        },
+      },
+    })
+    send(ws, replayChunkFrame('a cat'))
+    send(ws, { type: 'replay_end' })
+
+    const msgs = useChatStore.getState().states['s1'].messages
+    expect(msgs).toHaveLength(2)
+    expect(msgs[0]).toMatchObject({ role: 'user', text: 'what is this' })
+    expect(msgs[0].blocks).toEqual([
+      { type: 'text', text: 'what is this' },
+      expect.objectContaining({ type: 'image', mimeType: 'image/jpeg', data: 'USERIMG' }),
+    ])
+    const body = lastSyncBody()
+    expect(body.messages.map((m: { id?: string }) => m.id)).toEqual(['row-u1', 'row-a1'])
+    const userBlocks = JSON.parse(body.messages[0].blocks) as Array<Record<string, unknown>>
+    expect(userBlocks[1]).toEqual({ type: 'image', mimeType: 'image/jpeg', data: 'USERIMG' })
   })
 
   it('a drifted turn degrades to INSERT without taking the neighbouring rows down', () => {

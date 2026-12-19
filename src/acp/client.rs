@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -310,6 +310,28 @@ fn claim_notice_for_generation(noticed: &Mutex<Option<u64>>, generation: u64) ->
     true
 }
 
+/// `load_session` 请求在途守卫：无论正常返回、出错还是 future 被取消都递减
+/// `load_replay_active`，避免计数泄漏后把真实后台任务事件也吞掉。
+struct LoadReplayGuard<'a>(&'a AtomicUsize);
+
+impl<'a> LoadReplayGuard<'a> {
+    fn acquire(counter: &'a AtomicUsize) -> Self {
+        counter.fetch_add(1, Ordering::AcqRel);
+        Self(counter)
+    }
+}
+
+impl Drop for LoadReplayGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// 当前是否有 `session/load` 请求在途（并发 load 也按引用计数判定）。
+fn load_replay_in_progress(counter: &AtomicUsize) -> bool {
+    counter.load(Ordering::Acquire) > 0
+}
+
 pub struct AcpClient {
     connection: ConnectionTo<AcpAgentRole>,
     session_id: SessionId,
@@ -423,6 +445,13 @@ pub struct AcpClient {
     /// 返回 "exited with signal 9" 类 Err）是**预期行为**，据此与真崩溃区分，
     /// 不向前端误广播 `prompt_error`。
     alive: Arc<AtomicBool>,
+    /// 在途 `session/load` 请求计数（>0 表示处于重放窗口）：agent 重放的历史
+    /// `async_task_*` 帧属于旧进程的事件回放，不是新事件，必须跳过注册表更新与
+    /// 落库/广播（否则每次恢复都会写出一批重复的 system 行并广播）。用引用计数
+    /// 而非单个 bool 以兼容并发 load（先完成的请求不会提前清掉另一条在途请求的
+    /// 屏蔽）。SDK 的入站消息串行派发：响应到达前重放通知都已处理完，故请求
+    /// await 返回后递减即无竞态窗口。
+    load_replay_active: Arc<AtomicUsize>,
 }
 
 /// 看护 agent 连接任务：若其因 agent 进程崩溃/异常退出而返回 `Err`，
@@ -560,6 +589,7 @@ struct NotificationContext<'a> {
     async_tasks: &'a Arc<Mutex<AsyncTaskRegistry>>,
     system_notice_tx: &'a broadcast::Sender<SystemNotice>,
     tx: &'a broadcast::Sender<SeqNotification>,
+    load_replay_active: &'a Arc<AtomicUsize>,
 }
 
 /// 原始 `session/update` 的分流入口。
@@ -585,6 +615,13 @@ async fn on_raw_agent_notification(
         .is_some_and(|kind| kind.starts_with("async_task_"));
 
     if is_async_task {
+        if load_replay_in_progress(context.load_replay_active) {
+            tracing::debug!(
+                session_id = %session_id,
+                "ignoring replayed async task update during session/load"
+            );
+            return Ok(());
+        }
         match serde_json::from_value::<AsyncTaskUpdate>(update) {
             Ok(update) => {
                 let event = match context.async_tasks.lock() {
@@ -945,6 +982,7 @@ impl AcpClient {
         // （D2 killpg 让 crate 的 finish_child_exit 返回 signal 9 Err，见
         // spawn_crash_watcher）。
         let alive = Arc::new(AtomicBool::new(true));
+        let load_replay_active = Arc::new(AtomicUsize::new(0));
 
         let builder = agent_client_protocol::Client
             .builder()
@@ -958,6 +996,7 @@ impl AcpClient {
                     let config_prefs_slot = config_prefs_slot.clone();
                     let async_tasks = async_tasks.clone();
                     let system_notice_tx = system_notice_tx.clone();
+                    let load_replay_active = load_replay_active.clone();
                     async move |notification: RawSessionNotification, _cx| {
                         on_raw_agent_notification(
                             NotificationContext {
@@ -968,6 +1007,7 @@ impl AcpClient {
                                 async_tasks: &async_tasks,
                                 system_notice_tx: &system_notice_tx,
                                 tx: &tx,
+                                load_replay_active: &load_replay_active,
                             },
                             notification,
                         )
@@ -1245,6 +1285,7 @@ impl AcpClient {
             config_prefs: config_prefs_slot,
             perm_timeout: perm_timeout_slot,
             alive,
+            load_replay_active,
             agent_pid: Mutex::new(agent_pid),
         })
     }
@@ -2264,11 +2305,15 @@ impl AcpClient {
         // 与创建侧（spawn_with_session）同形态：去尾部分隔符后再下发，见
         // [normalize_agent_cwd]。恢复必失败场景的直接修复点。
         let cwd = normalize_agent_cwd(&cwd);
-        let resp = self
-            .connection
-            .send_request(LoadSessionRequest::new(SessionId::new(acp_session_id), cwd))
-            .block_task()
-            .await?;
+        // 重放窗口只包住本次请求：agent 在 load 期间回放的历史 async_task_* 帧
+        // 由通知闭包按 load_replay_active 丢弃（见字段文档）；请求落定即复位。
+        let resp = {
+            let _replay_guard = LoadReplayGuard::acquire(&self.load_replay_active);
+            self.connection
+                .send_request(LoadSessionRequest::new(SessionId::new(acp_session_id), cwd))
+                .block_task()
+                .await?
+        };
 
         // 优先用 load 响应里的 config；opencode 等 agent 不在 session/load 响应里
         // 返回 config_options，回退到创建会话时缓存的 initial_config_options（与
@@ -2667,6 +2712,22 @@ mod tests {
     }
 
     // ── 崩溃看护：row_id 随 CrashEvent 下发 ─────────────────────────────
+
+    #[test]
+    fn load_replay_guard_refcounts_overlapping_requests() {
+        let counter = AtomicUsize::new(0);
+        assert!(!load_replay_in_progress(&counter));
+        let first = LoadReplayGuard::acquire(&counter);
+        assert!(load_replay_in_progress(&counter));
+        {
+            let _second = LoadReplayGuard::acquire(&counter);
+            assert!(load_replay_in_progress(&counter));
+        }
+        // 第二个请求先结束：第一个仍在途，不得提前解除屏蔽。
+        assert!(load_replay_in_progress(&counter));
+        drop(first);
+        assert!(!load_replay_in_progress(&counter));
+    }
 
     #[tokio::test]
     async fn crash_watcher_reports_finalized_turn_row_id() {

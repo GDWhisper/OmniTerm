@@ -209,7 +209,15 @@ export type SessionUpdateAction =
   | { kind: 'setUsage'; usage: Record<string, unknown> }
   | { kind: 'setCommands'; commands: SlashCommand[] }
   | { kind: 'setConfigOptions'; options: ConfigOption[] }
-  | { kind: 'addUserMessage'; text: string; messageId?: string }
+  /** ACP `UserMessageChunk`（session/load 重放）：文字与图片分片共享同一
+   *  `messageId`，store 按 `messageId` 合并成一条用户消息。 */
+  | {
+      kind: 'addUserMessage'
+      text: string
+      messageId?: string
+      /** `UserMessageChunk` 的 image content block（重放的用户图片附件）。 */
+      image?: { mimeType: string; data: string; imageId?: string; thumb?: ImageThumb }
+    }
   /** mid-turn SYSTEM 告知：内联进尾部 assistant 消息（随过程容器折叠）。 */
   | { kind: 'appendSystemBlock'; label: string; detail?: SystemBlockDetail; noticeId?: string }
   /** 独立 SYSTEM 消息（turn 失败 / 无活跃 turn 的兜底告知）。 */
@@ -912,6 +920,85 @@ const scanTodoBoard = (
  * 一律不得置 `streaming=true`；可并入的尾部消息按 canAttachToTail 判定
  * （DB 权威行除外，见该函数说明）。
  */
+type ImageBudgetStats = {
+  count: number
+  bytes: number
+  limitIdx: number
+}
+
+type ImageAppendInput = {
+  mimeType: string
+  data: string
+  imageId?: string
+  thumb?: ImageThumb
+  /** 调用方已判定该图必须省略（如后端快照的 omittedImages 汇总块）。 */
+  forceOmit?: boolean
+}
+
+/** 扫描消息内图片块，得到单条消息张数/总字节预算与 limit 占位块下标。 */
+function scanImageBudget(blocks: readonly ContentBlock[]): ImageBudgetStats {
+  let count = 0
+  let bytes = 0
+  let limitIdx = -1
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i]
+    if (b.type !== 'image') continue
+    count += 1
+    bytes += b.data.length
+    if (b.omitted && b.omittedReason === 'limit') limitIdx = i
+  }
+  return { count, bytes, limitIdx }
+}
+
+/**
+ * 在单条消息的图片预算内追加一张图片（assistant live/replay 与 user replay 共用
+ * 的唯一实现，§P1/P4）。超限时合并进**一个**带 `omittedCount` 的 limit 占位块，
+ * 而不是每帧追加——否则无界增长只是从 base64 换成块数量；占位块随最新一次超限
+ * 移到尾部，保持「丢失发生位置」的时间序。
+ */
+function appendImageWithinBudget(
+  blocks: readonly ContentBlock[],
+  image: ImageAppendInput,
+  stats: ImageBudgetStats = scanImageBudget(blocks),
+): { blocks: ContentBlock[]; stats: ImageBudgetStats } {
+  const overLimit =
+    image.forceOmit === true ||
+    stats.count >= MAX_AGENT_IMAGES_PER_MESSAGE ||
+    stats.bytes + image.data.length > MAX_AGENT_IMAGE_BYTES_PER_MESSAGE
+  const next = blocks.slice()
+  if (!overLimit) {
+    next.push({
+      type: 'image',
+      mimeType: image.mimeType,
+      data: image.data,
+      ...(image.imageId ? { imageId: image.imageId } : null),
+      ...(image.thumb ? { thumb: image.thumb } : null),
+    })
+    return {
+      blocks: next,
+      stats: { count: stats.count + 1, bytes: stats.bytes + image.data.length, limitIdx: stats.limitIdx },
+    }
+  }
+  if (stats.limitIdx >= 0) {
+    const prev = next[stats.limitIdx] as ImageBlock
+    next.splice(stats.limitIdx, 1)
+    next.push({ ...prev, omittedCount: (prev.omittedCount ?? 1) + 1 })
+    return { blocks: next, stats: { ...stats, limitIdx: next.length - 1 } }
+  }
+  next.push({
+    type: 'image',
+    mimeType: image.mimeType,
+    data: '',
+    omitted: true,
+    omittedReason: 'limit',
+    omittedCount: 1,
+  })
+  return {
+    blocks: next,
+    stats: { count: stats.count + 1, bytes: stats.bytes, limitIdx: next.length - 1 },
+  }
+}
+
 const applyActionsToMessages = (
   messages: ChatMessage[],
   actions: SessionUpdateAction[],
@@ -923,12 +1010,11 @@ const applyActionsToMessages = (
   // 每次 over-limit 都全量扫描 blocks 查找占位块是 O(块数) 的 CPU 放大（极端
   // 数千次交错可感知）；其它分支只追加/原地更新尾部块，不改变既有图片块下标，
   // 故缓存仅在尾消息 id 变化时重建、图片分支内增量维护。
-  let tailImageStats: {
-    msgId: string
-    count: number
-    bytes: number
-    limitIdx: number
-  } | null = null
+  let tailImageStats: { msgId: string; stats: ImageBudgetStats } | null = null
+  // 同一次批处理内按 messageId 合并重放用户消息的文字/图片分片（Claude 适配器
+  // 每个 content block 发一帧 `user_message_chunk`，共享同一 messageId）。
+  // 只在本次调用内有效：重放提交是整批一次 buildReplayMessages。
+  const userMsgIndexByMessageId = new Map<string, number>()
   for (const action of actions) {
     if (action.kind === 'appendText') {
       next = appendProseToMessages(next, 'text', action.text, settled)
@@ -938,107 +1024,43 @@ const applyActionsToMessages = (
       const last = next[next.length - 1]
       const attachable = canAttachToTail(last, settled)
       if (attachable && (!tailImageStats || tailImageStats.msgId !== last.id)) {
-        let count = 0
-        let bytes = 0
-        let limitIdx = -1
-        for (let i = 0; i < last.blocks.length; i++) {
-          const b = last.blocks[i]
-          if (b.type !== 'image') continue
-          count += 1
-          bytes += b.data.length
-          if (b.omitted && b.omittedReason === 'limit') limitIdx = i
-        }
-        tailImageStats = { msgId: last.id, count, bytes, limitIdx }
+        tailImageStats = { msgId: last.id, stats: scanImageBudget(last.blocks) }
       }
-      const stats = attachable ? tailImageStats : null
-      const imageCount = stats?.count ?? 0
-      const imageBytes = stats?.bytes ?? 0
-      // 单条消息的张数/总量上限：超限只落占位块（显式告知，不静默丢内容）。
-      const overLimit =
-        action.omittedReason === 'limit' ||
-        imageCount >= MAX_AGENT_IMAGES_PER_MESSAGE ||
-        imageBytes + action.data.length > MAX_AGENT_IMAGE_BYTES_PER_MESSAGE
-      if (!overLimit) {
-        const block: ImageBlock = {
-          type: 'image',
-          mimeType: action.mimeType,
-          data: action.data,
-          ...(action.imageId ? { imageId: action.imageId } : null),
-          ...(action.thumb ? { thumb: action.thumb } : null),
-        }
-        if (attachable) {
-          next[next.length - 1] = { ...last, blocks: [...last.blocks, block] }
-          if (stats) {
-            stats.count += 1
-            stats.bytes += action.data.length
-          }
-        } else {
-          const id = genId()
-          next.push({
-            id,
-            role: 'assistant',
-            text: '',
-            blocks: [block],
-            createdAt: Date.now(),
-            streaming: !settled,
-          })
-          tailImageStats = {
-            msgId: id,
-            count: 1,
-            bytes: action.data.length,
-            limitIdx: -1,
-          }
-        }
+      const image: ImageAppendInput = {
+        mimeType: action.mimeType,
+        data: action.data,
+        imageId: action.imageId,
+        thumb: action.thumb,
+        forceOmit: action.omittedReason === 'limit',
+      }
+      if (attachable && tailImageStats) {
+        const { blocks, stats } = appendImageWithinBudget(
+          last.blocks,
+          image,
+          tailImageStats.stats,
+        )
+        next[next.length - 1] = { ...last, blocks }
+        tailImageStats = { msgId: last.id, stats }
       } else {
-        // 超限：合并到消息内**已有**的 limit 占位块，而不是每帧追加一个。图片帧
-        // 数由 agent 决定，逐帧占位只是把无界增长从 base64 换成块数量（P1）。
-        // 占位块随最新一次超限图片移到尾部（保持「丢失发生位置」的时间序）——
-        // 交错文本/工具后旧占位块若留在首次超限处，读起来像是在那之前就被丢弃。
-        const limitIdx = attachable && stats ? stats.limitIdx : -1
-        if (attachable && stats && limitIdx >= 0) {
-          const prev = last.blocks[limitIdx] as ImageBlock
-          const blocks = last.blocks.slice()
-          blocks.splice(limitIdx, 1)
-          blocks.push({ ...prev, omittedCount: (prev.omittedCount ?? 1) + 1 })
-          next[next.length - 1] = { ...last, blocks }
-          stats.limitIdx = blocks.length - 1
-        } else {
-          const block: ImageBlock = {
-            type: 'image',
-            mimeType: action.mimeType,
-            data: '',
-            omitted: true,
-            omittedReason: 'limit',
-            omittedCount: 1,
-          }
-          if (attachable) {
-            const blocks = [...last.blocks, block]
-            next[next.length - 1] = { ...last, blocks }
-            if (stats) {
-              stats.count += 1
-              stats.limitIdx = blocks.length - 1
-            }
-          } else {
-            const id = genId()
-            next.push({
-              id,
-              role: 'assistant',
-              text: '',
-              blocks: [block],
-              createdAt: Date.now(),
-              streaming: !settled,
-            })
-            tailImageStats = { msgId: id, count: 1, bytes: 0, limitIdx: 0 }
-          }
-        }
+        const { blocks, stats } = appendImageWithinBudget([], image)
+        const id = genId()
+        next.push({
+          id,
+          role: 'assistant',
+          text: '',
+          blocks,
+          createdAt: Date.now(),
+          streaming: !settled,
+        })
+        tailImageStats = { msgId: id, stats }
       }
     } else if (action.kind === 'attachImageThumb') {
       // 从尾部向前找：图片通常在当前 turn 的 assistant 行里，但缩略图异步完成时
       // 可能已经过了一次工具卡（同一行仍是尾行）；跨行也接受，找不到就静默
       // no-op（消息可能已随会话切换被清掉）。
+      // 不限定 role：替用户消息重放回的图片附件回填缩略图时 owner 是 user。
       for (let i = next.length - 1; i >= 0; i--) {
         const m = next[i]
-        if (m.role !== 'assistant') continue
         const idx = m.blocks.findIndex(
           (b) => b.type === 'image' && b.imageId === action.imageId,
         )
@@ -1126,18 +1148,46 @@ const applyActionsToMessages = (
         next[next.length - 1] = { ...last, blocks }
       }
     } else if (action.kind === 'addUserMessage') {
-      // 按 messageId 去重（重复 restore 不会重复添加）
-      if (action.messageId) {
-        const dup = next.find((m) => m.role === 'user' && m.text === action.text)
-        if (dup) continue
+      const messageId = action.messageId ? action.messageId : undefined
+      const existingIdx =
+        messageId !== undefined ? userMsgIndexByMessageId.get(messageId) : undefined
+      if (existingIdx !== undefined) {
+        // 同一 messageId 的后续分片：并入既有用户消息（文字追加、图片追加块），
+        // 不再按 text 相等去重（否则纯图片分片 text='' 会被误判丢弃/重复）。
+        const existing = next[existingIdx]
+        let text = existing.text
+        let blocks = existing.blocks
+        if (action.text !== '') {
+          // 文本分片是无分隔的 streaming 片段，无条件拼接（内容恰好相同的两片也是
+          // 两次输出，不能因相等跳过，否则正文丢字且 sync 文本失配）。
+          text += action.text
+          blocks = blocks.slice()
+          const textIdx = blocks.findIndex((b) => b.type === 'text')
+          if (textIdx >= 0) {
+            blocks[textIdx] = { type: 'text', text }
+          } else {
+            blocks = [{ type: 'text', text }, ...blocks]
+          }
+        }
+        if (action.image) blocks = appendImageWithinBudget(blocks, action.image).blocks
+        next[existingIdx] = { ...existing, text, blocks }
+        continue
       }
+      let blocks: ContentBlock[] = []
+      if (action.text !== '' || !action.image) {
+        blocks.push({ type: 'text', text: action.text })
+      }
+      if (action.image) blocks = appendImageWithinBudget(blocks, action.image).blocks
       next.push({
         id: genId(),
         role: 'user',
         text: action.text,
-        blocks: [{ type: 'text', text: action.text }],
+        blocks,
         createdAt: Date.now(),
       })
+      if (messageId !== undefined) {
+        userMsgIndexByMessageId.set(messageId, next.length - 1)
+      }
     } else if (action.kind === 'appendSystemBlock') {
       const last = next[next.length - 1]
       const block = {
@@ -1984,16 +2034,24 @@ export const MAX_PERSISTED_IMAGE_BYTES_PER_MESSAGE = 1024 * 1024
  */
 export const MAX_ASSISTANT_IMAGE_FALLBACK_BYTES = 64 * 1024
 
+export interface PersistBlocksOptions {
+  /** `session/load` 重放写回：user 图片也按 assistant 的落库预算压缩/占位。
+   *  重放图片由外部 agent 决定体积；隔一段时间仍无缩略图的大图若落原图，会把
+   *  `/messages/sync` 请求体顶爆，整段历史都写不回去。实时用户消息保持既有
+   *  「缩略图缺失回退原图」契约（用户自己选的附件，前端当场生成缩略图）。 */
+  replay?: boolean
+}
+
 /**
  * 落库形态的 blocks：图片只保留缩略图（或超限占位），并丢弃仅 live 使用的定位 id。
  *
- * 预算只作用于 **assistant**（agent 输出，体积由对端决定）：user 图片是用户自己选的，
- * 且历史契约是「缩略图生成失败时回退存原图」（`ImageAttachment.thumb` 缺省语义），
- * 这里不改写该契约，避免既有原图行在重放回写时被占位符不可逆替换。
+ * 预算作用于 **assistant** 与**重放写回的 user 图片**（体积由对端决定）；实时 user
+ * 保留既有契约「缩略图生成失败时回退存原图」，避免改变用户本地附件的落库形态。
  */
 function toPersistedBlocks(
   blocks: readonly ContentBlock[],
   role: ChatMessage['role'],
+  options: PersistBlocksOptions = {},
 ): ContentBlock[] {
   let imageBudget = MAX_PERSISTED_IMAGE_BYTES_PER_MESSAGE
   return blocks.map((b) => {
@@ -2010,14 +2068,14 @@ function toPersistedBlocks(
         ...(b.omittedCount ? { omittedCount: b.omittedCount } : null),
       }
     }
-    if (role === 'user') {
+    if (role === 'user' && !options.replay) {
       return b.thumb
         ? { type: 'image', mimeType: b.thumb.mimeType, data: b.thumb.data }
         : { type: 'image', mimeType: b.mimeType, data: b.data }
     }
-    // assistant：优先缩略图；无缩略图时只保留 ≤64KB 的原图兜底（RAW 帧窗口上限），
-    // 更大的原图宁可先写占位也不进库——缩略图生成完成后会触发该行重同步，把占位
-    // 换成缩略图（见 useAcpChat 的迟到回填补偿）。
+    // assistant（以及 replay 写回的 user）：优先缩略图；无缩略图时只保留 ≤64KB 的
+    // 原图兜底（RAW 帧窗口上限），更大的原图宁可先写占位也不进库——缩略图生成完成后
+    // 会触发该行重同步，把占位换成缩略图（见 useAcpChat 的迟到回填补偿）。
     const source = b.thumb ?? { data: b.data, mimeType: b.mimeType }
     if (
       source.data.length === 0 ||
@@ -2036,6 +2094,7 @@ function toPersistedBlocks(
 
 export function messagesToSyncPayload(
   messages: readonly ChatMessage[],
+  options: PersistBlocksOptions = {},
 ): SyncMessagePayload[] {
   const payload: SyncMessagePayload[] = []
   for (const m of messages) {
@@ -2046,7 +2105,7 @@ export function messagesToSyncPayload(
       entry.id = m.dbId
     }
     if (m.blocks.length) {
-      entry.blocks = JSON.stringify(toPersistedBlocks(m.blocks, m.role))
+      entry.blocks = JSON.stringify(toPersistedBlocks(m.blocks, m.role, options))
     }
     payload.push(entry)
   }
@@ -2195,7 +2254,7 @@ export function alignReplaySyncPayload(
     // 谎报 id 只会静默命中零行。
     if (matched && matched.dbId) entry.id = matched.dbId
     if (m.blocks.length) {
-      entry.blocks = JSON.stringify(toPersistedBlocks(m.blocks, m.role))
+      entry.blocks = JSON.stringify(toPersistedBlocks(m.blocks, m.role, { replay: true }))
     }
     payload.push(entry)
   }

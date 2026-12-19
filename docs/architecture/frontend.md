@@ -466,6 +466,49 @@ and render rich cards instead of the current text-only fallback.
   时被清空，>64KB 图片若在 5s 缩略图窗口内切走，DB 保持立即写回时的占位块（旧会话
   store 仍回填缩略图，属 best-effort）。
 
+**用户消息重放：合成文本过滤与按 messageId 合并（2026-12-19）**：Claude 适配器
+`session/load` 会按 content block 逐帧回放 `user_message_chunk`，与实时 prompt 形态
+不同：
+
+- **过滤重放合成文本**：transcript 里的内部标记——以 `This session is being
+  continued from a previous conversation that ran out of context` 开头的压缩续写
+  摘要，以及全文恰好等于 `[Request interrupted by user]` /
+  `[Request interrupted by user for tool use]` 的中断标记——不是用户消息，分类器
+  `isSyntheticReplayUserText` 判 drop，否则会落库成多余 user 行（正式库
+  `1e0b6777` / `50f5f430` 实测）。只认已确认的 Claude 形态（§8 多实现兼容：其它
+  实现的注入文案不猜，未知文本仍原样保留）。**过滤仅在 session/load 重放分类时
+  启用**（`classifySessionUpdate(..., replaying)`）：live 帧与 RAW 历史解码不套用
+  该启发式，正常用户消息恰好以该前缀开头也不会被误删。
+- **图片分片与合并**：用户图片附件以独立 `user_message_chunk`（image content
+  block、同 `messageId`）回放。分类器转成带 `image` 的 `addUserMessage`；replay
+  staging 分配 `imageId` 并走与 agent 图片相同的异步缩略图队列；`chatStore` 在同批
+  actions 内按 `messageId` 合并文字与图片分片（文字片段无条件拼接——相同的重复片段
+  也是两次输出；图片追加且复用单消息 64 张 / 32MiB 预算，超限合并进一个带
+  `omittedCount` 的 `omittedReason:'limit'` 占位块；纯图片消息不产生空 text 块），
+  `attachImageThumb` 不再限定 assistant 角色。空字符串 `messageId` 归一为无 id（不参与合并，
+  防止无关消息互并）。图片预算逻辑抽共享 `scanImageBudget` / `appendImageWithinBudget`
+  （live assistant 与重放 user 同源）。此前图片分片落到末尾 `pushSystem` 生成
+  `[UserMessageChunk]` 假 SYSTEM 气泡。replay staging 本身有界（`ReplayBuffer`：20,000
+  条 / 64MiB，见 `utils/replayBuffer.ts`），超限清空并置 overflowed，`replay_end` 保留
+  现有消息并提示 `chat.replay.tooLarge`（不提交半截历史），状态同步帧仍即时生效。
+- **重放用户图片落库预算**：`toPersistedBlocks(..., { replay: true })` 对重放 user 与
+  assistant 共用同一落库预算（优先缩略图；无缩略图仅 ≤64KiB 原图兜底；单张 512KiB /
+  单条 1MiB 上限，超限写 `omittedReason:'size'` 占位块）；live user 仍保留原有原图兜底
+  契约。`messagesToSyncPayload` 透传 `PersistBlocksOptions`。同步载荷按
+  `SYNC_BATCH_TARGET_BYTES`（2MiB）串行分批发送，每批带累计 `exclude_ids` 并校验服务端
+  返回的 `consumed_ids`（中间批响应体解析失败或缺少数组即显式失败，不继续发后续批）；
+  累计排除集合有 `MAX_SYNC_EXCLUDE_IDS`（20,000，与重放 staging 动作上限一致）显式
+  上限，超出即中止并返回失败。单批请求体超过 `MAX_SYNC_REQUEST_BYTES`（4MiB，与后端
+  `DefaultBodyLimit` 一致）直接失败不发送。`postSyncPayload` 返回布尔，非 2xx/网络错误
+  不吞：`replaySync` 失败后重试最多 3 次，仍失败推送本地 system 通知
+  `chat.replay.syncFailed`，成功则清零重试计数；hydrate 收敛与 `ChatView` 补拉同样
+  不再静默 `.catch`。
+- **其它未知 content**：`user_message_chunk` 的 resource_link 等未知 content 也是
+  重放内容而非系统事件，分类器 drop，不制造 SYSTEM 气泡。
+- **兜底**：后端 `sync_messages` 对 user 行另有 `would_drop_user_attachments` 守卫
+  （按图片/文件类型分别比较，见 backend.md）——旧前端或其它实现只回写文字时也不会
+  抹掉已落库的图片/文件块。
+
 ### Backend-authoritative persistence & reconnect
 
 消息真相源在后端（见 backend.md turn accumulator）：`text` 与消息存在性由累积器权威落库，前端只 hydrate + 无缝续接。**唯一的例外是 `blocks`**——后端落原始帧，只有前端能 cook 成折叠后的结构化 blocks（体积差两个数量级），所以 turn 结束时前端把 cooked blocks 回写到那一行。
@@ -493,6 +536,8 @@ and render rich cards instead of the current text-only fallback.
   | `prompt_done` / `prompt_error`（每 turn；错误帧带 `row_id`） | `turnToSyncPayloadByIds` 只发**本 turn 一条**（终态前先取 `turnSyncMessageIds` 快照；共用 `syncCompletedTurnOnTerminal`） | `frame.row_id`（后端行 id） | 全量重写会随会话增长变成 O(m²) 写放大。本 turn 消息原先靠 `streaming` 标记界定，但图片缩略图是异步的：现先取消息 id 快照并立即结束消息态（`markDone`/`markError`），随后**立即**用该快照重建载荷写回（`syncCompletedTurn`，不等待缩略图——延迟窗口会被聚焦补拉的消息 id 替换击穿）。错误路径回写让 live 图片缩略图/占位不因未刷机而丢失，`markError` 同时落 `dbId=row_id`。载荷按 store 顺序合并**本 turn 的 assistant blocks + 带 `noticeId` 的 live SYSTEM 消息 blocks**——mid-turn 告知已由后端内联进该行的有序帧窗口，不回写就会在 cooked 覆盖时丢失。迟到的缩略图按 `completedTurnSyncs`（有界）再同步该行；补偿写回前若快照 id 已失配则跳过（残缺 turn 不得覆盖整行；首次回写已完成，补偿 best-effort）。**不完整快照的中途加入 turn 跳过**：收到 `turn_snapshot` 且 `complete !== true`（`joinedMidTurn`）说明本端 blocks 只有帧窗口残片，回写会把早期正文缺失固化进 DB——此时保留后端原始帧行（text 列完整，渲染走前缀恢复）；`complete=true` 的快照覆盖整轮，回写照常进行 |
    | `replay_end`（手动 restore） | `alignReplaySyncPayload` 发**带 id 的对齐载荷** | 位置 + 角色 + 文本**前缀**守卫 | 手动恢复刻意不 suppress（DB 快照可能缺 thought/tool 块，必须让重放覆盖），故 `commitReplay` 必然从空白重建 store、hydrate 行的 dbId 全部丢失 → 全量无 id 载荷会被后端文本匹配判失配而 INSERT 重复 assistant 行（幽灵行家族的手动恢复入口，2026-09-19 计划 P1）。故在 `replay_start`（早于 `commitReplay`、与 `replay_end` 同在 `HYDRATE_GATED_FRAMES` 故 hydrate 必已落定）快照基线，把重放消息按「同角色 + 基线 text 是重放 text 的前缀」认回既有行。**指针只在命中时推进** ⇒ 已配对基线下标严格递增（更晚的重放消息不可能配到更早的行）+ 一行只被消费一次 ⇒ 误 UPDATE 不可能。失配一律降级为无 id（= 今天的文本匹配/INSERT），降级粒度是单条消息；整场扫描另有总量预算 `MAX_ALIGN_COMPARISONS`，超限整场降级为全量无 id 写回并 warn（不弹 UI） |
   | **hydrate 落定**（每会话一次） | `storedRawRowToSyncPayload` 只发 RAW 残留行 | `dbId`（hydrate 行的真行 id） | RAW 残留（turn 结束时前端 WS 不在线，`prompt_done` 未送达）停在原始帧包裹态，体积比 cooked 大两个数量级；hydrate 已把包裹解码成 cooked blocks，带 id 回写 → UPDATE 不 INSERT。streaming 行跳过（后端累积器仍在写，`prompt_done` 正常路径接管）。`rawStored` 标记由 `ChatView.toChatMessages` 在 hydrate 时设置（解码失败/为空的 RAW 行不标记——回写纯文本兜底会覆盖不可识别帧） |
+
+  **user 附件守卫**：`replay_end` 对齐后若重放载荷比 DB user 行少图片/文件块，后端 `sync_messages_excluding` 的 `would_drop_user_attachments` 保留原 blocks 并 warn（不静默丢附件）；守卫同时区分真实附件与 `omitted` 占位块（真实附件数不得减少，占位块不能抹掉原图）。对齐本身仍按同角色 + 文本前缀配对（重放用户消息经 messageId 合并后以完整 text 参与）；批量同步靠 `exclude_ids`/`consumed_ids` 维持跨批「一行只消费一次」语义。
 
   **为什么按 `row_id` 而不是文本匹配**：后端一个 turn 一行，前端本 turn 可能不止一条消息；且文本相等这个不变式易漂移（丢帧、cancel 补发帧、拆分粒度），对不上就会 INSERT 重复行。`ChatMessage.dbId` 承载「已知的真 DB 行 id」（hydrate 行 / `turn_snapshot` 的 `row_id`），本地 `genId()` 的消息不填——谎报会静默命中零行。
   **纯工具调用 turn 的 `text` 为空**（后端只累积 `AgentMessageChunk`），却恰好是 blocks 最肥的一类，所以后端的空 text 跳过守卫只作用于文本匹配路径。

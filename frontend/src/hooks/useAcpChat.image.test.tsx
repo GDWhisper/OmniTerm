@@ -317,6 +317,104 @@ describe('ACP agent image output', () => {
     expect(blocksJson).toContain('REPLAY_THUMB')
   })
 
+  it('generates a thumbnail for replayed user image chunks and re-syncs the user message', async () => {
+    thumbState.data = 'USER_REPLAY_THUMB'
+    thumbState.delayMs = 60
+    const posts: Array<{ url: string; body: { messages: Array<{ blocks?: string }> } }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        posts.push({
+          url: String(input),
+          body: init?.body ? JSON.parse(String(init.body)) : null,
+        })
+        return { ok: true } as Response
+      }),
+    )
+    const ws = mount()
+    act(() => {
+      ws.onmessage?.({ data: JSON.stringify({ type: 'replay_start' }) })
+      ws.onmessage?.({
+        data: JSON.stringify({
+          type: 'session_update',
+          data: {
+            update: {
+              sessionUpdate: 'user_message_chunk',
+              messageId: 'u1',
+              content: { type: 'text', text: 'see this' },
+            },
+          },
+        }),
+      })
+      ws.onmessage?.({
+        data: JSON.stringify({
+          type: 'session_update',
+          data: {
+            update: {
+              sessionUpdate: 'user_message_chunk',
+              messageId: 'u1',
+              content: { type: 'image', mimeType: 'image/png', data: 'USER_ORIGINAL' },
+            },
+          },
+        }),
+      })
+      ws.onmessage?.({ data: JSON.stringify({ type: 'replay_end' }) })
+    })
+    const msgs = useChatStore.getState().states['s1'].messages
+    expect(msgs).toHaveLength(1)
+    expect(msgs[0]).toMatchObject({ role: 'user', text: 'see this' })
+    expect(msgs[0].blocks.some((b) => b.type === 'image')).toBe(true)
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 800))
+    })
+    const syncs = posts.filter((p) => p.url.includes('/messages/sync'))
+    expect(syncs.length).toBeGreaterThanOrEqual(2)
+    const blocksJson = syncs[syncs.length - 1].body.messages[0].blocks!
+    expect(blocksJson).not.toContain('USER_ORIGINAL')
+    expect(blocksJson).toContain('USER_REPLAY_THUMB')
+  })
+
+  it('bounds a >2MiB replayed user image when no thumbnail is available (no oversized sync)', async () => {
+    const posts: Array<{ url: string; body: { messages: Array<{ blocks?: string }> } }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        posts.push({
+          url: String(input),
+          body: init?.body ? JSON.parse(String(init.body)) : null,
+        })
+        return { ok: true } as Response
+      }),
+    )
+    const big = 'Q'.repeat(3 * 1024 * 1024)
+    const ws = mount()
+    act(() => {
+      ws.onmessage?.({ data: JSON.stringify({ type: 'replay_start' }) })
+      ws.onmessage?.({
+        data: JSON.stringify({
+          type: 'session_update',
+          data: {
+            update: {
+              sessionUpdate: 'user_message_chunk',
+              messageId: 'u-big',
+              content: { type: 'image', mimeType: 'image/png', data: big },
+            },
+          },
+        }),
+      })
+      ws.onmessage?.({ data: JSON.stringify({ type: 'replay_end' }) })
+    })
+    const syncs = posts.filter((p) => p.url.includes('/messages/sync'))
+    expect(syncs.length).toBeGreaterThanOrEqual(1)
+    const blocksJson = syncs[0].body.messages[0].blocks!
+    expect(blocksJson).not.toContain('QQQQQQQQ')
+    expect(blocksJson.length).toBeLessThan(64 * 1024)
+    expect(JSON.parse(blocksJson)).toEqual([
+      { type: 'image', mimeType: 'image/png', data: '', omitted: true, omittedReason: 'size' },
+    ])
+  })
+
   it('re-syncs a replay row when its thumbnail arrives after the write wait expires', async () => {
     thumbState.data = 'REPLAY_LATE_THUMB'
     thumbState.delayMs = 1_700

@@ -15,6 +15,7 @@ import {
   MAX_PERSISTED_IMAGE_BYTES_PER_MESSAGE,
   MAX_ASSISTANT_IMAGE_FALLBACK_BYTES,
   MAX_AGENT_IMAGES_PER_MESSAGE,
+  MAX_AGENT_IMAGE_BYTES_PER_MESSAGE,
   type ChatMessage,
   type ConfigOption,
   type ContentBlock,
@@ -472,6 +473,153 @@ describe('chatStore — queued follow-up actions', () => {
     })
   })
 
+  describe('replay user message chunks', () => {
+    it('merges text and image chunks sharing a messageId into one user message', () => {
+      const msgs = buildReplayMessages([
+        { kind: 'addUserMessage', text: 'look', messageId: 'u1' },
+        {
+          kind: 'addUserMessage',
+          text: '',
+          messageId: 'u1',
+          image: { mimeType: 'image/jpeg', data: 'IMG', imageId: 'i1' },
+        },
+      ])
+      expect(msgs).toHaveLength(1)
+      expect(msgs[0]).toMatchObject({ role: 'user', text: 'look' })
+      expect(msgs[0].blocks).toEqual([
+        { type: 'text', text: 'look' },
+        { type: 'image', mimeType: 'image/jpeg', data: 'IMG', imageId: 'i1' },
+      ])
+    })
+
+    it('keeps an image-only user chunk without an empty text block', () => {
+      const msgs = buildReplayMessages([
+        {
+          kind: 'addUserMessage',
+          text: '',
+          messageId: 'u2',
+          image: { mimeType: 'image/png', data: 'ONLY' },
+        },
+      ])
+      expect(msgs).toHaveLength(1)
+      expect(msgs[0].role).toBe('user')
+      expect(msgs[0].text).toBe('')
+      expect(msgs[0].blocks).toEqual([{ type: 'image', mimeType: 'image/png', data: 'ONLY' }])
+    })
+
+    it('treats empty messageId as absent instead of merging unrelated user messages', () => {
+      const msgs = buildReplayMessages([
+        { kind: 'addUserMessage', text: 'first', messageId: '' },
+        { kind: 'addUserMessage', text: 'second', messageId: '' },
+      ])
+      expect(msgs).toHaveLength(2)
+      expect(msgs.map((m) => m.text)).toEqual(['first', 'second'])
+    })
+
+    it('appends repeated identical text chunks instead of dropping duplicates', () => {
+      const msgs = buildReplayMessages([
+        { kind: 'addUserMessage', text: 'ha', messageId: 'u-dup' },
+        { kind: 'addUserMessage', text: 'ha', messageId: 'u-dup' },
+      ])
+      expect(msgs).toHaveLength(1)
+      expect(msgs[0].text).toBe('haha')
+      expect(msgs[0].blocks).toEqual([{ type: 'text', text: 'haha' }])
+    })
+
+    it('does not leave an empty text block when text arrives after an empty/image chunk', () => {
+      const emptyFirst = buildReplayMessages([
+        { kind: 'addUserMessage', text: '', messageId: 'u-empty' },
+        { kind: 'addUserMessage', text: 'hello', messageId: 'u-empty' },
+      ])
+      expect(emptyFirst[0].text).toBe('hello')
+      expect(emptyFirst[0].blocks).toEqual([{ type: 'text', text: 'hello' }])
+
+      const imageFirst = buildReplayMessages([
+        {
+          kind: 'addUserMessage',
+          text: '',
+          messageId: 'u-img',
+          image: { mimeType: 'image/png', data: 'IMG' },
+        },
+        { kind: 'addUserMessage', text: 'hello', messageId: 'u-img' },
+      ])
+      expect(imageFirst[0].text).toBe('hello')
+      expect(imageFirst[0].blocks).toEqual([
+        { type: 'text', text: 'hello' },
+        { type: 'image', mimeType: 'image/png', data: 'IMG' },
+      ])
+    })
+
+    it('bounds per-message user replay images and coalesces overflow into one placeholder', () => {
+      const img = (data = 'A'): SessionUpdateAction => ({
+        kind: 'addUserMessage',
+        text: '',
+        messageId: 'u-many',
+        image: { mimeType: 'image/png', data },
+      })
+      const retained = Array.from({ length: MAX_AGENT_IMAGES_PER_MESSAGE }, () => img())
+      const overflow = Array.from({ length: 1_000 }, () => img('B'))
+      const msgs = buildReplayMessages([...retained, ...overflow])
+      expect(msgs).toHaveLength(1)
+      expect(msgs[0].blocks).toHaveLength(MAX_AGENT_IMAGES_PER_MESSAGE + 1)
+      expect(msgs[0].blocks[msgs[0].blocks.length - 1]).toEqual({
+        type: 'image',
+        mimeType: 'image/png',
+        data: '',
+        omitted: true,
+        omittedReason: 'limit',
+        omittedCount: 1_000,
+      })
+    })
+
+    it('bounds per-message user replay image bytes with an explicit placeholder', () => {
+      const msgs = buildReplayMessages([
+        {
+          kind: 'addUserMessage',
+          text: 'big',
+          messageId: 'u-big',
+          image: {
+            mimeType: 'image/png',
+            data: 'A'.repeat(MAX_AGENT_IMAGE_BYTES_PER_MESSAGE + 1),
+          },
+        },
+      ])
+      expect(msgs[0].text).toBe('big')
+      expect(msgs[0].blocks).toEqual([
+        { type: 'text', text: 'big' },
+        {
+          type: 'image',
+          mimeType: 'image/png',
+          data: '',
+          omitted: true,
+          omittedReason: 'limit',
+          omittedCount: 1,
+        },
+      ])
+    })
+
+    it('attachImageThumb fills a user replay image block (not assistant-only)', () => {
+      useChatStore.getState().applyReplayBatch('s1', [
+        { kind: 'addUserMessage', text: 'look', messageId: 'u1' },
+        {
+          kind: 'addUserMessage',
+          text: '',
+          messageId: 'u1',
+          image: { mimeType: 'image/jpeg', data: 'IMG', imageId: 'i1' },
+        },
+        { kind: 'attachImageThumb', imageId: 'i1', thumb: { mimeType: 'image/jpeg', data: 'T' } },
+      ])
+      const msg = useChatStore.getState().states['s1'].messages[0]
+      expect(msg.blocks[1]).toEqual({
+        type: 'image',
+        mimeType: 'image/jpeg',
+        data: 'IMG',
+        imageId: 'i1',
+        thumb: { mimeType: 'image/jpeg', data: 'T' },
+      })
+    })
+  })
+
   describe('file attachments', () => {
     it('addUserMessage stores file blocks after image blocks', () => {
       useChatStore.getState().addUserMessage(
@@ -748,11 +896,68 @@ describe('messagesToSyncPayload', () => {
     expect(each * 2).toBeLessThanOrEqual(MAX_PERSISTED_IMAGE_BYTES_PER_MESSAGE)
   })
 
-  it('keeps the user-image fallback contract (no thumbnail → original, no budget cap)', () => {
+  it('keeps the live user-image fallback contract (no thumbnail → original, no budget cap)', () => {
     const big = 'A'.repeat(MAX_PERSISTED_IMAGE_BYTES + 1)
     const msg = mkMsg({ role: 'user', blocks: [{ type: 'image', mimeType: 'image/png', data: big }] })
     expect(JSON.parse(messagesToSyncPayload([msg])[0].blocks!)).toEqual([
       { type: 'image', mimeType: 'image/png', data: big },
+    ])
+  })
+
+  it('bounds replayed user images on persistence (thumbnail preferred, large fallback omitted)', () => {
+    const withThumb = mkMsg({
+      role: 'user',
+      blocks: [{
+        type: 'image',
+        mimeType: 'image/png',
+        data: 'A'.repeat(MAX_PERSISTED_IMAGE_BYTES + 1),
+        thumb: { mimeType: 'image/jpeg', data: 'THUMB' },
+      }],
+    })
+    expect(
+      JSON.parse(messagesToSyncPayload([withThumb], { replay: true })[0].blocks!),
+    ).toEqual([{ type: 'image', mimeType: 'image/jpeg', data: 'THUMB' }])
+
+    const noThumbBig = mkMsg({
+      role: 'user',
+      blocks: [{
+        type: 'image',
+        mimeType: 'image/png',
+        data: 'A'.repeat(MAX_ASSISTANT_IMAGE_FALLBACK_BYTES + 1),
+      }],
+    })
+    expect(
+      JSON.parse(messagesToSyncPayload([noThumbBig], { replay: true })[0].blocks!),
+    ).toEqual([{ type: 'image', mimeType: 'image/png', data: '', omitted: true, omittedReason: 'size' }])
+
+    const noThumbSmall = mkMsg({
+      role: 'user',
+      blocks: [{
+        type: 'image',
+        mimeType: 'image/png',
+        data: 'A'.repeat(MAX_ASSISTANT_IMAGE_FALLBACK_BYTES),
+      }],
+    })
+    expect(
+      JSON.parse(messagesToSyncPayload([noThumbSmall], { replay: true })[0].blocks!),
+    ).toEqual([{ type: 'image', mimeType: 'image/png', data: 'A'.repeat(MAX_ASSISTANT_IMAGE_FALLBACK_BYTES) }])
+  })
+
+  it('enforces the per-message persisted image budget for replayed user images', () => {
+    const each = Math.floor(MAX_PERSISTED_IMAGE_BYTES * 0.75)
+    const blocks: ContentBlock[] = [0, 1, 2].map(() => ({
+      type: 'image' as const,
+      mimeType: 'image/png',
+      data: 'ORIGINAL',
+      thumb: { mimeType: 'image/jpeg', data: 'T'.repeat(each) },
+    }))
+    const persisted = JSON.parse(
+      messagesToSyncPayload([mkMsg({ role: 'user', blocks })], { replay: true })[0].blocks!,
+    ) as ContentBlock[]
+    expect(persisted.map((b) => (b.type === 'image' && b.omitted ? 'omitted' : 'kept'))).toEqual([
+      'kept',
+      'kept',
+      'omitted',
     ])
   })
 

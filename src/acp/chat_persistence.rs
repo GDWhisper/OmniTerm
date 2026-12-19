@@ -573,13 +573,28 @@ pub async fn accumulate_turn(
 ///   一次覆盖成同一份 `blocks`（dev 库实测：14 行 `assistant`/"OK" 只剩 1 份 blocks）。
 /// - 实时 prompt 的 user/assistant 仍由 `insert_message` / `upsert_streaming_message`
 ///   负责；本函数只补齐重放历史与回写结构化内容。
+#[cfg(test)]
 pub async fn sync_messages(
     db: &SqlitePool,
     session_id: &str,
     messages: &[SyncMessageInput],
 ) -> Result<(), sqlx::Error> {
+    let empty_exclude = HashSet::new();
+    sync_messages_excluding(db, session_id, messages, &empty_exclude).await.map(|_| ())
+}
+
+/// 接收前序分批已消费的行 id（`exclude_ids`），并返回本次
+/// 调用后累计的已消费集合。前端载荷超过单请求上限时分批顺序发送；后续批次携带
+/// 前批返回的 id，让无 id 文本匹配跳过已更新/新插入的行，保持单次调用语义（否则
+/// 同 text 的多条消息会在每批重新命中第一行；新插入行也会被下一批当成已有行）。
+pub async fn sync_messages_excluding(
+    db: &SqlitePool,
+    session_id: &str,
+    messages: &[SyncMessageInput],
+    exclude_ids: &HashSet<String>,
+) -> Result<HashSet<String>, sqlx::Error> {
     // 本次调用已消费的行 id：防止 payload 里多条同 text 消息命中同一行。
-    let mut consumed: HashSet<String> = HashSet::new();
+    let mut consumed: HashSet<String> = exclude_ids.clone();
     // 每个 (role, text) 的候选行 id，按 (created_at, id) 升序，每组只查一次。
     // 只取 id 列，不取正文——`blocks` 可达数 MB，匹配用不到它。
     let mut candidates: HashMap<(&str, &str), VecDeque<String>> = HashMap::new();
@@ -587,6 +602,14 @@ pub async fn sync_messages(
     for m in messages {
         if let Some(row_id) = &m.id {
             let Some(blocks) = &m.blocks else { continue };
+            if would_drop_user_attachments(db, session_id, row_id, blocks).await? {
+                tracing::warn!(
+                    row_id = %row_id,
+                    "sync_messages: incoming blocks lack user attachments; keeping existing blocks"
+                );
+                consumed.insert(row_id.clone());
+                continue;
+            }
             if would_drop_inline_notices(db, session_id, row_id, blocks).await? {
                 tracing::warn!(
                     row_id = %row_id,
@@ -656,6 +679,13 @@ pub async fn sync_messages(
                     );
                     continue;
                 }
+                if would_drop_user_attachments(db, session_id, &id, blocks).await? {
+                    tracing::warn!(
+                        row_id = %id,
+                        "sync_messages: replay blocks lack user attachments; keeping existing blocks"
+                    );
+                    continue;
+                }
                 sqlx::query("UPDATE chat_messages SET blocks = ? WHERE id = ?")
                     .bind(blocks)
                     .bind(&id)
@@ -678,7 +708,7 @@ pub async fn sync_messages(
             .await?;
         consumed.insert(id);
     }
-    Ok(())
+    Ok(consumed)
 }
 
 /// 提取 assistant 行里内联 SYSTEM 告知的 `notice_id`。
@@ -739,6 +769,140 @@ async fn would_drop_inline_notices(
     }
     let incoming = inline_notice_ids(incoming_blocks);
     Ok(required.iter().any(|id| !incoming.contains(id)))
+}
+
+/// user 行附件块计数（按类型分开：等量但类型的替换同样会丢附件；同时区分
+/// 真实附件与 `omitted` 占位块——重放先落占位、缩略图到达后再落真实图时，
+/// 占位不能覆盖既有真实附件，真实缩略图可以替换占位）。
+#[derive(Debug, Default, PartialEq, Eq)]
+struct AttachmentCounts {
+    images: usize,
+    files: usize,
+    real_images: usize,
+    real_files: usize,
+}
+
+impl AttachmentCounts {
+    fn is_empty(&self) -> bool {
+        self.images == 0 && self.files == 0
+    }
+
+    /// 本次覆盖是否带齐既有各类附件：总数不得减少（占位块也不能被直接抹掉），
+    /// 且既有真实附件必须由 incoming 的真实附件覆盖（占位块不算）。
+    fn covers(&self, incoming: &Self) -> bool {
+        incoming.images >= self.images
+            && incoming.files >= self.files
+            && incoming.real_images >= self.real_images
+            && incoming.real_files >= self.real_files
+    }
+
+    fn record_type(&mut self, kind: Option<&str>, omitted: bool) {
+        match kind {
+            Some("image") => {
+                self.images += 1;
+                if !omitted {
+                    self.real_images += 1;
+                }
+            }
+            Some("file") => {
+                self.files += 1;
+                if !omitted {
+                    self.real_files += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// 把一个 content block 记入附件计数：兼容 cooked `{type:'image'|'file'}`
+/// 与 SDK 值形态 `{Image:{...}}` / `{File:{...}}`（§8 多实现兼容）。
+fn count_attachment_content(content: &serde_json::Value, counts: &mut AttachmentCounts) {
+    let Some(obj) = content.as_object() else { return };
+    let omitted = obj.get("omitted").and_then(|v| v.as_bool()).unwrap_or(false);
+    if let Some(kind) = obj.get("type").and_then(|v| v.as_str()) {
+        counts.record_type(Some(kind), omitted);
+        return;
+    }
+    if obj.get("Image").is_some_and(|v| v.is_object())
+        || obj.get("image").is_some_and(|v| v.is_object())
+    {
+        counts.real_images += 1;
+        counts.images += 1;
+    } else if obj.get("File").is_some_and(|v| v.is_object())
+        || obj.get("file").is_some_and(|v| v.is_object())
+    {
+        counts.real_files += 1;
+        counts.files += 1;
+    }
+}
+
+/// 从一条原始帧里取 content（线格式 `content` 在帧顶层；externally-tagged
+/// 变体如 `{"UserMessageChunk":{"content":...}}` 则在其子对象里）。
+fn count_attachment_frame(frame: &serde_json::Value, counts: &mut AttachmentCounts) {
+    let Some(obj) = frame.as_object() else { return };
+    if let Some(content) = obj.get("content") {
+        count_attachment_content(content, counts);
+        return;
+    }
+    for value in obj.values() {
+        if let Some(content) = value.get("content") {
+            count_attachment_content(content, counts);
+        }
+    }
+}
+
+/// 统计 blocks 里的附件块数量，同时支持前端回写的 cooked 数组与后端累积器的
+/// 原始帧包裹（`{"v":1,"frames":[...]}`；解析失败返回 0，不阻塞正常同步）。
+fn attachment_counts(blocks: &str) -> AttachmentCounts {
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(blocks) else {
+        return AttachmentCounts::default();
+    };
+    let mut counts = AttachmentCounts::default();
+    if let Some(frames) = parsed.get("frames").and_then(|v| v.as_array()) {
+        for frame in frames {
+            count_attachment_frame(frame, &mut counts);
+        }
+    } else if let Some(items) = parsed.as_array() {
+        for block in items {
+            count_attachment_content(block, &mut counts);
+        }
+    }
+    counts
+}
+
+/// 本次 `blocks` 覆盖是否会丢掉 user 行已有的图片/文件附件。
+///
+/// 为什么需要：部分 agent（实测 Claude 适配器）`session/load` 重放用户消息时
+/// 未必逐块回放 image content block，前端重建出的 user 消息只有文字；若直接
+/// UPDATE（id 路径）或用 text 匹配（无 id 路径）覆盖 blocks，已落库的图片缩略图/
+/// 文件元数据会永久消失（正式库 1e0b6777 实测）。宁可不收敛该行 blocks，也不
+/// 静默丢附件。按类型分别比较（图片数、文件数都不得减少）：只看 image+file
+/// 总数会让「[image,file] → [image,image]」这类等量换型悄悄丢掉文件。
+/// 只检查 user 行：附件是用户输入内容；assistant 行由 live 路径逐 turn 回写，
+/// 且有独立的图片预算/占位规则。
+async fn would_drop_user_attachments(
+    db: &SqlitePool,
+    session_id: &str,
+    row_id: &str,
+    incoming_blocks: &str,
+) -> Result<bool, sqlx::Error> {
+    // 不依赖 LIKE 预筛（pretty JSON / RAW 包裹 / 键序差异都会漏），直接按主键取
+    // 该 user 行的 blocks 统一解析；每 turn 至多这一行，成本可控。
+    let existing: Option<String> = sqlx::query_scalar(
+        "SELECT blocks FROM chat_messages \
+         WHERE id = ? AND session_id = ? AND role = 'user' AND blocks IS NOT NULL",
+    )
+    .bind(row_id)
+    .bind(session_id)
+    .fetch_optional(db)
+    .await?;
+    let Some(existing) = existing else { return Ok(false) };
+    let required = attachment_counts(&existing);
+    if required.is_empty() {
+        return Ok(false);
+    }
+    Ok(!required.covers(&attachment_counts(incoming_blocks)))
 }
 
 #[cfg(test)]
@@ -932,6 +1096,198 @@ mod tests {
             Some(cooked.as_str()),
             "cooked 行里的内联告知也不得被缺少它的载荷覆盖"
         );
+    }
+
+    /// 用户附件（图片/文件）落库后，同步载荷若缺附件（例如 agent 重放用户消息时
+    /// 未逐块回放 image content block，前端重建出的 user 消息只剩文字）不得覆盖
+    /// 既有 blocks——附件是不可再生的用户输入（正式库 1e0b6777 实测）。两条匹配
+    /// 路径（带 id / 按 text）都要守；载荷仍带足附件时正常收敛。
+    #[tokio::test]
+    async fn sync_preserves_user_attachments_when_incoming_blocks_drop_them() {
+        let db = fresh_db().await;
+        seed_row(&db, "row-u", "user", "look", "2026-08-10T00:00:01Z").await;
+        let existing = serde_json::json!([
+            { "type": "text", "text": "look" },
+            { "type": "image", "mimeType": "image/jpeg", "data": "THUMB" },
+            { "type": "file", "name": "a.pdf", "mimeType": "application/pdf", "size": 12 }
+        ])
+        .to_string();
+        sqlx::query("UPDATE chat_messages SET blocks = ? WHERE id = 'row-u'")
+            .bind(&existing)
+            .execute(&db)
+            .await
+            .expect("seed user attachments");
+
+        let text_only = r#"[{"type":"text","text":"look"}]"#;
+        let one_image = r#"[{"type":"image","mimeType":"image/jpeg","data":"NEW"}]"#;
+        let one_file = r#"[{"type":"file","name":"a.pdf","mimeType":"application/pdf","size":12}]"#;
+        // 等量换型：总数仍为 2，但 file 被另一张 image 顶掉，同样会丢附件。
+        let two_images = r#"[{"type":"image","mimeType":"image/jpeg","data":"A"},{"type":"image","mimeType":"image/png","data":"B"}]"#;
+        let with_id = |blocks: &str| SyncMessageInput {
+            id: Some("row-u".into()),
+            role: "user".into(),
+            text: "look".into(),
+            blocks: Some(blocks.into()),
+        };
+        let by_text = |blocks: &str| SyncMessageInput {
+            id: None,
+            role: "user".into(),
+            text: "look".into(),
+            blocks: Some(blocks.into()),
+        };
+
+        for incoming in [text_only, one_image, one_file, two_images] {
+            for entry in [with_id(incoming), by_text(incoming)] {
+                sync_messages(&db, SESSION, &[entry]).await.expect("sync");
+                assert_eq!(
+                    blocks_of(&db, "row-u").await.as_deref(),
+                    Some(existing.as_str()),
+                    "缺附件的载荷（{incoming}）不得覆盖用户附件"
+                );
+            }
+        }
+
+        let complete = serde_json::json!([
+            { "type": "image", "mimeType": "image/jpeg", "data": "NEW" },
+            { "type": "file", "name": "a.pdf", "mimeType": "application/pdf", "size": 12 }
+        ])
+        .to_string();
+        sync_messages(&db, SESSION, &[with_id(&complete)]).await.expect("sync");
+        assert_eq!(
+            blocks_of(&db, "row-u").await.as_deref(),
+            Some(complete.as_str()),
+            "图片与文件分别带齐时应正常收敛"
+        );
+        assert_eq!(row_count(&db).await, 1, "守卫不得新增行");
+    }
+
+    fn counts(images: usize, files: usize) -> AttachmentCounts {
+        AttachmentCounts { images, files, real_images: images, real_files: files }
+    }
+
+    #[test]
+    fn attachment_counts_handles_cooked_raw_sdk_and_invalid_json() {
+        let pretty = r#"[
+  { "type": "image" },
+  { "type": "file" }
+]"#;
+        assert_eq!(attachment_counts(pretty), counts(1, 1));
+
+        let raw = r#"{"v":1,"frames":[
+            {"sessionUpdate":"user_message_chunk","content":{"type":"image"}},
+            {"UserMessageChunk":{"content":{"Image":{"data":"x"}}}},
+            {"sessionUpdate":"user_message_chunk","content":{"type":"file"}}
+        ]}"#;
+        assert_eq!(attachment_counts(raw), counts(2, 1));
+
+        assert_eq!(attachment_counts(r#"[{"type":"text","text":"x"}]"#), counts(0, 0));
+        assert_eq!(attachment_counts("not json"), counts(0, 0));
+        assert_eq!(attachment_counts("null"), counts(0, 0));
+    }
+
+    #[test]
+    fn attachment_counts_distinguish_real_attachments_from_omitted_placeholders() {
+        let blocks = r#"[
+            { "type": "image", "mimeType": "image/png", "data": "REAL" },
+            { "type": "image", "mimeType": "image/png", "data": "", "omitted": true },
+            { "type": "file", "name": "a.pdf" }
+        ]"#;
+        assert_eq!(
+            attachment_counts(blocks),
+            AttachmentCounts { images: 2, files: 1, real_images: 1, real_files: 1 }
+        );
+    }
+
+    #[tokio::test]
+    async fn attachment_guard_does_not_let_a_placeholder_erase_an_existing_real_image() {
+        let db = fresh_db().await;
+        seed_row(&db, "row-u", "user", "look", "2026-08-10T00:00:01Z").await;
+        let existing = serde_json::json!([
+            { "type": "text", "text": "look" },
+            { "type": "image", "mimeType": "image/jpeg", "data": "REAL" }
+        ])
+        .to_string();
+        sqlx::query("UPDATE chat_messages SET blocks = ? WHERE id = 'row-u'")
+            .bind(&existing)
+            .execute(&db)
+            .await
+            .expect("seed");
+
+        let placeholder = serde_json::json!([
+            { "type": "image", "mimeType": "image/png", "data": "", "omitted": true, "omittedReason": "size" }
+        ])
+        .to_string();
+        let entry = |blocks: &str| SyncMessageInput {
+            id: Some("row-u".into()),
+            role: "user".into(),
+            text: "look".into(),
+            blocks: Some(blocks.into()),
+        };
+        // 重放先写占位（缩略图尚未生成）不得覆盖既有真实原图。
+        sync_messages(&db, SESSION, &[entry(&placeholder)]).await.expect("sync");
+        assert_eq!(blocks_of(&db, "row-u").await.as_deref(), Some(existing.as_str()));
+
+        // 缩略图到达后（真实图）可以替换既有图。
+        let thumb = serde_json::json!([
+            { "type": "image", "mimeType": "image/jpeg", "data": "THUMB" }
+        ])
+        .to_string();
+        sync_messages(&db, SESSION, &[entry(&thumb)]).await.expect("sync");
+        assert_eq!(blocks_of(&db, "row-u").await.as_deref(), Some(thumb.as_str()));
+
+        // 既有占位行可被真实缩略图覆盖。
+        sqlx::query("UPDATE chat_messages SET blocks = ? WHERE id = 'row-u'")
+            .bind(&placeholder)
+            .execute(&db)
+            .await
+            .expect("reset placeholder");
+        sync_messages(&db, SESSION, &[entry(&thumb)]).await.expect("sync");
+        assert_eq!(blocks_of(&db, "row-u").await.as_deref(), Some(thumb.as_str()));
+    }
+
+    #[tokio::test]
+    async fn attachment_guard_parses_raw_wrapper_and_fail_open_on_corrupt_blocks() {
+        let db = fresh_db().await;
+        let raw_existing = r#"{"v":1,"frames":[{"sessionUpdate":"user_message_chunk","content":{"type":"image","mimeType":"image/png","data":"RAW"}}]}"#;
+        for (id, text, blocks) in [
+            ("row-raw", "raw look", Some(raw_existing)),
+            ("row-null", "null look", None),
+            ("row-bad", "bad look", Some("not json")),
+        ] {
+            seed_row(&db, id, "user", text, "2026-08-10T00:00:01Z").await;
+            if let Some(blocks) = blocks {
+                sqlx::query("UPDATE chat_messages SET blocks = ? WHERE id = ?")
+                    .bind(blocks)
+                    .bind(id)
+                    .execute(&db)
+                    .await
+                    .expect("seed blocks");
+            }
+        }
+
+        // RAW 包裹里的附件同样受保护（不依赖 LIKE 键序/空格）。
+        let raw_entry = |blocks: &str| SyncMessageInput {
+            id: Some("row-raw".into()),
+            role: "user".into(),
+            text: "raw look".into(),
+            blocks: Some(blocks.into()),
+        };
+        let text_only = r#"[{"type":"text","text":"raw look"}]"#;
+        sync_messages(&db, SESSION, &[raw_entry(text_only)]).await.expect("sync raw");
+        assert_eq!(blocks_of(&db, "row-raw").await.as_deref(), Some(raw_existing));
+
+        // 原本 NULL / 损坏 blocks 的行无法识别附件，按 fail-open 允许正常收敛。
+        for (id, text) in [("row-null", "null look"), ("row-bad", "bad look")] {
+            let cooked = r#"[{"type":"text","text":"updated"}]"#;
+            let entry = SyncMessageInput {
+                id: Some(id.into()),
+                role: "user".into(),
+                text: text.into(),
+                blocks: Some(cooked.into()),
+            };
+            sync_messages(&db, SESSION, &[entry]).await.expect("sync");
+            assert_eq!(blocks_of(&db, id).await.as_deref(), Some(cooked));
+        }
     }
 
     #[tokio::test]
@@ -1150,6 +1506,57 @@ mod tests {
 
     /// Replay history that predates the DB still has to be inserted (the original reason
     /// this function exists).
+    #[tokio::test]
+    async fn excluded_ids_keep_batched_text_matching_semantics() {
+        let db = fresh_db().await;
+        seed_row(&db, "row-a", "assistant", "OK", "2026-08-10T00:00:01Z").await;
+        seed_row(&db, "row-b", "assistant", "OK", "2026-08-10T00:00:02Z").await;
+
+        let exclude = HashSet::new();
+        let consumed =
+            sync_messages_excluding(&db, SESSION, &[text_entry("OK", "[\"first\"]")], &exclude)
+                .await
+                .expect("batch 1");
+        assert!(consumed.contains("row-a"));
+        assert_eq!(blocks_of(&db, "row-a").await.as_deref(), Some("[\"first\"]"));
+
+        let consumed =
+            sync_messages_excluding(&db, SESSION, &[text_entry("OK", "[\"second\"]")], &consumed)
+                .await
+                .expect("batch 2");
+        assert!(consumed.contains("row-b"));
+        assert_eq!(blocks_of(&db, "row-a").await.as_deref(), Some("[\"first\"]"));
+        assert_eq!(blocks_of(&db, "row-b").await.as_deref(), Some("[\"second\"]"));
+        assert_eq!(row_count(&db).await, 2, "第二批不得回写到已消费的第一行");
+
+        // 新插入的行也进入 consumed 集合；下一批同 text 应新增而不是覆盖它。
+        let consumed = sync_messages_excluding(
+            &db,
+            SESSION,
+            &[text_entry("NEW", "[\"inserted\"]")],
+            &HashSet::new(),
+        )
+        .await
+        .expect("insert batch");
+        assert_eq!(row_count(&db).await, 3);
+        let inserted_id = consumed
+            .iter()
+            .find(|id| id.as_str() != "row-a" && id.as_str() != "row-b")
+            .cloned()
+            .expect("inserted id");
+        sync_messages_excluding(
+            &db,
+            SESSION,
+            &[text_entry("NEW", "[\"second-insert\"]")],
+            &consumed,
+        )
+        .await
+        .expect("second insert batch");
+        let inserted_blocks = blocks_of(&db, &inserted_id).await;
+        assert_eq!(inserted_blocks.as_deref(), Some("[\"inserted\"]"));
+        assert_eq!(row_count(&db).await, 4);
+    }
+
     #[tokio::test]
     async fn text_path_inserts_messages_absent_from_db() {
         let db = fresh_db().await;
