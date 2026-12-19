@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { StrictMode, act } from 'react'
+import type { ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { ChatInput } from './ChatInput'
+import { useAppStore } from '../../stores/appStore'
 import { useChatStore } from '../../stores/chatStore'
 import { useToastStore } from '../../stores/toastStore'
 import { saveDraft } from '../../utils/chatDraft'
@@ -43,6 +45,8 @@ interface RenderOverrides {
   imageSupported?: boolean
   fileSupported?: boolean
   workspacePath?: string
+  queuedMessage?: string | null
+  configToolbar?: ReactNode
 }
 
 let container: HTMLDivElement
@@ -61,6 +65,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  useAppStore.setState({ isMobile: false })
 })
 
 function render(overrides: RenderOverrides = {}, strict = false) {
@@ -355,5 +360,63 @@ describe('ChatInput file drag mention', () => {
     requestMention('s1', ['/repo/a.ts'])
 
     expect(textarea().value).toBe('@a.ts ')
+  })
+})
+
+describe('ChatInput composer grid', () => {
+  it('renders configToolbar as a direct footer child and moves Send out of the input row', () => {
+    const props = render({
+      configToolbar: <div data-testid="config-footer">footer</div>,
+    })
+    const rootEl = container.querySelector<HTMLElement>('.chat-input')!
+    const footer = container.querySelector<HTMLElement>('[data-testid="config-footer"]')!
+    const send = container.querySelector<HTMLButtonElement>('.chat-send-btn')!
+
+    expect(rootEl.classList.contains('has-config-toolbar')).toBe(true)
+    expect(footer.parentElement).toBe(rootEl)
+    expect(send.parentElement).toBe(rootEl)
+    expect(container.querySelector('.chat-input-row')!.contains(send)).toBe(false)
+    expect(container.querySelector('.chat-input-main')!.contains(textarea())).toBe(true)
+
+    typeText('hello')
+    act(() => send.click())
+    expect(props.onSend).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps Cancel and Queue inside the input row while sending', () => {
+    render({
+      sending: true,
+      configToolbar: <div data-testid="config-footer">footer</div>,
+    })
+    const row = container.querySelector('.chat-input-row')!
+    expect(container.querySelector('.chat-send-btn')).toBeNull()
+    expect(container.querySelector('[data-testid="config-footer"]')).toBeTruthy()
+
+    const labels = Array.from(row.querySelectorAll('button')).map((b) => b.textContent)
+    expect(labels).toContain('Cancel')
+    expect(labels).toContain('Queue')
+  })
+
+  it('omits has-config-toolbar when no config footer is supplied', () => {
+    render()
+    const rootEl = container.querySelector<HTMLElement>('.chat-input')!
+    expect(rootEl.classList.contains('has-config-toolbar')).toBe(false)
+    expect(container.querySelector('.chat-send-btn')).toBeTruthy()
+  })
+
+  it('wraps attachment/queue extras above the input row', () => {
+    render({ queuedMessage: 'next message' })
+    const rootEl = container.querySelector<HTMLElement>('.chat-input')!
+    const extras = container.querySelector<HTMLElement>('.chat-input-extras')!
+    expect(rootEl.classList.contains('has-extras')).toBe(true)
+    expect(extras.querySelector('.chat-queue-chip')).toBeTruthy()
+    expect(extras.parentElement).toBe(rootEl)
+    expect(container.querySelector('.chat-input-main')!.contains(extras)).toBe(false)
+  })
+
+  it('marks the composer root for mobile padding rules', () => {
+    useAppStore.setState({ isMobile: true })
+    render()
+    expect(container.querySelector('.chat-input')!.classList.contains('is-mobile')).toBe(true)
   })
 })

@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { READER_FONT } from '../../utils/fonts'
 import { OverlayScroll } from '../Common/OverlayScroll'
@@ -57,6 +58,8 @@ interface ChatInputProps {
   fileSupported?: boolean
   /** 当前 ACP 会话的工作区根：拖拽文件生成的 @ 引用以此转相对路径。 */
   workspacePath?: string
+  /** 配置栏作为输入区底部一行渲染（同一 grid 内），发送按钮可跨输入行 + 配置行。 */
+  configToolbar?: ReactNode
 }
 
 const QUEUE_PREVIEW_CHARS = 40
@@ -89,6 +92,7 @@ export function ChatInput({
   imageSupported = false,
   fileSupported = false,
   workspacePath,
+  configToolbar,
 }: ChatInputProps) {
   const { t } = useTranslation()
   const addToast = useToastStore((s) => s.addToast)
@@ -579,19 +583,26 @@ export function ChatInput({
     letterSpacing: '0.04em',
   }
 
+  const hasExtras = Boolean(
+    attachError || attachments.length > 0 || files.length > 0 || queuedMessage,
+  )
+
   return (
     <div
-      className="chat-input"
+      className={`chat-input${configToolbar ? ' has-config-toolbar' : ''}${
+        hasExtras ? ' has-extras' : ''
+      }${isMobile ? ' is-mobile' : ''}`}
       data-at-mention-drop={disabled ? undefined : 'true'}
       onDrop={handleDrop}
       onDragOver={handleDragOver}
       style={{
         borderTop: '1px solid var(--border-subtle)',
         background: 'var(--bg-base)',
-        padding: '8px 12px',
       }}
     >
-      {attachError && (
+      {hasExtras && (
+        <div className="chat-input-extras">
+          {attachError && (
         <div
           style={{
             marginBottom: 6,
@@ -834,14 +845,18 @@ export function ChatInput({
           </button>
         </div>
       )}
-      <div
-        style={{
-          display: 'flex',
-          gap: 8,
-          alignItems: 'flex-end',
-          position: 'relative',
-        }}
-      >
+        </div>
+      )}
+      <div className="chat-input-main">
+        <div
+          className="chat-input-row"
+          style={{
+            display: 'flex',
+            gap: 8,
+            alignItems: 'flex-end',
+            position: 'relative',
+          }}
+        >
         {showCommands && (
           <OverlayScroll
             className="pixel-float"
@@ -1024,7 +1039,7 @@ export function ChatInput({
             <IconPlus width={16} height={16} />
           </button>
         )}
-        {sending ? (
+        {sending && (
           <>
             <button
               onClick={onCancel}
@@ -1060,22 +1075,28 @@ export function ChatInput({
               {t('chat.input.queue')}
             </button>
           </>
-        ) : (
-          <button
-            onClick={handleClickSend}
-            disabled={!canSend}
-            className="pixel-press"
-            style={{
-              ...buttonBase,
-              background: canSend ? 'var(--accent)' : 'var(--bg-elevated)',
-              color: canSend ? '#fff' : 'var(--text-faint)',
-              cursor: canSend ? 'pointer' : 'not-allowed',
-            }}
-          >
-            {t('chat.input.send')}
-          </button>
         )}
+        </div>
       </div>
+      {configToolbar}
+      {!sending && (
+        <button
+          onClick={handleClickSend}
+          disabled={!canSend}
+          className="pixel-press chat-send-btn"
+          style={{
+            border: 'none',
+            borderRadius: 0,
+            fontFamily: READER_FONT,
+            fontWeight: 600,
+            background: canSend ? 'var(--accent)' : 'var(--bg-elevated)',
+            color: canSend ? '#fff' : 'var(--text-faint)',
+            cursor: canSend ? 'pointer' : 'not-allowed',
+          }}
+        >
+          {t('chat.input.send')}
+        </button>
+      )}
       {/* 隐藏的系统选择器：相册（image/*）与文件（任意类型）。离屏而非 `display:none`
           ——部分移动端浏览器不允许对 display:none 的 input 触发程序化 click()。 */}
       <input
