@@ -1957,7 +1957,7 @@ dependencies = [
 
 [[package]]
 name = "omniterm"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "agent-client-protocol",
  "alacritty_terminal",
