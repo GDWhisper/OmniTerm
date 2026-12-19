@@ -2974,6 +2974,10 @@ input[type="range"]:active::-webkit-slider-thumb {
   outline: none;
 }
 .chat-prompt-row {
+  /* 列表容器是纵向 flex（OverlayScroll contentStyle），默认 flex-shrink: 1
+     会把两行正文的行压缩回 min-height 44px，时间戳压到分隔线上、内容重叠。
+     行高必须由内容撑开，禁止收缩。 */
+  flex: 0 0 auto;
   display: flex;
   align-items: flex-start;
   gap: 7px;
