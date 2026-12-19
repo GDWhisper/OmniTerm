@@ -454,20 +454,19 @@ Rules:
 | 禁用 | `opacity: 0.45` + `cursor: not-allowed`（`.pixel-press:disabled` 无阴影） |
 | 取消 | 24×24 图标按钮（`IconX`），样式与行内 action 按钮一致 |
 
-### 6.3.2 文件表行内动作（桌面悬浮 / 触屏常驻 + 右键菜单）
+### 6.3.2 文件表行内动作（零宽悬浮 + 右键/长按菜单）
 
-文件表每行的四个动作（复制路径 / 编辑 / 重命名 / 删除）有两条入口，**不共用同一套显隐策略**：
+文件表每行的四个动作（复制路径 / 编辑 / 重命名 / 删除）有两类入口：行内图标与右键/长按菜单。
 
 | 面 | 操作列 | 显隐 |
 |---|---|---|
-| 桌面（`hover: hover` + `pointer: fine`） | **零宽 sticky** 单元格（`width: 0`，宽度全部让给名称列） | 图标组绝对定位浮在行右缘，`tr:hover` / `tr:focus-within` 显形（`opacity` 淡入）；底色不透明，**左缘用 `::before` + `mask-image` 向左淡出**，不画 `border-left` 硬分界线；横向滚动时仍钉在可视区右缘 |
-| 触屏（无 hover） | 常驻列 `132px` | 常驻——触屏没有 hover，隐藏即不可达 |
+| 桌面 / 触屏（统一） | **零宽 sticky** 单元格（`width: 0`，宽度全部让给名称列） | `tr:focus-within`（键盘 / 读屏焦点）与 `@media (hover: hover)` 下的 `tr:hover` 显形（`opacity` 淡入）；触屏不套用 hover 显形（避免点按后 `:hover` 粘滞），由长按 500ms 菜单兜底，不再保留 132px 常驻列（移动端不挤压名称/时间列） |
 
-- 判据只有一处：`useHoverCapable()` 决定 `.fm-actions-overlay` 类与列宽算式的 `actionsW`，**禁止**再用 `@media` 各判一次（漂移会让算式与渲染错位）。
-- **行高必须显式锁住**：图标组脱离文档流后行高不再由 24px 图标撑起，而虚拟滚动 spacer 按 `FM_ROW_HEIGHT=24` 算 → `.fm-actions-overlay tbody tr { height: 24px }`，改行高须同步 `fileListWindow.ts`。
+- 图标组绝对定位浮在行右缘，底色不透明，**左缘用 `::before` + `mask-image` 向左淡出**，不画 `border-left` 硬分界线；横向滚动时仍钉在可视区右缘。
+- **行高必须显式锁住**：图标组脱离文档流后行高不再由 24px 图标撑起，而虚拟滚动 spacer 按 `FM_ROW_HEIGHT=24` 算 → `.fm-table tbody tr { height: 24px }`，改行高须同步 `fileListWindow.ts`。
 - 可点入口必须是 `<button>`（键盘可聚焦，`focus-within` 才有意义），focus-visible 外框用 `--accent-text`；不可用入口用 `span` + `role="img"` + `aria-label`（span 上的 `aria-label` 需要 role 才被读屏采纳）。
 - 悬浮层静止态图标色用 `--text-secondary`（`--text-faint` 在 `--bg-base` 上仅 2.25:1），hover 色用 `--accent-text` / `--danger-text`，不要用 `--accent` / `--danger`（羊皮纸上 1.9–3.2:1，不过 AA）。
-- 悬浮块底色跟行走：hover 行 `--accent-10`、选中行 `--accent-14` 都是半透明，悬浮块用 `color-mix(in srgb, var(--accent) N%, var(--bg-base))` 换成等价不透明色；触屏 sticky 操作列在选中行上同理要不透明。
+- 悬浮块底色跟行走：hover 行 `--accent-10`、选中行 `--accent-14` 都是半透明，悬浮块用 `color-mix(in srgb, var(--accent) N%, var(--bg-base))` 换成等价不透明色。
 - **边缘用淡出而非硬线**：悬浮块左侧 28px 的羽化带用 `background-color: inherit`（自动跟随三态底色）+ `mask-image: linear-gradient(to left, #000, transparent)`；`mask-image` 不支持时退化为同色实块。羽化带 `pointer-events: none`，不拦底下的点击与选区。
 - 右键（桌面）/ 长按 500ms（触屏）弹 `ContextMenu`（§6.3），条目与图标列同源；目录与超限文件不出「编辑」项；右键未选中的行先收敛选中，行内改名进行中不弹菜单。
 

@@ -53,6 +53,10 @@ Prefix each entry with the area it affects:
 
 - [frontend] 移动端底部导航栏右侧新增淡化的沉浸模式（全屏）切换按钮：44×44 触控目标、默认 0.8 透明度不抢主 tab 焦点（两主题对比度均 ≥3:1），hover / 按下 / 聚焦时提亮，激活态换为退出全屏图标并着色强调；全屏能力不可用时与设置页同口径隐藏 (`frontend/src/components/Layout/MobileNav.tsx`、`frontend/src/components/FileManager/icons.tsx`、`frontend/src/index.css`、`frontend/src/locales/{en,zh}/translation.json`) (2026-12-19 07:46)
 
+### Fixed
+
+- [frontend] 移动端文件表不再保留 132px 常驻「操作」列：触屏与桌面统一为零宽 sticky 悬浮（桌面 hover / 键盘焦点显形，触屏用行级长按菜单执行复制/编辑/重命名/删除），名称与修改时间列不再被操作列挤压，390px 宽下三列可完整显示 (`frontend/src/components/FileManager/FileManager.tsx`、`fileTableLayout.ts`、`frontend/src/hooks/useMediaQuery.ts`、`frontend/src/index.css`) (2026-12-19 04:30)
+
 ## [0.3.10] - 2026-12-19
 
 ### Changed

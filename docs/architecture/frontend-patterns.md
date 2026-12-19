@@ -946,25 +946,25 @@ Section 拆分原则同构（2026-08-03 `Sidebar.tsx` 拆分确立，实施计�
 
 **约定**：
 
-- **桌面 / 触屏二选一，判据只有一处**：`useHoverCapable()`
-  （`(hover: hover) and (pointer: fine)`）同时决定 `.fm-actions-overlay` 类与列宽
-  算式的 `actionsW`（桌面 0 / 触屏 `FM_COL.actions`）。**禁止**再用 `@media` 各判
-  一次——两处判据漂移会让「算式按 132 预算、渲染按 0 布局」错位。
-- **零宽 sticky 单元格**：桌面把该列 `<col>` 宽度设为 0、单元格 `width:0; min-width:0;
-  padding:0; overflow:visible`，保留 `position: sticky; right: 0`——不占布局宽度，
-  但横向滚动时仍钉在可视区右缘（X17 的「sticky 操作列兜住操作性」不丢）。图标组
-  `position: absolute; right: 0; top: 50%` 浮在行右缘，`tr:hover` /
-  `tr:focus-within` 显形。
+- **所有指针形态统一零宽悬浮**（2026-12-19 起不再按 hover 能力分叉）：操作列
+  `<col>` 宽度恒为 0，单元格 `width:0; min-width:0; padding:0; overflow:visible`，
+  保留 `position: sticky; right: 0`——不占布局宽度，但横向滚动时仍钉在可视区右缘
+  （X17 的「sticky 操作列兜住操作性」不丢）。列宽算式不再为操作列扣预算
+  （`FM_COL.actions` 已删除）。图标组 `position: absolute; right: 0; top: 50%`
+  浮在行右缘；hover 显形规则必须包在 `@media (hover: hover)` 里（触屏点按后 `:hover`
+  会粘滞，否则点过的行会重新浮出可点操作层——同 `index.css` 抽屉拖拽条先例），
+  `tr:focus-within`（键盘 / 读屏焦点）显形不受此限。
+- **触屏不保留常驻列**：触屏没有 hover，但行级长按 500ms 弹的菜单（与右键共用
+  `openRowMenu`，见「会话行上下文菜单与批量选择态」）已是完整兜底；曾保留的 132px
+  常驻列会在移动端挤压名称/时间列（2026-12-13 方案中「文件行没有长按菜单可兜底」
+  的前提已失效，2026-12-19 用户实机反馈后移除）。
 - **行高不变式必须同步**：图标组脱离文档流后行高不再由 24px 图标撑起，而虚拟滚动
   的 spacer 按 `FM_ROW_HEIGHT`（`fileListWindow.ts`）算——必须显式锁行高
-  （`.fm-actions-overlay tbody tr { height: 24px }`），否则大目录会错位 / 露白。
+  （`.fm-table tbody tr { height: 24px }`），否则大目录会错位 / 露白。
   改任一处都要同步另一处（index.css 行高注释 ↔ `FM_ROW_HEIGHT`）。
-- **触屏保持常驻列**：触屏没有 hover，悬浮等于不可达；文件行也没有长按菜单可兜底
-  （只有单击选中、双击进目录）。混合设备按主指针判定。
 - **悬浮底色跟行走**：hover 行是 `--accent-10`、选中行是 `--accent-14`（都半透明），
   悬浮块用 `color-mix(in srgb, var(--accent) N%, var(--bg-base))` 换成等价不透明色，
-  否则既盖不住被遮住的列，又会在行上形成异色补丁。触屏 sticky 操作列在选中行上同理
-  要不透明（否则横向溢出时相邻列会从底下透出来）。
+  否则既盖不住被遮住的列，又会在行上形成异色补丁。
 - **入口必须是 `<button>`**：键盘可聚焦，`tr:focus-within` 才真的有意义；不可用入口
   用 `span` + `role="img"` + `aria-label`（span 上的 `aria-label` 需要 role 才被读屏
   采纳）。

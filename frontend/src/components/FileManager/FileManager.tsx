@@ -21,7 +21,6 @@ import { FM_COL, FM_COL_CHECKBOX, fitFileTableColumns, type FileTableColWidths }
 import { triggerBump } from '../../utils/pixelAnimations'
 import { ContextMenu, type ContextMenuItem, type ContextMenuPoint } from '../Common/ContextMenu'
 import { useLongPress, LONG_PRESS_CLICK_SUPPRESS_MS } from '../../hooks/useLongPress'
-import { useHoverCapable } from '../../hooks/useMediaQuery'
 import { hapticTap } from '../../utils/haptics'
 import { FolderSprite, FileSprite, FileCodeSprite } from '../PixelUI/PixelSprites'
 import { useFileDrag } from './useFileDrag'
@@ -205,11 +204,8 @@ export function FileManager() {
   const [dragOver, setDragOver] = useState(false)
   const [colWidths, setColWidths] = useState<FileTableColWidths>({ name: 300, mtime: FM_COL.mtime, size: FM_COL.size })
   const [nameColAuto, setNameColAuto] = useState(true)
-  // 桌面（可 hover）把操作列变成零宽 sticky 的行内悬浮，触屏保留常驻列。
-  // 判据只此一处：样式挂在 `.fm-actions-overlay` 类上，列宽算式用同一个值，
-  // 不再用 @media 各判一次（两处判据漂移会让算式与渲染错位）。
-  const hoverCapable = useHoverCapable()
-  const actionsColWidth = hoverCapable ? 0 : FM_COL.actions
+  // 操作列恒为零宽 sticky 悬浮单元格：桌面 hover / 键盘 focus 显形，触屏靠长按菜单，
+  // 不再为触屏保留常驻操作列（会挤压名称/时间列并造成移动端横向裁切）。
   // 行级动作菜单（右键 / 长按）：与图标列同一组动作，桌面与触屏共用。
   const [rowMenu, setRowMenu] = useState<{ point: ContextMenuPoint; items: ContextMenuItem[] } | null>(null)
   // 菜单条目闭包持有打开时的路径；列表刷新（SSE / 手动）后条目可能已失效，关掉。
@@ -473,7 +469,6 @@ export function FileManager() {
         const next = fitFileTableColumns(
           el.clientWidth,
           downloadMode ? FM_COL_CHECKBOX : 0,
-          actionsColWidth,
         )
         return cw.name === next.name && cw.mtime === next.mtime && cw.size === next.size
           ? cw
@@ -483,7 +478,7 @@ export function FileManager() {
     const ro = new ResizeObserver(fit)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [nameColAuto, fileDragTableRef, downloadMode, actionsColWidth])
+  }, [nameColAuto, fileDragTableRef, downloadMode])
 
   // SSE-driven refresh: debounce 防抖，把窗口内多次事件收敛为一次全量刷新
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -1441,7 +1436,7 @@ export function FileManager() {
                 溢出被 sticky 遮挡，X17）；手动态保持无宽度的 auto 布局，
                 D5 的「调列不互挤」行为不变。 */}
             <table
-              className={`${nameColAuto ? 'fm-table fm-table-fit' : 'fm-table'}${hoverCapable ? ' fm-actions-overlay' : ''}`}
+              className={nameColAuto ? 'fm-table fm-table-fit' : 'fm-table'}
               style={nameColAuto ? { width: '100%' } : undefined}
             >
               <colgroup>
@@ -1449,7 +1444,8 @@ export function FileManager() {
                 <col ref={(el) => { colRefs.current.name = el }} style={{ width: colWidths.name }} />
                 <col ref={(el) => { colRefs.current.mtime = el }} style={{ width: colWidths.mtime }} />
                 <col ref={(el) => { colRefs.current.size = el }} style={{ width: colWidths.size }} />
-                <col style={{ width: actionsColWidth }} />
+                {/* 零宽 sticky 操作列：不占布局宽度，图标组绝对定位浮在行右缘 */}
+                <col style={{ width: 0 }} />
               </colgroup>
               <thead>
                 <tr>
@@ -1565,9 +1561,8 @@ export function FileManager() {
                       <td className="fm-td-time" title={formatTime(f.mtime)}><bdi dir="ltr">{formatTime(f.mtime)}</bdi></td>
                       <td className="fm-td-size" title={isDir ? undefined : formatSize(f.size)}>{isDir ? '-' : formatSize(f.size)}</td>
                       <td className="fm-td-actions-cell">
-                        {/* 触屏：常驻列（无 hover，隐藏即不可达）。桌面
-                            （.fm-actions-overlay）：零宽 sticky 单元格，组内图标在
-                            hover / focus-within 时浮在行右缘，宽度全部让给名称列。 */}
+                        {/* 零宽 sticky 单元格：图标组在 hover / focus-within 时浮在行右缘
+                            （宽度全部让给名称列）；触屏无 hover，由长按上的同一组动作菜单兜底。 */}
                         <div className="fm-act-group">
                           <button
                             type="button"
