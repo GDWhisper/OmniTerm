@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from 'react'
 import type { ChatMessage } from '../../stores/chatStore'
+import { sliceCodeUnits } from '../../utils/textSlice'
 
 /**
  * 提问导航的共用数据层：从当前已加载窗口派生「已送达用户消息」书签，并在
@@ -38,14 +39,6 @@ const PREVIEW_SCAN_CHARS = 512
 
 /** 判定「当前提问」的视线位置：消息区顶部往下 35% 处。 */
 const ACTIVE_LINE_RATIO = 0.35
-
-/** 按 UTF-16 code unit 截断，但不把代理对（emoji / 扩展 B）切成孤立半字符。 */
-function sliceCodeUnits(text: string, max: number): string {
-  if (text.length <= max) return text
-  const code = text.charCodeAt(max - 1)
-  const splitsPair = code >= 0xd800 && code <= 0xdbff
-  return text.slice(0, splitsPair ? max - 1 : max)
-}
 
 /** 正文压平成单行预览，并按 code point 做字符上限（末尾 `…` 明示被截断）。 */
 function promptPreview(message: ChatMessage, attachmentLabel: string): string {
