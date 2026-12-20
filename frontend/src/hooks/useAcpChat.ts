@@ -20,6 +20,7 @@ import { utf8Bytes } from '../utils/textBytes'
 import { permDecisionNoticeExempt } from '../utils/permTimeout'
 import { clearChatScrollMemory } from '../utils/chatScrollMemory'
 import { isFrameWrapperParsed } from '../utils/storedMessages'
+import { formatAcpRxDebug, formatAcpRxType } from '../utils/acpRxDebug'
 
 export type AcpConnectionState = 'connecting' | 'connected' | 'disconnected' | 'error'
 
@@ -1990,7 +1991,14 @@ export function useAcpChat({ sessionId }: UseAcpChatOptions): UseAcpChatResult {
           break
         default:
           // 未识别的帧类型：不静默吞掉，记录以便发现协议/版本漂移或 agent 私有扩展。
-          console.warn('[ACP RX] unknown frame type:', (frame as { type?: unknown }).type, frame)
+          console.warn(
+            '[ACP RX] unknown frame type:',
+            formatAcpRxType((frame as { type?: unknown }).type),
+            '[keys]',
+            Object.keys(frame)
+              .slice(0, 8)
+              .join(','),
+          )
           break
       }
     }
@@ -2044,7 +2052,10 @@ export function useAcpChat({ sessionId }: UseAcpChatOptions): UseAcpChatResult {
           useChatStore.getState().setError(sid, 'malformed frame')
           return
         }
-        if (import.meta.env.DEV) console.debug('[ACP RX]', frame.type, ev.data)
+        if (import.meta.env.DEV) {
+          const { type, payload } = formatAcpRxDebug(frame.type, ev.data)
+          console.debug('[ACP RX]', type, payload)
+        }
 
         // hydrate 门控：GET /messages 落定前，会改动消息列表的帧（session_update /
         // turn_snapshot / turn_state / prompt_* / replay_start / replay_end，见
