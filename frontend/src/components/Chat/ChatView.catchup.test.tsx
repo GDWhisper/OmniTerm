@@ -386,6 +386,35 @@ describe('ChatView resume catch-up fallbacks (2026-10-04 勘误)', () => {
     expect(catchUpCalls()).toHaveLength(0)
     expect(useChatStore.getState().states[SESSION_ID].needsCatchUp).toBe(true)
   })
+
+  it('隐藏态挂载的错峰定时器执行时不抢跑，回到可见后补拉一次', async () => {
+    seedChatMessages([userMsg('u1', 'q', { createdAt: 1_000 })])
+    useChatStore.getState().setNeedsCatchUp(SESSION_ID, true)
+    setDocumentHidden(true)
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({ messages: [offlineRow] }),
+    })
+
+    renderView()
+    // flushCatchUp 推进一拍宏任务：挂载排定的 setTimeout(0) 必在 hidden 期间执行。
+    await flushCatchUp()
+
+    expect(catchUpCalls()).toHaveLength(0)
+    expect(useChatStore.getState().states[SESSION_ID].needsCatchUp).toBe(true)
+
+    setDocumentHidden(false)
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await flushCatchUp()
+
+    expect(catchUpCalls()).toHaveLength(1)
+    expect(useChatStore.getState().states[SESSION_ID].needsCatchUp).toBe(false)
+    expect(
+      useChatStore.getState().states[SESSION_ID].messages.map((m) => m.id),
+    ).toEqual(['u1', 'row-a'])
+  })
 })
 
 /**

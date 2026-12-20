@@ -396,7 +396,9 @@ export function ChatView() {
   const hiddenAtRef = useRef<number | null>(null)
   const catchUpIfNeeded = useCallback(async () => {
     const sid = activeSessionId
-    if (!sid || catchUpInFlightRef.current) return
+    // 隐藏态不抢跑：挂载/事件排定的错峰定时器可能在页面已隐藏后才执行，
+    // 必须在此按执行时刻的可见性重新判定，而不是只在排定入口检查。
+    if (!sid || catchUpInFlightRef.current || document.hidden) return
     const st = useChatStore.getState().states[sid]
     // loadingHistory = 上拉分页在飞：补拉与其互斥（两请求都动消息列表 + 滚动锚点，
     // 并发落定顺序不可控）。补拉失败保留标记，下次事件重试，无损失。

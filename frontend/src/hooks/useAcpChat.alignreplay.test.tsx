@@ -108,6 +108,7 @@ describe('manual restore — replay sync aligns to existing rows (no duplicate I
     })
     root = null
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
   })
 
   const mount = () => {
@@ -247,6 +248,9 @@ describe('manual restore — replay sync aligns to existing rows (no duplicate I
   it('replay overflow keeps existing messages, skips sync, and emits tooLarge notice', () => {
     // P1 有界累积：重放缓冲超过条数上限后清空暂存并置 overflow，replay_end
     // 不写回、保留 hydrate 现有消息，只补一条本地 system 告知（不落库）。
+    // 20k 帧逐帧 console.debug 在 CI 下会淹没 stdout/转发管道（实测 frontend
+    // job 卡死在日志洪泛中途），本测试只验证 overflow 语义，静音该日志。
+    vi.spyOn(console, 'debug').mockImplementation(() => {})
     const ws = mount()
     act(() => {
       ws.onopen?.()
