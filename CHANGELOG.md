@@ -47,6 +47,14 @@ Prefix each entry with the area it affects:
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- [backend] 文件搜索不再跳过所有隐藏项：隐藏文件与隐藏目录可按名称命中，显式指向隐藏路径（如 `.gemini/settings`）时进入对应隐藏子树，普通查询仍不遍历隐藏目录以免大隐藏树耗尽扫描预算（`src/fs/mod.rs`） (2026-12-25 00:14)
+
+---
+
 ## [0.3.11] - 2026-12-19
 
 ### Added
