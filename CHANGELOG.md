@@ -51,6 +51,7 @@ Prefix each entry with the area it affects:
 
 ### Fixed
 
+- [frontend] ACP 发送中的「取消 / 排队」移入与发送按钮同列的右侧动作区（宽屏跨两行时上下堆叠、其余并排自适应宽度），配置栏宽度不再随发送状态切换而跳动 (`frontend/src/components/Chat/ChatInput.tsx`、`frontend/src/index.css`) (2026-12-25 01:23)
 - [backend] 文件搜索不再跳过所有隐藏项：隐藏文件与隐藏目录可按名称命中，显式指向隐藏路径（如 `.gemini/settings`）时进入对应隐藏子树，普通查询仍不遍历隐藏目录以免大隐藏树耗尽扫描预算（`src/fs/mod.rs`） (2026-12-25 00:14)
 
 ---

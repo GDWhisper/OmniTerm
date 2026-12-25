@@ -3155,24 +3155,61 @@ input[type="range"]:active::-webkit-slider-thumb {
 .chat-input.has-extras .chat-input-main {
   padding-top: 0;
 }
-.chat-send-btn {
+.chat-send-btn,
+.chat-sending-actions {
   grid-column: 2;
   grid-row: 2;
   align-self: end;
+  margin: 8px 12px 8px 0;
+  flex-shrink: 0;
+}
+.chat-send-btn {
   width: 36px;
   height: 36px;
-  margin: 8px 12px 8px 0;
   padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-size: 11px;
   letter-spacing: 0.02em;
-  flex-shrink: 0;
+}
+/* 发送中占用与发送按钮相同的右侧列（取消 + 排队），配置栏宽度不随状态切换跳动。
+   并排模式按内容自适应（最小 72px），否则英文 Cancel/Queue 在 34px 等分格里溢出；
+   跨两行堆叠时固定 72px 与发送按钮同宽。 */
+.chat-sending-actions {
+  width: auto;
+  min-width: 72px;
+  height: 36px;
+  display: flex;
+  gap: 4px;
+}
+.chat-sending-actions > button {
+  flex: 0 0 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 0;
+  font-family: var(--reader-font);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.chat-sending-actions > button:disabled {
+  cursor: not-allowed;
 }
 @container chat-composer (min-width: 600px) {
   .chat-send-btn {
     width: 72px;
+    font-size: 12px;
+    letter-spacing: 0.04em;
+  }
+  .chat-sending-actions > button {
     font-size: 12px;
     letter-spacing: 0.04em;
   }
@@ -3182,18 +3219,29 @@ input[type="range"]:active::-webkit-slider-thumb {
     .chat-input.has-config-toolbar .config-toolbar {
       grid-column: 1;
     }
-    .chat-input.has-config-toolbar .chat-send-btn {
+    .chat-input.has-config-toolbar .chat-send-btn,
+    .chat-input.has-config-toolbar .chat-sending-actions {
       grid-row: 2 / span 2;
       align-self: stretch;
-      width: 72px;
       height: auto;
       margin: 8px 12px 8px 0;
+    }
+    .chat-input.has-config-toolbar .chat-send-btn {
       font-size: 13px;
       letter-spacing: 0.06em;
     }
+    .chat-input.has-config-toolbar .chat-sending-actions {
+      width: 72px;
+      flex-direction: column;
+    }
+    .chat-input.has-config-toolbar .chat-sending-actions > button {
+      flex: 1 1 0;
+      padding: 0;
+    }
   }
 }
-.chat-input.has-extras .chat-send-btn {
+.chat-input.has-extras .chat-send-btn,
+.chat-input.has-extras .chat-sending-actions {
   margin-top: 0;
 }
 .chat-input.is-mobile .chat-input-extras {
@@ -3205,7 +3253,8 @@ input[type="range"]:active::-webkit-slider-thumb {
 .chat-input.is-mobile.has-extras .chat-input-main {
   padding-top: 0;
 }
-.chat-input.is-mobile .chat-send-btn {
+.chat-input.is-mobile .chat-send-btn,
+.chat-input.is-mobile .chat-sending-actions {
   margin-right: 10px;
 }
 

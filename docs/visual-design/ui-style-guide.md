@@ -871,6 +871,12 @@ min-height 44px）、根菜单/下钻面板为配置栏上方全宽浮层、行�
   两格（72×约 80px，`grid-row: 2 / span 2`），配置栏让出右侧列；
 - 宽 ≥600px 但高 <640px：72×36 留在输入行右侧，配置栏恢复整行宽；
 - 宽 <600px（移动端窄栏）：36×36 留在输入行右侧，配置栏整行宽。
+
+**发送中（`.chat-sending-actions`）**：取消 + 排队不进输入行，占用与发送按钮相同
+的右侧列（同 grid 定位/跨行规则）。宽 ≥600px 且高 ≥640px 且存在配置栏时纵向跨
+两行、上下堆叠平分高度，宽固定 72px 与发送按钮同宽；其余情况并排，宽度按两枚
+按钮文案自适应（最小 72px——英文 Cancel/Queue 放不进 36px 发送按钮的窄列）。
+配置栏宽度在发送前后保持一致、不随状态切换跳动。
 容器查询挂在 `.chat-input`（`container-type: inline-size; container-name: chat-composer`），
 高度条件用 `@media (min-height: 640px)` 包裹 `@container`；`container-type` 会创建
 stacking context，故 `.chat-input` 显式 `position: relative; z-index: 30` 以保证配置
