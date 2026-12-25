@@ -49,6 +49,10 @@ Prefix each entry with the area it affects:
 
 ## [Unreleased]
 
+---
+
+## [0.3.12] - 2026-12-25
+
 ### Fixed
 
 - [frontend] 修复无语言标记的 ``` 围栏代码块被当成行内代码渲染：换行折叠导致 ASCII 图被折行打散，且没有 oneDark 深色底、复制按钮与横向滚动；围栏块改由 `pre` renderer 统一接管，代码块采用 `READER_FONT`（同源 `--reader-font`）、硬角且长行不折行，Markdown 链接改用 `--accent-text` 提升羊皮纸对比度，增强聊天气泡标题层级并补回文件预览列表符号 (`frontend/src/components/Common/MarkdownCore.tsx`、`frontend/src/components/Chat/Markdown.tsx`、`frontend/src/components/FileManager/MarkdownPreview.tsx`、`frontend/src/index.css`) (2026-12-25 02:15)
