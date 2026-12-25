@@ -1,4 +1,4 @@
-import { useMemo, type CSSProperties, type ReactNode } from 'react'
+import { Children, isValidElement, useMemo, type CSSProperties, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useTranslation } from 'react-i18next'
@@ -36,34 +36,80 @@ export function MarkdownLink({ href, children }: { href?: string; children?: Rea
     return (
       <a
         href={href}
+        className="md-link"
         onClick={(e) => {
           e.preventDefault()
           const rewritten = rewriteLocalUrl(href)
           if (rewritten) window.open(rewritten, '_blank', 'noopener')
         }}
-        style={{ color: 'var(--accent)' }}
       >
         {children}
       </a>
     )
   }
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>
+    <a href={href} className="md-link" target="_blank" rel="noopener noreferrer">
       {children}
     </a>
   )
 }
 
+const LANGUAGE_CLASS_RE = /(?:^|\s)language-([^\s]+)/
+
+/**
+ * 常见围栏语言标记 → Prism 语言名。旧正则 `/language-(\w+)/` 对 `c++`/`c#`
+ * 会截成 `c`（至少按 C 高亮）；新正则完整捕获后反而因 Prism 不认带符号名
+ * 回落为纯文本，故显式归一，同时统一小写（```JS 也常见）。
+ */
+const LANGUAGE_ALIASES: Record<string, string> = {
+  'c++': 'cpp',
+  'c#': 'csharp',
+  'f#': 'fsharp',
+  'objective-c': 'objectivec',
+  'objc': 'objectivec',
+  plaintext: 'text',
+  txt: 'text',
+}
+
+function normalizeLanguage(raw: string | undefined): string | undefined {
+  if (!raw) return undefined
+  const lower = raw.toLowerCase()
+  return LANGUAGE_ALIASES[lower] ?? lower
+}
+
+/**
+ * oneDark 派生主题：保留配色，只修正与项目约定不一致的三处——
+ * 1. 字体栈换 READER_FONT（含 CJK 等宽回退），与界面其余等宽文本一致；
+ * 2. 圆角归 0（ui-style-guide §6 / §7.8 全局硬角）；
+ * 3. overflow-wrap 归 normal：否则会继承 `.chat-markdown` / `.file-markdown`
+ *    的 anywhere，长代码行被折断而不是横向滚动。
+ */
+const PRISM_PRE_SELECTOR = 'pre[class*="language-"]'
+const PRISM_CODE_SELECTOR = 'code[class*="language-"]'
+const CODE_BLOCK_THEME: { [key: string]: CSSProperties } = {
+  ...oneDark,
+  [PRISM_PRE_SELECTOR]: {
+    ...oneDark[PRISM_PRE_SELECTOR],
+    fontFamily: READER_FONT,
+    borderRadius: 0,
+    overflowWrap: 'normal',
+  },
+  [PRISM_CODE_SELECTOR]: {
+    ...oneDark[PRISM_CODE_SELECTOR],
+    fontFamily: READER_FONT,
+  },
+}
+
 /**
  * 围栏代码块（fenced code block）的渲染。
  *
- * 抽成独立导出供「只接管行内 `code` 的容器」复用：react-markdown 的 components
- * 按 HTML tag 一对一接管，**没有「放行走内、其余交给默认」的语义** —— 同一 `code`
- * key 的自定义 renderer 返回 `undefined` 时整块代码连同其内容一起消失
- * （表现为「带代码块的 agent 气泡整条不显示」）。故行内点击增强过的容器必须显式
- * 调回这里渲染围栏块，而不是回退默认 renderer。
+ * 所有围栏块统一由 `pre` renderer 接管（见 `makeComponents`）：react-markdown
+ * 把围栏块渲染为 `<pre><code>`，但**无语言标记的围栏块没有 `language-*`
+ * className**——曾按 className 判定导致裸 ``` 块被当成行内代码渲染（浅色
+ * 行内底、无换行保留、无高亮/复制按钮，ASCII 图被折行打散）。不要退回按
+ * `code` 的 className 判定，也不要把 `pre` 放回默认 renderer。
  */
-export function FencedCodeBlock({
+function FencedCodeBlock({
   className,
   children,
 }: {
@@ -71,7 +117,7 @@ export function FencedCodeBlock({
   children?: ReactNode
 }) {
   const { t } = useTranslation()
-  const match = /language-(\w+)/.exec(className || '')
+  const language = normalizeLanguage(LANGUAGE_CLASS_RE.exec(className ?? '')?.[1])
   const codeStr = String(children).replace(/\n$/, '')
   return (
     // 复制角标的定位父元素：外层不滚动（横向滚动在 SyntaxHighlighter 的 pre 里），
@@ -81,12 +127,12 @@ export function FencedCodeBlock({
           规则自带 overflow:auto，这里补 data-x-scroll 让移动端切屏手势抬手
           （index.css 同步放开 touch-action）。 */}
       <SyntaxHighlighter
-        style={oneDark}
-        language={match?.[1] ?? 'text'}
+        style={CODE_BLOCK_THEME}
+        language={language ?? 'text'}
         PreTag="div"
         className="native-scrollbar"
         data-x-scroll=""
-        customStyle={{ margin: 0, fontSize: '0.923em' }}
+        customStyle={{ margin: 0, fontSize: '0.923em', padding: '10px 12px' }}
       >
         {codeStr}
       </SyntaxHighlighter>
@@ -105,28 +151,40 @@ export function FencedCodeBlock({
   )
 }
 
+/**
+ * 从 `pre` 的子元素（react-markdown 渲染出的 `<code>` 或容器的自定义
+ * inline-code 组件）上取回原始语言类与文本。`node` 是 react-markdown 注入的
+ * hast 节点，不读取也不转发。
+ */
+function readFencedCode(children: ReactNode): { className?: string; code: ReactNode } {
+  const first = Children.toArray(children)[0]
+  if (isValidElement(first)) {
+    const props = first.props as { className?: string; children?: ReactNode }
+    return { className: props.className, code: props.children ?? '' }
+  }
+  return { className: undefined, code: children ?? '' }
+}
+
 function makeComponents(): Components {
   return {
     // TECH-DEBT: [react-markdown code 组件 props 用 any] | MarkdownCore.tsx | 根因：pnpm 严格 node_modules 使同一 @types/react 经两条路径被 tsc 实例化为两份模块实例，导致显式类型化后 <code {...props}> 触发 Ref/VoidOrUndefinedOnly 双类型不兼容（tsc -b 报错）。去重需调整 pnpm 去重/hoist 策略，超出质量门禁范围。升级路径：对齐 @types/react 单实例（pnpm dedupe 或 overrides）后改为显式 React.HTMLAttributes 类型并移除本 disable。
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    code({ className, children, ...props }: any) {
-      const match = /language-(\w+)/.exec(className || '')
-      if (match) {
-        return (
-          <FencedCodeBlock className={className}>
-            {children}
-          </FencedCodeBlock>
-        )
-      }
+    code({ className, children, node, ...props }: any) {
+      // node 是 react-markdown 注入的 hast 节点，转发到 DOM 会渲染成
+      // node="[object Object]" 属性。
+      void node
       return (
         <code className={className} style={inlineCodeBaseStyle()} {...props}>
           {children}
         </code>
       )
     },
-    // 围栏代码块由上面的 code renderer 自己出 <pre>，这里剥掉嵌套避免双层容器
+    // 围栏块在 pre 层统一接管：不论有没有 language-* 都要出 FencedCodeBlock。
+    // react-markdown 把围栏块渲染为 <pre><code> 元素树；这里读取 pre 子元素的
+    // props（语言类与原文）后丢弃它，改由 FencedCodeBlock 渲染（见 readFencedCode）。
     pre({ children }) {
-      return <>{children}</>
+      const { className, code } = readFencedCode(children)
+      return <FencedCodeBlock className={className}>{code}</FencedCodeBlock>
     },
     a({ href, children }) {
       return <MarkdownLink href={href}>{children}</MarkdownLink>

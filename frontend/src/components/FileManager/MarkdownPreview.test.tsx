@@ -64,6 +64,7 @@ describe('MarkdownPreview 文档内链接', () => {
   it('点击相对链接 → 回调拿到解析后的绝对路径，并阻止浏览器导航', () => {
     const { container, dispose, onOpenFile } = preview('[guide](./sub/other.md)')
     const link = container.querySelector('a')!
+    expect(link.classList.contains('md-link')).toBe(true)
     const event = new MouseEvent('click', { bubbles: true, cancelable: true })
     act(() => {
       link.dispatchEvent(event)
@@ -76,6 +77,7 @@ describe('MarkdownPreview 文档内链接', () => {
   it('外部链接不拦截，走 MarkdownLink 的新标签策略', () => {
     const { container, dispose, onOpenFile } = preview('[site](https://example.com/)')
     const link = container.querySelector('a')!
+    expect(link.classList.contains('md-link')).toBe(true)
     expect(link.getAttribute('target')).toBe('_blank')
     expect(link.getAttribute('rel')).toContain('noopener')
     link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
@@ -91,6 +93,7 @@ describe('MarkdownPreview 文档内链接', () => {
     expect(heading?.id).toBe('安装步骤')
     expect(decodeURIComponent(anchor.getAttribute('href') ?? '')).toBe('#安装步骤')
     expect(anchor.hasAttribute('target')).toBe(false)
+    expect(anchor.classList.contains('md-link')).toBe(true)
     dispose()
   })
 })
@@ -100,6 +103,13 @@ describe('MarkdownPreview 渲染边界', () => {
     const { container, dispose } = preview('| a | b |\n|---|---|\n| 1 | 2 |')
     expect(container.querySelectorAll('tbody tr').length).toBe(1)
     expect(container.querySelectorAll('th').length).toBe(2)
+    dispose()
+  })
+
+  it('无序/有序列表渲染为 ul/ol，嵌套层级保留（列表符号由 .file-markdown CSS 恢复）', () => {
+    const { container, dispose } = preview('- a\n  - b\n\n1. x')
+    expect(container.querySelectorAll('.file-markdown ul').length).toBe(2)
+    expect(container.querySelector('.file-markdown ol')).toBeTruthy()
     dispose()
   })
 

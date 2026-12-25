@@ -637,13 +637,14 @@ assistant 气泡正文是 react-markdown 渲染，**必须自带一套排版规�
 | 元素 | 规格 |
 |---|---|
 | 段落 `p` | `margin: 0 0 8px` |
-| 标题 `h1`–`h6` | 1.25em → 0.92em 分级，上 10–12px / 下 4–6px，`h5`/`h6` 降为 `--text-secondary`；压住 UA 2em/1.5em（气泡上限 85% 宽撑不下） |
-| 列表 `ul`/`ol` | 恢复符号（`disc`/`decimal`）+ `padding-left: 1.4em`，`li` 各 2px；GFM 任务列表 checkbox 复用 `accent-color: var(--accent)` |
+| 标题 `h1`–`h6` | 1.35em → 0.92em 分级，上 10–14px / 下 4–6px；`h1`/`h2` 带 1px `--border-subtle` 下边线，`h5`/`h6` 降为 `--text-secondary`；压住 UA 2em/1.5em（气泡上限 85% 宽撑不下） |
+| 列表 `ul`/`ol` | 恢复符号（`disc`/`decimal`）+ `padding-left: 1.4em`，嵌套 `ul` 依次 `circle`/`square`，`li` 各 2px；GFM 任务列表 checkbox 复用 `accent-color: var(--accent)`（`.file-markdown` 同样恢复符号） |
+| 链接 `a` | 共用 `.md-link`：`--accent-text` 文字，hover `--accent-text-hover`；聊天常显下划线（`text-underline-offset: 2px`），文件预览沿用既有 hover 才下划线 |
 | 引用 `blockquote` | 左 2px `--wood-dark` 边线 + 10px 缩进，`--text-secondary` |
 | `hr` | 1px `--border-subtle` 分隔线（Preflight 会把 hr 压成 0 高） |
 | 首/尾子元素 | `> :first-child` / `> :last-child` 外边距归零——气泡 padding 已是边界留白，不叠双重 |
 
-间距整体比 `.file-markdown` 紧一档（气泡窄、密度优先）。**流式期仍是 pre-wrap 纯文本降级**（未闭合语法下每帧全量解析的代价），排版规则只对定稿渲染生效；代码块圆角/配色走 MarkdownCore 的 props 与 Prism oneDark，不在此节。
+间距整体比 `.file-markdown` 紧一档（气泡窄、密度优先）。**流式期仍是 pre-wrap 纯文本降级**（未闭合语法下每帧全量解析的代价），排版规则只对定稿渲染生效；围栏代码块（含无语言标记的裸 ```）一律由 `MarkdownCore` 的 `pre` renderer 接管，配色走 Prism oneDark 派生主题（`READER_FONT`，与 `--reader-font` 同源；硬角、`overflow-wrap: normal` 横滑不折行），不在此节。
 
 ### 7.7 拖拽排序视觉（鼠标立即起拖 / 触摸长按，卡片跟随指针）
 
