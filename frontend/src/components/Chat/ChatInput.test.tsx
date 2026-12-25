@@ -383,18 +383,29 @@ describe('ChatInput composer grid', () => {
     expect(props.onSend).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps Cancel and Queue inside the input row while sending', () => {
+  it('moves Cancel and Queue into the right action column while sending', () => {
     render({
       sending: true,
       configToolbar: <div data-testid="config-footer">footer</div>,
     })
-    const row = container.querySelector('.chat-input-row')!
+    const rootEl = container.querySelector<HTMLElement>('.chat-input')!
+    const actions = container.querySelector<HTMLElement>('.chat-sending-actions')!
     expect(container.querySelector('.chat-send-btn')).toBeNull()
+    expect(actions.parentElement).toBe(rootEl)
+    expect(container.querySelector('.chat-input-row')!.contains(actions)).toBe(false)
     expect(container.querySelector('[data-testid="config-footer"]')).toBeTruthy()
 
-    const labels = Array.from(row.querySelectorAll('button')).map((b) => b.textContent)
-    expect(labels).toContain('Cancel')
-    expect(labels).toContain('Queue')
+    const labels = Array.from(actions.querySelectorAll('button')).map((b) => b.textContent)
+    expect(labels).toEqual(['Cancel', 'Queue'])
+  })
+
+  it('keeps sending actions as a root child without config footer', () => {
+    render({ sending: true })
+    const rootEl = container.querySelector<HTMLElement>('.chat-input')!
+    const actions = container.querySelector<HTMLElement>('.chat-sending-actions')!
+    expect(rootEl.classList.contains('has-config-toolbar')).toBe(false)
+    expect(actions.parentElement).toBe(rootEl)
+    expect(container.querySelector('.chat-send-btn')).toBeNull()
   })
 
   it('omits has-config-toolbar when no config footer is supplied', () => {

@@ -75,14 +75,14 @@ export function MarkdownPreview({
       a({ href, children }) {
         // 锚点：heading 已注入 id，交给浏览器原生滚动，不要开新标签
         if (typeof href === 'string' && href.startsWith('#')) {
-          return <a href={href} style={{ color: 'var(--accent)' }}>{children}</a>
+          return <a href={href} className="md-link">{children}</a>
         }
         const abs = typeof href === 'string' ? resolveRelativeRef(baseDir, href) : null
         if (!abs) return <MarkdownLink href={href}>{children}</MarkdownLink>
         return (
           <a
             href={href}
-            style={{ color: 'var(--accent)' }}
+            className="md-link"
             onClick={(e) => {
               e.preventDefault()
               onOpenFile?.(abs)

@@ -170,3 +170,45 @@ describe('Chat Markdown 链接拦截', () => {
     dispose()
   })
 })
+
+// 回归（2026-12-25，用户截图）：聊天气泡里的裸 ``` 围栏块也曾被当成行内代码，
+// ASCII 图换行折叠后被折行打散；围栏块现由 MarkdownCore 的 pre renderer 统一接管。
+describe('Chat Markdown 围栏代码块', () => {
+  it('无语言标记的围栏代码块渲染为代码块而非行内代码', () => {
+    const { container, dispose } = renderMarkdown(
+      <Markdown text={'```\n┌───┐\n│ a │\n└───┘\n```'} />,
+    )
+    expect(container.querySelector('.chat-markdown > code')).toBeNull()
+    const block = container.querySelector('.chat-markdown .md-code-block')
+    expect(block).toBeTruthy()
+    expect(block?.querySelector('[data-x-scroll]')?.textContent).toContain('┌───┐\n│ a │')
+    expect(block?.querySelector('.md-code-copy-btn')).toBeTruthy()
+    dispose()
+  })
+
+  it('带语言标记的围栏代码块只渲染一份代码块', () => {
+    const { container, dispose } = renderMarkdown(<Markdown text={'```ts\nconst a = 1\n```'} />)
+    expect(container.querySelectorAll('.md-code-block')).toHaveLength(1)
+    dispose()
+  })
+
+  it('Markdown 链接携带 md-link 类（走 --accent-text 配色）', () => {
+    const { container, dispose } = renderMarkdown(
+      <Markdown text={'见 [本地](src/main.rs) 与 [官网](https://example.com)'} />,
+    )
+    const links = container.querySelectorAll('a')
+    expect(links).toHaveLength(2)
+    for (const link of links) {
+      expect(link.classList.contains('md-link')).toBe(true)
+    }
+    dispose()
+  })
+
+  it('行内代码不携带 react-markdown 的 node 属性', () => {
+    const { container, dispose } = renderMarkdown(<Markdown text="运行 `npm test` 命令" />)
+    const code = container.querySelector('code')
+    expect(code).toBeTruthy()
+    expect(code?.hasAttribute('node')).toBe(false)
+    dispose()
+  })
+})

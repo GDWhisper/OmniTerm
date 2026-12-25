@@ -1039,46 +1039,44 @@ export function ChatInput({
             <IconPlus width={16} height={16} />
           </button>
         )}
-        {sending && (
-          <>
-            <button
-              onClick={onCancel}
-              className="pixel-press"
-              style={{
-                ...buttonBase,
-                background: 'var(--danger, #FF7B72)',
-                color: '#fff',
-              }}
-            >
-              {t('chat.input.cancel')}
-            </button>
-            <button
-              onClick={handleClickQueue}
-              disabled={!canQueue}
-              className="pixel-press"
-              title={
-                queuedMessage
-                  ? t('chat.input.queueFullTitle')
-                  : hasAttachments
-                    ? t('chat.input.attachNoQueue')
-                    : !text.trim()
-                      ? t('chat.input.queueEmptyTitle')
-                      : t('chat.input.queueTitle')
-              }
-              style={{
-                ...buttonBase,
-                background: canQueue ? 'var(--accent)' : 'var(--bg-elevated)',
-                color: canQueue ? '#fff' : 'var(--text-faint)',
-                cursor: canQueue ? 'pointer' : 'not-allowed',
-              }}
-            >
-              {t('chat.input.queue')}
-            </button>
-          </>
-        )}
         </div>
       </div>
       {configToolbar}
+      {sending && (
+        <div className="chat-sending-actions">
+          <button
+            onClick={onCancel}
+            className="pixel-press"
+            style={{
+              background: 'var(--danger, #FF7B72)',
+              color: '#fff',
+            }}
+          >
+            {t('chat.input.cancel')}
+          </button>
+          <button
+            onClick={handleClickQueue}
+            disabled={!canQueue}
+            className="pixel-press"
+            title={
+              queuedMessage
+                ? t('chat.input.queueFullTitle')
+                : hasAttachments
+                  ? t('chat.input.attachNoQueue')
+                  : !text.trim()
+                    ? t('chat.input.queueEmptyTitle')
+                    : t('chat.input.queueTitle')
+            }
+            style={{
+              background: canQueue ? 'var(--accent)' : 'var(--bg-elevated)',
+              color: canQueue ? '#fff' : 'var(--text-faint)',
+              cursor: canQueue ? 'pointer' : 'not-allowed',
+            }}
+          >
+            {t('chat.input.queue')}
+          </button>
+        </div>
+      )}
       {!sending && (
         <button
           onClick={handleClickSend}

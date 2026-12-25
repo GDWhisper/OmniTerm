@@ -5,7 +5,7 @@ import { READER_FONT } from '../../utils/fonts'
 import { inlineCodeBaseStyle } from '../../utils/inlineCodeStyle'
 import { parseLocalFilePath, isLikelyPathString } from '../../utils/path'
 import { revealReportedPath } from '../../utils/reportedPath'
-import { MarkdownCore, MarkdownLink, FencedCodeBlock } from '../Common/MarkdownCore'
+import { MarkdownCore, MarkdownLink } from '../Common/MarkdownCore'
 
 /**
  * 聊天气泡内超链接组件。
@@ -24,8 +24,8 @@ function ChatLink({ href, children }: { href?: string; children?: React.ReactNod
     return (
       <a
         href={href}
+        className="md-link"
         title={t('chat.msg.openFile')}
-        style={{ color: 'var(--accent)', cursor: 'pointer' }}
         onClick={(e) => {
           e.preventDefault()
           revealReportedPath(filePath)
@@ -64,7 +64,7 @@ function ChatInlineCode({
     ...(isPath
       ? {
           cursor: 'pointer',
-          color: 'var(--accent)',
+          color: 'var(--accent-text)',
           textDecoration: 'underline',
           textUnderlineOffset: '2px',
         }
@@ -98,9 +98,11 @@ function ChatInlineCode({
  * 外层 memo：同一消息的历史 text block 引用稳定，重渲染时跳过 react-markdown。
  *
  * 渲染实现见 `Common/MarkdownCore`（与文件抽屉预览共用）；这里只保留聊天特有的
- * streaming 降级与路径点击态。圆角曾以 codeRadius/inlineCodeRadius 传 6/3 的
- * 历史值（与 UI 规范 §6 的 radius 0 不一致的既有偏差），已随气泡像素化一并
- * 归零——规格见 ui-style-guide §7.8，勿在此重新引入非零圆角。
+ * streaming 降级与路径点击态。围栏代码块由 MarkdownCore 的 `pre` renderer 统一
+ * 接管（包括无语言标记的裸 ``` 块），本组件不再按 `code` 的 className 分流。
+ * 圆角曾以 codeRadius/inlineCodeRadius 传 6/3 的历史值（与 UI 规范 §6 的
+ * radius 0 不一致的既有偏差），已随气泡像素化一并归零——规格见 ui-style-guide
+ * §7.8，勿在此重新引入非零圆角。
  */
 export const Markdown = memo(function Markdown({ text, streaming }: { text: string; streaming?: boolean }) {
   const components = useMemo<Components>(
@@ -109,17 +111,13 @@ export const Markdown = memo(function Markdown({ text, streaming }: { text: stri
         return <ChatLink href={href}>{children}</ChatLink>
       },
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      code({ className, children, ...props }: any) {
-        // 围栏代码块（带 language-*）：显式调回 MarkdownCore 的 FencedCodeBlock。
-        // **不能 `return undefined`** 委派默认 renderer —— 同一 `code` key 被接管后返回
-        // undefined 会让整块代码连同内容一起消失（曾表现为「带路径的 agent 气泡整条不显示」）。
-        if (className?.includes('language-')) {
-          return (
-            <FencedCodeBlock className={className}>
-              {children}
-            </FencedCodeBlock>
-          )
-        }
+      code({ className, children, node, ...props }: any) {
+        // node 是 react-markdown 注入的 hast 节点，转发到 DOM 会渲染成
+        // node="[object Object]" 属性。围栏块由 MarkdownCore 的 pre renderer
+        // 读取 pre 子元素 props 后接管，这里统一按行内代码渲染即可（不能
+        // return undefined：同一 code key 被接管后返回 undefined 会让整块
+        // 代码连同内容一起消失）。
+        void node
         return (
           <ChatInlineCode className={className} {...props}>
             {children}

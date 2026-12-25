@@ -736,20 +736,9 @@ const MAX_SEARCH_SCAN_ENTRIES: usize = 100_000;
 /// 搜索最大递归深度。
 const MAX_SEARCH_DEPTH: usize = 8;
 
-const SKIP_DIRS: &[&str] = &[
-    "node_modules",
-    ".git",
-    "target",
-    "__pycache__",
-    ".venv",
-    "venv",
-    ".next",
-    ".nuxt",
-    "dist",
-    "build",
-    ".cache",
-    "vendor",
-];
+/// 无条件跳过的重型目录（仅非隐藏项；隐藏目录统一由 [`should_descend_hidden_dir`] 控制）。
+const SKIP_DIRS: &[&str] =
+    &["node_modules", "target", "__pycache__", "venv", "dist", "build", "vendor"];
 
 struct SearchBudget {
     scanned: usize,
@@ -779,6 +768,21 @@ pub async fn search_files(base: &Path, rel_path: &str, query: &str) -> Result<Se
     results.sort_by_cached_key(|e| e.rel_path.as_deref().unwrap_or(&e.name).to_lowercase());
 
     Ok(SearchResults { files: results, truncated: budget.hit_limit })
+}
+
+/// 查询是否显式指向隐藏项：任一路径段以 `.` 开头且具有实际名称（如 `.gemini` / `src/.env`）。
+///
+/// 隐藏项本身始终参与匹配（可见目录下的 `.env` 等能被搜到）；只有递归进入隐藏
+/// 目录才需要此条件，避免普通查询被 `.cache`、`.local` 之类的大隐藏树吃光扫描预算。
+/// `"."` / `".."` 这类无名称段不算指向隐藏路径（`@.` 补全会实时触发搜索），且要求
+/// 路径段与目录名**完全相等**：短前缀（如 `.c` → `.cache`）会命中无关大隐藏树。
+/// `query` 由调用方保证已小写化。
+fn should_descend_hidden_dir(dir_name: &str, query: &str) -> bool {
+    let dir_lower = dir_name.to_lowercase();
+    query
+        .split('/')
+        .filter(|seg| seg.starts_with('.') && seg.len() > 1 && *seg != "..")
+        .any(|seg| dir_lower == seg)
 }
 
 /// Recursive search with result / scan / depth limits.
@@ -813,9 +817,14 @@ fn search_recursive<'a>(
             budget.scanned += 1;
 
             let name = entry.file_name().to_string_lossy().to_string();
+            let hidden = name.starts_with('.');
 
-            // Skip hidden entries and common heavy directories
-            if name.starts_with('.') || SKIP_DIRS.contains(&name.as_str()) {
+            // 空查询（如 @ 补全）不返回隐藏项，避免隐藏文件靠排序挤占前 N 条
+            if query.is_empty() && hidden {
+                continue;
+            }
+            // Skip common heavy directories；隐藏项不在此处一刀切跳过（见 should_descend_hidden_dir）
+            if SKIP_DIRS.contains(&name.as_str()) {
                 continue;
             }
 
@@ -827,6 +836,8 @@ fn search_recursive<'a>(
             };
             let is_symlink = file_type.is_symlink();
             let is_dir = file_type.is_dir();
+            let descend =
+                is_dir && !is_symlink && (!hidden || should_descend_hidden_dir(&name, query));
 
             let matched = if query.contains('/') {
                 rel.to_lowercase().contains(query)
@@ -870,7 +881,7 @@ fn search_recursive<'a>(
                 });
             }
 
-            if is_dir && !is_symlink {
+            if descend {
                 search_recursive(&entry.path(), query, &rel, results, budget, max_depth - 1)
                     .await?;
             }
@@ -1066,7 +1077,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_search_files_skips_hidden_and_heavy_dirs() {
+    async fn test_search_files_skips_heavy_dirs_and_unrequested_hidden_trees() {
         let base = list_fixture("search_skip");
         fs::create_dir_all(base.join(".secret")).unwrap();
         fs::create_dir_all(base.join("node_modules")).unwrap();
@@ -1080,6 +1091,88 @@ mod tests {
         assert_eq!(rels, vec!["visible/needle.txt"]);
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn test_search_files_matches_hidden_entries_and_traverses_targeted_hidden_dir() {
+        let base = list_fixture("search_hidden");
+        fs::create_dir_all(base.join(".gemini")).unwrap();
+        fs::create_dir_all(base.join(".hidden_tree/deep")).unwrap();
+        fs::create_dir_all(base.join(".cache/deep")).unwrap();
+        fs::create_dir_all(base.join("src")).unwrap();
+        fs::write(base.join(".gemini/settings.json"), b"x").unwrap();
+        fs::write(base.join(".env"), b"x").unwrap();
+        fs::write(base.join(".hidden_tree/deep/needle.txt"), b"x").unwrap();
+        fs::write(base.join(".cache/deep/cached.txt"), b"x").unwrap();
+        fs::write(base.join(".cache/deep/x.c"), b"x").unwrap();
+        fs::write(base.join("src/.env"), b"x").unwrap();
+        fs::write(base.join("visible.txt"), b"x").unwrap();
+
+        // 隐藏目录本身可被名字命中，不要求查询以点开头
+        let result = search_files(&base, "", "gemini").await.unwrap();
+        let rels: Vec<&str> = result.files.iter().filter_map(|e| e.rel_path.as_deref()).collect();
+        assert_eq!(rels, vec![".gemini"]);
+
+        // 显式指向隐藏项时进入该隐藏子树（路径查询）；.cache 不在重型跳过清单内
+        let result = search_files(&base, "", ".gemini/settings").await.unwrap();
+        let rels: Vec<&str> = result.files.iter().filter_map(|e| e.rel_path.as_deref()).collect();
+        assert_eq!(rels, vec![".gemini/settings.json"]);
+        let result = search_files(&base, "", ".cache/deep/cached").await.unwrap();
+        let rels: Vec<&str> = result.files.iter().filter_map(|e| e.rel_path.as_deref()).collect();
+        assert_eq!(rels, vec![".cache/deep/cached.txt"]);
+        let result = search_files(&base, "", "src/.env").await.unwrap();
+        let rels: Vec<&str> = result.files.iter().filter_map(|e| e.rel_path.as_deref()).collect();
+        assert_eq!(rels, vec!["src/.env"]);
+
+        // 可见目录下的隐藏文件也能按名字搜到
+        let result = search_files(&base, "", "env").await.unwrap();
+        let rels: Vec<&str> = result.files.iter().filter_map(|e| e.rel_path.as_deref()).collect();
+        assert_eq!(rels, vec![".env", "src/.env"]);
+
+        // 未指向隐藏项的普通查询不递归隐藏目录，避免大隐藏树耗尽预算
+        let result = search_files(&base, "", "needle").await.unwrap();
+        assert!(result.files.is_empty());
+        assert!(!result.truncated);
+
+        // 短前缀 ".c" 可命中 .cache 目录本身，但不得因此递归进入其子树（子树内有匹配 `.c` 的 x.c）
+        let result = search_files(&base, "", ".c").await.unwrap();
+        let rels: Vec<&str> = result.files.iter().filter_map(|e| e.rel_path.as_deref()).collect();
+        assert!(rels.contains(&".cache"));
+        assert!(!rels.iter().any(|r| r.starts_with(".cache/")));
+        assert!(!result.truncated);
+
+        // 查询 "."（如 @. 补全）不视为指向隐藏目录，不进入任何隐藏子树
+        let result = search_files(&base, "", ".").await.unwrap();
+        assert!(result.files.iter().all(|e| {
+            let rel = e.rel_path.as_deref().unwrap_or("");
+            !rel.starts_with(".hidden_tree/")
+                && !rel.starts_with(".cache/")
+                && !rel.starts_with(".gemini/")
+        }));
+
+        // 空查询（如 @ 补全）不返回隐藏项，隐藏文件不能挤占普通结果
+        let result = search_files(&base, "", "").await.unwrap();
+        let rels: Vec<&str> = result.files.iter().filter_map(|e| e.rel_path.as_deref()).collect();
+        assert_eq!(rels, vec!["src", "visible.txt"]);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_should_descend_hidden_dir_exact_segment_matching() {
+        assert!(should_descend_hidden_dir(".gemini", ".gemini"));
+        assert!(should_descend_hidden_dir(".gemini", "sub/.gemini"));
+        assert!(should_descend_hidden_dir(".config", ".config/.settings"));
+        assert!(!should_descend_hidden_dir(".gemini", ".gem/settings"));
+        assert!(!should_descend_hidden_dir(".config", "gemini"));
+        assert!(!should_descend_hidden_dir(".config", ".gemini/settings"));
+        assert!(!should_descend_hidden_dir("visible", ".config"));
+        assert!(!should_descend_hidden_dir(".local", "."));
+        assert!(!should_descend_hidden_dir(".local", "./"));
+        assert!(!should_descend_hidden_dir(".local", ".."));
+        assert!(!should_descend_hidden_dir(".cache", ".c"));
+        assert!(!should_descend_hidden_dir(".git", ".g/HEAD"));
+        assert!(!should_descend_hidden_dir(".g", ".gemini/settings"));
     }
 
     /// 构造 write_file_stream 夹具：返回 (base, dir 内项数快照)。
