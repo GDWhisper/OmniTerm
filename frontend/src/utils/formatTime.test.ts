@@ -3,6 +3,7 @@ import {
   formatHoverTime,
   formatToolDuration,
   formatTps,
+  formatTtft,
   formatWorkDuration,
   relativeAgeParts,
 } from './formatTime'
@@ -86,6 +87,24 @@ describe('formatToolDuration', () => {
     expect(formatToolDuration(0, 'zh-CN')).toBeNull()
     expect(formatToolDuration(-1, 'zh-CN')).toBeNull()
     expect(formatToolDuration(Number.NaN, 'zh-CN')).toBeNull()
+  })
+})
+
+describe('formatTtft', () => {
+  it('亚秒用毫秒单位，≥1s 走工作时长分档', () => {
+    expect(formatTtft(850, 'zh-CN')).toBe('850ms')
+    expect(formatTtft(850, 'en')).toBe('850ms')
+    expect(formatTtft(1250, 'zh-CN')).toBe('1秒')
+    expect(formatTtft(2_400, 'en')).toBe('2s')
+    expect(formatTtft(65_000, 'zh-CN')).toBe('1分钟5秒')
+  })
+
+  it('0（即刻到达）是有效实测值照常显示，NULL/负值/非有限不渲染', () => {
+    expect(formatTtft(0, 'en')).toBe('0ms')
+    expect(formatTtft(null, 'en')).toBeNull()
+    expect(formatTtft(undefined, 'en')).toBeNull()
+    expect(formatTtft(-1, 'en')).toBeNull()
+    expect(formatTtft(Number.NaN, 'en')).toBeNull()
   })
 })
 

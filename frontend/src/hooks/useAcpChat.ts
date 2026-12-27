@@ -204,14 +204,16 @@ interface ServerFrame {
     wait_ms: number
     tool_ms?: number
     tps?: number
+    ttft_ms?: number
     /** 旧后端（本字段上线前）不下发 —— 缺省时按「无结束时刻」处理。 */
     finished_at?: string
   }
   /** turn_stats: 进行中 turn 的实时读数（后端按秒推送）。前端只显示不计算。
-   *  `tool_ms`/`tps` 缺省 = 无该读数（同 `duration` 的语义）。 */
+   *  `tool_ms`/`tps`/`ttft_ms` 缺省 = 无该读数（同 `duration` 的语义）。 */
   work_ms?: number
   tool_ms?: number
   tps?: number
+  ttft_ms?: number
 }
 
 // hydrate 落定前需缓冲的帧：这些会改动消息列表，若抢在 GET /messages 之前建消息，
@@ -1612,7 +1614,7 @@ export function useAcpChat({ sessionId }: UseAcpChatOptions): UseAcpChatResult {
           syncCompletedTurnOnTerminal(sid, frame.row_id)
           // duration：后端定稿时刻结算的读数（工作 / 等审批 / 工具耗时 / 速率 /
           // 定稿时刻），随帧下发 → 读数当场出现（不等刷新 hydrate）。tool_ms/tps/
-          // finished_at 缺省 = 该读数为空。
+          // ttft_ms/finished_at 缺省 = 该读数为空（ttft_ms 缺省即本轮无非空文本输出）。
           // row_id：把本 turn 的 DB 行 id 落到定稿消息的 dbId 上，聚焦补拉合并
           // （mergeLatestMessages）才能按 dbId 精确命中此行而非文本猜测。
           s.markDone(
@@ -1623,6 +1625,7 @@ export function useAcpChat({ sessionId }: UseAcpChatOptions): UseAcpChatResult {
                   waitMs: frame.duration.wait_ms,
                   toolMs: frame.duration.tool_ms ?? null,
                   tps: frame.duration.tps ?? null,
+                  ttftMs: frame.duration.ttft_ms ?? null,
                   finishedAt: frame.duration.finished_at ?? null,
                 }
               : undefined,
@@ -1964,6 +1967,7 @@ export function useAcpChat({ sessionId }: UseAcpChatOptions): UseAcpChatResult {
             workMs: frame.work_ms ?? 0,
             toolMs: frame.tool_ms ?? null,
             tps: frame.tps ?? null,
+            ttftMs: frame.ttft_ms ?? null,
           })
           break
         case 'pong':

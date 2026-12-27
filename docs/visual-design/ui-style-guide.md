@@ -607,7 +607,7 @@ Variant classes: `.toast-error` (danger border/text), `.toast-warning` (warning)
 
 项目卡头部第二行（项目名下方）：**11px `--text-secondary`**，单行 ellipsis + `direction: rtl`（长路径截头保尾）。**不用 `--text-faint`**——它在卡头 `--bg-surface` 上仅 2.25:1，实测几乎看不清；`--text-secondary` 亮色 4.9:1 / 暗色 4.8:1，过 WCAG AA。字号 10→11px 同时改善扫视。
 
-### 7.5 气泡元信息行（`.chat-meta-row` — 耗时 / tps / hover 动作）
+### 7.5 气泡元信息行（`.chat-meta-row` — 耗时 / TTFT / tps / hover 动作）
 
 assistant 气泡底部一条 `flex-wrap` 行：动作栏靠左、耗时与 tps 靠右（`margin-left:auto`）。**同一套实测宽度下，同行与换行的右缘都是气泡右缘**——气泡是内容宽度且该行是它的兄弟节点，CSS 表达不了「贴气泡右缘」，只能 `useLayoutEffect` + `ResizeObserver` 量最后一个 `[data-chat-body]` 的 `offsetWidth`（详见 `docs/dev/plans/archive/2026-08-30-acp-work-time.md` E10/E11）。
 
@@ -615,8 +615,8 @@ assistant 气泡底部一条 `flex-wrap` 行：动作栏靠左、耗时与 tps �
 
 | 态 | 文案 | 色板 | 性质 |
 |---|---|---|---|
-| 结算（定稿后） | `结束于 14:32 · 工具 30秒 · 12.3 tok/s` | `--text-faint` | 后端定稿时刻（RFC3339 落库，`formatHoverTime` 智能缩写：今天 HH:mm、跨天带日期）+ omniterm 估算的工具耗时/tps；工作时长只在收纳行标题（E25） |
-| 流式实时 | `工作中 42秒 · 工具 30秒 · 12.3 tok/s` | `--text-muted`（提亮一档） | 后端 `turn_stats` 推送，前端只显示不计算 |
+| 结算（定稿后） | `结束于 14:32 · 首字 850ms · 工具 30秒 · 12.3 tok/s` | `--text-faint` | 后端定稿时刻（RFC3339 落库，`formatHoverTime` 智能缩写：今天 HH:mm、跨天带日期）+ TTFT（实测）+ omniterm 估算的工具耗时/tps；无 `ttft_ms` / `tool_ms` / `tps` 的段各自整段省略；工作时长只在收纳行标题（E25） |
+| 流式实时 | `工作中 42秒 · 首字 850ms · 工具 30秒 · 12.3 tok/s` | `--text-muted`（提亮一档） | 后端 `turn_stats` 推送，前端只显示不计算；首字到达前无 `首字` 段（不拿已流逝时长冒充 TTFT） |
 
 - 两者共用 `CHAT_META_TEXT_STYLE`（`0.769em` + reader 字体 + `tabular-nums`）。右侧对齐的 `marginLeft:auto` / `textAlign:right` 只加在结算值上。
 - **流式实时读数固定单行**（2026-10-14 用户报告窄正文块下三段堆成三行）：三个读数段全 nowrap，而行宽实测自最后一个正文块——它是窄工具卡 / 刚起的文本泡时三段放不下，`flex-wrap` 会拆成一行一段，且正文变宽过程中 3→2→1 行重排（观感抖动）。故流式期整行以 `min-width:max-content` 托到单行内容宽度（窄气泡下允许横向超出气泡）。**结算值不托**：仍按「动作栏 + 结算值放不下才换行」，右缘贴气泡；元信息文字窄屏折行规则只对结算值生效。
@@ -625,7 +625,8 @@ assistant 气泡底部一条 `flex-wrap` 行：动作栏靠左、耗时与 tps �
 - **结算段的显示门控是 `finished_at`（E25）**：为 NULL（迁移前的历史行）→ 结算段整段不渲染，不回退「已工作」（用户拍板历史数据不兜底）；同一批存量行的工具/速率段与 hover 说明随之消失，工作时长仍保留在收纳行标题。
 - **读数文案不带「约 / 估算」前缀，性质说明收在 hover 浮层**（2026-10-15 用户要求「hover 时诚实简单地说清楚」）：工具耗时与 tps 都是 omniterm 自己算的——ACP 不返回真实 token 速率、也不上报工具耗时（`usage_update` 只有上下文配额，见 `docs/reference/acp-protocol-reference.md` §6.7），tps = 观测到的正文与思考文本按字符类别加权（ASCII 1 字 = 0.25 token、非 ASCII 1 字 = 0.625 token，输出权重单位 ÷ 8）÷ 模型真正在流式输出的时段（burst 白名单，E20），工具耗时 = 执行并集按封口测量（E18/E19）。详细口径见工作时长计划 E13–E20/E23/E27，文案翻盘见 E24。
 - **hover 浮层：一句文案 + OmniTerm 风格**（2026-10-16 用户要求「只要 ACP 不提供、OmniTerm 计算这个意思」+「复用 OmniTerm 风格，不要浏览器原生白底」）。此前是两条上百字的长 tooltip（计算口径、并行工具去重、审批扣除、落库/刷新说明）外加一遍读数复述，**全部收敛为一句** `chat.msg.omniComputed`：zh「ACP 不提供该数据，由 OmniTerm 计算」/ en「ACP does not provide this data; OmniTerm computes it」。
-  - **门控**：只在屏幕上真有估算读数（工具耗时 / tps）时挂。两者都缺省（尚无输出 burst / 工具跟踪失效）时没有需要解释的数字，整段不挂；结算行的门控是 `finished_at`，历史行连读数带说明一起撤。
+  - **门控**：只在屏幕上真有 TTFT / 工具耗时 / tps 段时挂。三者都缺省（如首字前只有「工作中」）时没有需要解释的数字，整段不挂；结算行的门控是 `finished_at`，历史行连读数带说明一起撤。
+  - **TTFT 段（2026-12-27，E28）**：文案 `chat.msg.ttft`（zh「首字 {{dur}}」/ en「TTFT {{dur}}」），格式化走 `formatTtft`（亚秒 `850ms`，≥1s 复用 `formatWorkDuration`）。口径为后端工作坐标上的实测首字延迟（非估算、ACP 不上报故同样挂 `omniComputed` 说明）；`null`（迁移前历史行 / 本轮无非空文本输出 / 首字前）整段不渲染。
   - **视觉**：本体复用 `.pixel-float`（§6 统一浮层档：`--bg-elevated` 底 + `2px --border-strong` 边 + `4px 4px 0 --pixel-shadow` 硬投影），文字 `--text-primary` + reader 字体，`padding: 3px 8px`、`white-space: nowrap`（一句恒单行）、`opacity` 过渡 + `pointer-events: none`，`z-index: 30`。**禁用原生 `title`**——浏览器原生 tooltip 是白底黑字的系统样式，与 OmniTerm 视觉语言冲突。
   - **定位**：基准是**读数 span 自己**（`.chat-meta-tip` 设 `relative`），CSS 默认 `right: 0` + `bottom: calc(100% + 4px)`——浮层右缘与读数右缘对齐、向上展开，光标在读数上浮层就在读数上。2026-10-16 用户报告「tooltip 漂移了，我鼠标指向的是统计那一边」：那一版锚在 `.chat-meta-row` 整行左缘，而读数是右对齐的，浮层整个跑到消息列左缘。**溢出由 `clampMetaTip` 在 `mouseenter` 时夹取**（同 MessageActionBar label 的先例）：读数 span 宽度随气泡伸缩，窄气泡下可被 `flex-wrap` 压到几十 px（实测 64px），`right:0` 会把 255px 的浮层推出消息列被 `overflow-x: clip` 裁掉（实测 x=-167）；夹取基准是**最近的滚动容器**（可见区边界由 `utils/floatAnchor.ts::visibleBounds` 按**物理坐标**给出，已排除边框与纵向滚动条槽位），不是视口。**界面缩放 ≠ 100% 时必须统一用 `getBoundingClientRect()` 的物理坐标比较、写回 `left` 时再除回缩放因子**（`renderScale`），禁止与 `offsetWidth/clientWidth` 的未缩放布局值混用——否则浮层会被横向推偏 100+px（2026-11-03 用户报告）。absolute + opacity 手法同 UsageIndicator 徽章明细与动作条 label。
 - 动作栏 `flex-shrink: 0`：按钮被压缩时会自己堆成多行（比耗时换行更糟），「放不下」必须永远落在耗时这一侧。

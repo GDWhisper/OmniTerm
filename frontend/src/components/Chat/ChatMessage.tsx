@@ -11,7 +11,7 @@ import { renderScale, visibleBounds } from '../../utils/floatAnchor'
 import { OverlayScroll } from '../Common/OverlayScroll'
 import { Markdown } from './Markdown'
 import { READER_FONT } from '../../utils/fonts'
-import { formatHoverTime, formatToolDuration, formatTps, formatWorkDuration } from '../../utils/formatTime'
+import { formatHoverTime, formatToolDuration, formatTps, formatTtft, formatWorkDuration } from '../../utils/formatTime'
 import {
   getLiveTurnStats,
   subscribeLiveTurnStats,
@@ -929,13 +929,13 @@ function renderBlock(
  *
  * 读数来自后端 `turn_stats` 推送（约 1Hz，`utils/turnStats` 缓存；前端只显示不计算
  * ——估算的唯一真相源在后端累积器，见 work-time 计划 E23）。推送到达即重画，**不进
- * React state**：那会让整个消息列表每秒重渲染一次，而这里要的只是三个数字——直写
+ * React state**：那会让整个消息列表每秒重渲染一次，而这里要的只是几个读数字段——直写
  * DOM；驱动源是 WS 帧而非本地定时器，隐藏标签页的定时器节流不再影响读数。
  *
  * 靠左对齐（不加 `marginLeft:auto`）——流式期动作栏恒空，左右横跳的观感最差；
  * 定稿后整行才交给右侧的结算值（见渲染处）。
  *
- * **三个读数各自一个禁断行 span**：拆段是 DOM 结构而非文本，一次建好、之后每次
+ * **各读数段各自一个禁断行 span**：拆段是 DOM 结构而非文本，一次建好、之后每次
  * 推送只改 textContent，不新增分配。段内禁止断行，数字与单位不分离（换行约束见
  * CHAT_META_TEXT_STYLE：中文无空格，单文本节点会被拆成「5分钟」/「33秒」）。
  * 整行固定单行由所在行的 `min-width:max-content` 托底（见渲染处）。
@@ -947,35 +947,38 @@ function renderBlock(
  * 「只要这个意思」，此前两条上百字的 tooltip 太长）。浮层走 `.chat-meta-tip-float`
  * （OmniTerm 风格），不是浏览器原生 `title`。
  *
- * **浮层文本的唯一写入方是 draw()**（不写 JSX prop）：浮层与三个读数段同属直写 DOM 域，
+ * **浮层文本的唯一写入方是 draw()**（不写 JSX prop）：浮层与各读数段同属直写 DOM 域，
  * deps `[sessionId, t, i18n]` 已覆盖挂载 / 切会话 / 切语言。JSX 里再按
  * `getLiveTurnStats` 求一份就是第二个写入方——那张缓存是有界表（`utils/turnStats`，
  * 淘汰不通知订阅者），本会话项被淘汰后一次父组件重渲染就会把浮层抹成空串，
- * 而三段读数还留着最后一次 draw 的文本。
+ * 而各读数段还留着最后一次 draw 的文本。
  */
 
-/** 当前这帧读数里**会显示**的三段（缺省段整段撤掉）。tooltip 与三个数字共用这一次判断。 */
+/** 当前这帧读数里**会显示**的各段（缺省段整段撤掉）。tooltip 与各数字段共用这一次判断。 */
 interface VisibleReadings {
   dur: string | null
+  ttft: string | null
   toolDur: string | null
   rate: string | null
 }
 
 function visibleReadings(stats: LiveTurnStats | null, locale?: string): VisibleReadings {
   const dur = stats ? formatWorkDuration(stats.workMs, locale) : null
-  // 工作段本身就没读数（尚无推送 / 已作废）→ 三段全撤，tooltip 也全撤。
-  if (!stats || !dur) return { dur: null, toolDur: null, rate: null }
+  // 工作段本身就没读数（尚无推送 / 已作废）→ 全部撤，tooltip 也全撤。
+  if (!stats || !dur) return { dur: null, ttft: null, toolDur: null, rate: null }
   return {
     dur,
+    ttft: formatTtft(stats.ttftMs, locale),
     toolDur: formatToolDuration(stats.toolMs, locale),
     rate: formatTps(stats.tps),
   }
 }
 
 /** 当前读数对应的 hover 说明：只有一句「ACP 不提供该数据，由 OmniTerm 计算」，
- *  且只在屏幕上真有估算读数（工具耗时 / tps）时挂——两者都缺省时没有需要解释的数字。 */
+ *  且只在屏幕上真有非纯墙钟读数（TTFT / 工具耗时 / tps）时挂——只有「工作中」时
+ *  无需解释（TTFT 为后端工作坐标实测、工具与速率含估算，统一收进一句说明）。 */
 function liveTip(readings: VisibleReadings, t: TFunction): string {
-  if (!readings.toolDur && !readings.rate) return ''
+  if (!readings.ttft && !readings.toolDur && !readings.rate) return ''
   return t('chat.msg.omniComputed')
 }
 
@@ -1026,6 +1029,7 @@ function LiveWorkElapsed({ sessionId }: { sessionId: string }) {
   const { t, i18n } = useTranslation()
   const rootRef = useRef<HTMLSpanElement>(null)
   const workRef = useRef<HTMLSpanElement>(null)
+  const ttftRef = useRef<HTMLSpanElement>(null)
   const toolRef = useRef<HTMLSpanElement>(null)
   const tpsRef = useRef<HTMLSpanElement>(null)
   const tipRef = useRef<HTMLSpanElement>(null)
@@ -1045,10 +1049,12 @@ function LiveWorkElapsed({ sessionId }: { sessionId: string }) {
       if (!r.dur) {
         // 尚无推送 / 已作废：整格撤掉，flex 不留空位。
         write(workRef.current, '')
+        write(ttftRef.current, '')
         write(toolRef.current, '')
         write(tpsRef.current, '')
       } else {
         write(workRef.current, t('chat.msg.working', { dur: r.dur }))
+        write(ttftRef.current, r.ttft ? ` · ${t('chat.msg.ttft', { dur: r.ttft })}` : '')
         write(toolRef.current, r.toolDur ? ` · ${t('chat.msg.toolTime', { dur: r.toolDur })}` : '')
         write(tpsRef.current, r.rate ? ` · ${t('chat.msg.tps', { tps: r.rate })}` : '')
       }
@@ -1069,6 +1075,7 @@ function LiveWorkElapsed({ sessionId }: { sessionId: string }) {
       onMouseEnter={handleMetaTipEnter}
     >
       <span ref={workRef} style={CHAT_META_SEGMENT_STYLE} />
+      <span ref={ttftRef} style={CHAT_META_SEGMENT_STYLE} />
       <span ref={toolRef} style={CHAT_META_SEGMENT_STYLE} />
       <span ref={tpsRef} style={CHAT_META_SEGMENT_STYLE} />
       <span ref={tipRef} className="chat-meta-tip-float pixel-float" style={{ display: 'none' }} />
@@ -1189,11 +1196,12 @@ export const ChatMessageView = memo(function ChatMessageView({ message, sessionI
   // 三态语义（`format*` 收口）。
   const settledTps = formatTps(message.tps)
   const settledToolText = formatToolDuration(message.toolMs, i18n.language)
+  const settledTtftText = formatTtft(message.ttftMs, i18n.language)
   // hover 说明：只有一句「ACP 不提供该数据，由 OmniTerm 计算」，且只在屏幕上真有
-  // 估算读数（工具耗时 / tps）时挂——没有需要解释的数字就不挂（2026-10-16 用户要求
+  // TTFT / 工具耗时 / tps 时挂——没有需要解释的数字就不挂（2026-10-16 用户要求
   // 「只要这个意思」，此前是两条上百字的长 tooltip + 读数复述）。样式走
   // `.chat-meta-tip-float`（OmniTerm 风格浮层），不是浏览器原生 title。
-  const settledTip = settledToolText || settledTps ? t('chat.msg.omniComputed') : null
+  const settledTip = settledTtftText || settledToolText || settledTps ? t('chat.msg.omniComputed') : null
   // 动作栏 + 耗时所在行要贴**气泡右缘**：气泡按内容宽度收缩（上限 BUBBLE_MAX_WIDTH），
   // 而这一行是正文块的兄弟节点，CSS 表达不了「和上面某个块右缘对齐」，只能量。
   const rowRef = useRef<HTMLDivElement>(null)
@@ -1521,9 +1529,12 @@ export const ChatMessageView = memo(function ChatMessageView({ message, sessionI
               style={{ ...CHAT_META_TEXT_STYLE, ...CHAT_META_RIGHT, color: 'var(--text-faint)' }}
               onMouseEnter={handleMetaTipEnter}
             >
-              {/* 三个读数各一个禁断行段：换行只发生在段间，数字不与单位分离
+              {/* 各读数各一个禁断行段：换行只发生在段间，数字不与单位分离
                   （同 LiveWorkElapsed，见 CHAT_META_SEGMENT_STYLE）。 */}
               <span style={CHAT_META_SEGMENT_STYLE}>{endText}</span>
+              {settledTtftText && (
+                <span style={CHAT_META_SEGMENT_STYLE}>{` · ${t('chat.msg.ttft', { dur: settledTtftText })}`}</span>
+              )}
               {settledToolText && (
                 <span style={CHAT_META_SEGMENT_STYLE}>{` · ${t('chat.msg.toolTime', { dur: settledToolText })}`}</span>
               )}

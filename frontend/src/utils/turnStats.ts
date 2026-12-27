@@ -21,6 +21,8 @@ export interface LiveTurnStats {
   toolMs: number | null
   /** 输出速率估算（tokens/s）；null = 无可测流式窗口（不渲染）。 */
   tps: number | null
+  /** 首字延迟 TTFT（ms，工作坐标）；null = 首个非空文本 chunk 尚未到达（不渲染）。 */
+  ttftMs: number | null
 }
 
 /** 会话表上限（§P1 有界）：插入序淘汰最旧，与旧 turnClock 同款策略。 */

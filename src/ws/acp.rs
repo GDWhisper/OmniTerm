@@ -294,6 +294,8 @@ enum AcpServerMessage<'a> {
         tool_ms: Option<u64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         tps: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ttft_ms: Option<u64>,
     },
     /// 心跳应答（`ping` 的回复）。无载荷、无状态，前端只据此复位「未收到 pong」计数。
     #[serde(rename = "pong")]
@@ -369,6 +371,7 @@ fn turn_stats_frame(stats: Option<TurnStats>) -> Option<String> {
             work_ms: stats.work_ms,
             tool_ms: stats.tool_ms,
             tps: stats.tps,
+            ttft_ms: stats.ttft_ms,
         })
         .unwrap_or_default(),
     )
@@ -1661,14 +1664,19 @@ mod tests {
             work_ms: 12_000,
             tool_ms: Some(3_000),
             tps: Some(42.5),
+            ttft_ms: Some(850),
         })
         .unwrap();
-        assert_eq!(json, r#"{"type":"turn_stats","work_ms":12000,"tool_ms":3000,"tps":42.5}"#);
+        assert_eq!(
+            json,
+            r#"{"type":"turn_stats","work_ms":12000,"tool_ms":3000,"tps":42.5,"ttft_ms":850}"#
+        );
 
         let json = serde_json::to_string(&AcpServerMessage::TurnStats {
             work_ms: 500,
             tool_ms: None,
             tps: None,
+            ttft_ms: None,
         })
         .unwrap();
         assert_eq!(json, r#"{"type":"turn_stats","work_ms":500}"#);
@@ -1676,21 +1684,27 @@ mod tests {
         // 无活跃 turn（None）→ 不发帧：空闲连接按秒 tick 只是空查，零流量。
         assert!(super::turn_stats_frame(None).is_none());
         assert!(
-            super::turn_stats_frame(Some(TurnStats { work_ms: 1_000, tool_ms: None, tps: None }))
-                .is_some()
+            super::turn_stats_frame(Some(TurnStats {
+                work_ms: 1_000,
+                tool_ms: None,
+                tps: None,
+                ttft_ms: Some(120),
+            }))
+            .is_some()
         );
     }
 
     #[test]
     fn prompt_done_duration_carries_tool_and_rate_estimates() {
-        // prompt_done 的 `duration` 就是 TurnTiming 的 serde 输出：工具耗时、速率与
-        // 定稿时刻（`finished_at`）随定稿帧当场下发（前端不必等刷新 hydrate），
+        // prompt_done 的 `duration` 就是 TurnTiming 的 serde 输出：工具耗时、速率、
+        // TTFT 与定稿时刻（`finished_at`）随定稿帧当场下发（前端不必等刷新 hydrate），
         // 字段缺省 = 该 turn 无该读数。
         let timing = TurnTiming {
             work_ms: 5_000,
             wait_ms: 200,
             tool_ms: Some(1_100),
             tps: Some(38.2),
+            ttft_ms: Some(850),
             finished_at: "2026-10-16T08:00:00+00:00".into(),
             row_id: Some("row-a".into()),
         };
@@ -1703,7 +1717,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             json,
-            r#"{"type":"prompt_done","stop_reason":"end_turn","row_id":"row-a","duration":{"work_ms":5000,"wait_ms":200,"tool_ms":1100,"tps":38.2,"finished_at":"2026-10-16T08:00:00+00:00"}}"#
+            r#"{"type":"prompt_done","stop_reason":"end_turn","row_id":"row-a","duration":{"work_ms":5000,"wait_ms":200,"tool_ms":1100,"tps":38.2,"ttft_ms":850,"finished_at":"2026-10-16T08:00:00+00:00"}}"#
         );
 
         let bare = TurnTiming {
@@ -1711,6 +1725,7 @@ mod tests {
             wait_ms: 0,
             tool_ms: None,
             tps: None,
+            ttft_ms: None,
             finished_at: "2026-10-16T08:00:00+00:00".into(),
             row_id: None,
         };

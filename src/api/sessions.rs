@@ -1015,6 +1015,9 @@ async fn list_messages(
                         // 流式窗口）；0 的 tool_ms 与 null 在前端同样不渲染。
                         "toolMs": row.tool_ms,
                         "tps": row.tps,
+                        // 首字延迟 TTFT（ms，工作坐标口径）。null = 不可追溯（迁移前
+                        // 历史行）或本轮无非空文本输出，前端不渲染。
+                        "ttftMs": row.ttft_ms,
                         // turn 定稿时刻（RFC3339，UTC）。null = 迁移前的历史行；前端
                         // 底部读数主段「结束于 14:32」据此渲染，null 不渲染。
                         "finishedAt": row.finished_at,

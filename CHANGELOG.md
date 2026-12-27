@@ -49,6 +49,10 @@ Prefix each entry with the area it affects:
 
 ## [Unreleased]
 
+### Added
+
+- [backend][frontend] ACP 会话新增首字延迟（TTFT）读数：后端累积器实测 `begin_turn` 到首个非空正文/思考文本 chunk 的工作时长（扣除期间审批等待，跳过控制帧、工具调用与空串 chunk），随 `turn_stats` 实时推送、`prompt_done.duration.ttft_ms` 定稿下发并落 `chat_messages.ttft_ms` 持久化；气泡底部元信息行显示「首字 Nms」（zh）/「TTFT Nms」（en），刷新后常驻，首字前与历史无记录行不显示 (`src/acp/turn_accumulator.rs`、`src/acp/chat_persistence.rs`、`src/ws/acp.rs`、`migrations/20261227_add_turn_ttft.sql`、`frontend/src/components/Chat/ChatMessage.tsx`、`frontend/src/utils/formatTime.ts`) (2026-12-27 07:34)
+
 ---
 
 ## [0.3.12] - 2026-12-25

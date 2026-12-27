@@ -1523,7 +1523,7 @@ describe('markDone 落定读数（后端结算载荷）', () => {
       .getState()
       .markDone(
         's1',
-        { workMs: 5_000, waitMs: 800, toolMs: 1_500, tps: 42.5, finishedAt: '2026-10-16T08:00:00+00:00' },
+        { workMs: 5_000, waitMs: 800, toolMs: 1_500, tps: 42.5, ttftMs: 850, finishedAt: '2026-10-16T08:00:00+00:00' },
         'row-1',
       )
     const m = useChatStore.getState().states['s1'].messages[0]
@@ -1532,6 +1532,7 @@ describe('markDone 落定读数（后端结算载荷）', () => {
     expect(m.waitMs).toBe(800)
     expect(m.toolMs).toBe(1_500)
     expect(m.tps).toBe(42.5)
+    expect(m.ttftMs).toBe(850)
     expect(m.finishedAt).toBe('2026-10-16T08:00:00+00:00')
     expect(m.dbId).toBe('row-1')
   })
@@ -1590,6 +1591,16 @@ describe('markDone 落定读数（后端结算载荷）', () => {
     expect(m.toolMs).toBeUndefined()
     expect(m.tps).toBeUndefined()
     expect(m.finishedAt).toBeUndefined()
+  })
+
+  it('有定稿载荷但 ttftMs 为 null/缺省（本轮无非空文本输出）清为 null；无 timing 保留原值', () => {
+    useChatStore.getState().hydrate('s1', [streamingMsg({ ttftMs: 640 })], null)
+    useChatStore.getState().markDone('s1', { workMs: 1_000, waitMs: 0, ttftMs: null })
+    expect(useChatStore.getState().states['s1'].messages[0].ttftMs).toBeNull()
+
+    useChatStore.getState().hydrate('s2', [streamingMsg({ ttftMs: 640 })], null)
+    useChatStore.getState().markDone('s2')
+    expect(useChatStore.getState().states['s2'].messages[0].ttftMs).toBe(640)
   })
 
   it('finishedAt 为 null（旧后端不下发 / 帧字段缺省）不覆盖、也不造空串', () => {

@@ -309,6 +309,9 @@ struct TurnState {
     last_output_work_ms: Option<u64>,
     /// 工具跟踪越界后整体失效（读数消失，不虚报）；`begin_turn` 重置。
     tool_estimates_valid: bool,
+    /// 首字延迟 TTFT（ms）：`begin_turn` → 首个非空正文/思考 chunk 的工作坐标时刻
+    /// （已扣期间审批等待）。`None` = 本 turn 尚未出现非空文本输出；一旦落定不再变。
+    ttft_ms: Option<u64>,
     /// Raw `SessionUpdate` payloads for the active turn, in arrival order. Kept as
     /// pre-serialized [`RawValue`] so the window's byte size is known without
     /// re-formatting and flush only has to copy bytes. Bounded on both axes — frame
@@ -441,14 +444,21 @@ impl TurnState {
             work_ms: self.work_elapsed_ms(now),
             tool_ms: self.tool_elapsed_ms(now),
             tps: self.tps(now),
+            ttft_ms: self.ttft_ms,
         }
     }
 
-    /// 输出权重单位到达：tps 白名单记账 + 推进工具展示的「末次输出」锚点（E18/E19）。
+    /// 输出权重单位到达：tps 白名单记账 + 首字 TTFT 首次 latch（仅 `units > 0`）+
+    /// 推进工具展示的「末次输出」锚点（E18/E19）。
     /// 间隔 ≤ [`OUTPUT_GAP_MS`] 归入当前 burst；超阈值先闭合旧 burst（零长度不带
     /// 输出）再新起一段——中间的静默（工具执行 / 审批 / agent 循环）不进任何
     /// 一边的分母。tps 不依赖工具状态，故工具跟踪失效不影响本记账。
     fn stats_on_output(&mut self, units: u64, now: Instant) {
+        if units > 0 && self.ttft_ms.is_none() {
+            // TTFT 在工作坐标上取（墙钟 − 审批等待），与 tool_ms 同一坐标系；
+            // 空串 chunk（units == 0）不算首字，非文本帧根本不进本函数。
+            self.ttft_ms = Some(self.work_elapsed_ms(now));
+        }
         let gap_closed =
             self.burst.as_ref().is_none_or(|b| ms_between(b.last, now) > OUTPUT_GAP_MS);
         if gap_closed {
@@ -538,6 +548,7 @@ impl TurnState {
         self.pure_tool_ms = 0;
         self.last_output_work_ms = None;
         self.tool_estimates_valid = true;
+        self.ttft_ms = None;
     }
 }
 
@@ -684,6 +695,10 @@ pub struct TurnTiming {
     /// 窗口（宁缺毋滥）。随 `prompt_done` 下发并落 `chat_messages.tps`。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tps: Option<f64>,
+    /// 首字延迟 TTFT（ms）：turn 起点到首个非空正文/思考文本 chunk 的工作时长
+    /// （已扣审批等待）。`None` = 本 turn 无非空文本输出，随 `prompt_done` 下发并落库。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ttft_ms: Option<u64>,
     /// turn 定稿时刻（RFC3339，UTC，墙钟）。在 `finalize_turn` 生成一次，writer 落
     /// `chat_messages.finished_at` 与 WS 下发共用同一值——前端底部读数主段
     /// 「结束于 14:32」据此渲染，刷新前后不变。
@@ -706,6 +721,10 @@ pub struct TurnStats {
     /// 输出速率估算（tokens/s），语义同 [`TurnTiming::tps`]。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tps: Option<f64>,
+    /// 首字延迟 TTFT（ms），语义同 [`TurnTiming::ttft_ms`]。首个非空文本 chunk
+    /// 到达前为 `None`（前端不显示 TTFT 段，不用已流逝时长冒充 TTFT）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ttft_ms: Option<u64>,
 }
 
 pub struct TurnAccumulator {
@@ -1058,6 +1077,7 @@ impl TurnAccumulator {
                 wait_ms,
                 tool_ms: stats.tool_ms,
                 tps: stats.tps,
+                ttft_ms: stats.ttft_ms,
                 // 墙钟时刻取真实时钟（`now: Instant` 是单调时钟，仅供时长测量；
                 // 测试注入合成时间线只影响时长数值，不影响本字段语义）。
                 finished_at: chrono::Utc::now().to_rfc3339(),
@@ -1435,16 +1455,7 @@ async fn writer_loop(
                 pending_since = None;
                 let (work, wait) = (t.work_ms as i64, t.wait_ms as i64);
                 if let Some(row_id) = &t.row_id
-                    && let Err(e) = chat_persistence::finalize_message(
-                        &db,
-                        row_id,
-                        work,
-                        wait,
-                        t.tool_ms.map(|v| v as i64),
-                        t.tps,
-                        &t.finished_at,
-                    )
-                    .await
+                    && let Err(e) = chat_persistence::finalize_message(&db, row_id, &t).await
                 {
                     tracing::warn!("failed to finalize streaming chat message: {}", e);
                 }
@@ -2925,5 +2936,88 @@ mod tests {
             None,
             "记账帧不计入输出"
         );
+    }
+
+    // ── TTFT（首字延迟）记账 ────────────────────────────────────────────
+
+    /// 空串 chunk（units=0）不算首字；首个非空文本落定 ttft_ms，后续输出不覆盖。
+    #[test]
+    fn ttft_latches_on_first_non_empty_text_only() {
+        let acc = TurnAccumulator::new();
+        let base = Instant::now();
+        begin_turn_at(&acc, base);
+        let mut st = acc.inner.lock().expect("lock");
+
+        st.stats_on_output(0, at(base, 200));
+        assert_eq!(st.ttft_ms, None, "空串 chunk 不算首字");
+        st.stats_on_output(10, at(base, 1_250));
+        assert_eq!(st.ttft_ms, Some(1_250));
+        st.stats_on_output(40, at(base, 5_000));
+        assert_eq!(st.ttft_ms, Some(1_250), "TTFT 一经落定不被后续输出改写");
+
+        let stats = st.stats_at(at(base, 6_000));
+        assert_eq!(stats.ttft_ms, Some(1_250), "实时 turn_stats 与定稿共用同一 ttft_ms");
+    }
+
+    /// TTFT 在工作坐标上度量：首字前的审批等待段不计入 TTFT。
+    #[test]
+    fn ttft_deducts_approval_wait_before_first_output() {
+        let acc = TurnAccumulator::new();
+        let base = Instant::now();
+        begin_turn_at(&acc, base);
+        let mut st = acc.inner.lock().expect("lock");
+
+        open_wait(&mut st, at(base, 1_000));
+        st.stats_on_output(10, at(base, 4_000)); // 首字在挂起审批期间到达，坐标仍扣掉开放等待段
+        assert_eq!(st.ttft_ms, Some(1_000), "扣掉 [1s, 4s] 的 3s 审批等待，工作坐标为 1s");
+
+        // 另一轮：审批先结束后首字才到
+        let acc2 = TurnAccumulator::new();
+        begin_turn_at(&acc2, base);
+        let mut st2 = acc2.inner.lock().expect("lock");
+        open_wait(&mut st2, at(base, 500));
+        close_wait(&mut st2, at(base, 2_500)); // wait_ms = 2000
+        st2.stats_on_output(8, at(base, 3_200)); // wall 3200 - wait 2000 = 1200ms
+        assert_eq!(st2.ttft_ms, Some(1_200));
+    }
+
+    /// fold 端到端：控制帧 / 工具帧 / 空串文本不触发 TTFT，非空正文或思考触发；
+    /// 定稿 `TurnTiming.ttft_ms` 与实时 `live_stats` 同源，`begin_turn` 清零。
+    #[test]
+    fn fold_records_ttft_for_text_and_thought_and_resets_next_turn() {
+        let sid = SessionId::new("s-ttft");
+        let acc = TurnAccumulator::new();
+        acc.begin_turn();
+        assert_eq!(acc.live_stats().and_then(|s| s.ttft_ms), None);
+
+        acc.fold(&SessionNotification::new(
+            sid.clone(),
+            SessionUpdate::UsageUpdate(UsageUpdate::new(1, 2)),
+        ));
+        assert_eq!(acc.live_stats().and_then(|s| s.ttft_ms), None, "控制帧不算首字");
+        acc.fold(&text_chunk(&sid, ""));
+        assert_eq!(acc.live_stats().and_then(|s| s.ttft_ms), None, "空串正文不算首字");
+        acc.fold(&SessionNotification::new(
+            sid.clone(),
+            SessionUpdate::ToolCall(ToolCall::new("t-ttft", "跑命令")),
+        ));
+        assert_eq!(acc.live_stats().and_then(|s| s.ttft_ms), None, "工具卡不算首字");
+
+        acc.fold(&text_chunk(&sid, "你好"));
+        let live_ttft = acc.live_stats().and_then(|s| s.ttft_ms);
+        assert!(live_ttft.is_some(), "首个非空正文 chunk 应记录 TTFT");
+        let timing = acc.finalize_turn().expect("finalize");
+        assert_eq!(timing.ttft_ms, live_ttft, "定稿下发值必须与实时读数一致");
+
+        acc.begin_turn();
+        assert_eq!(acc.live_stats().and_then(|s| s.ttft_ms), None, "新 turn 重置 ttft_ms");
+        let thought = SessionNotification::new(
+            sid,
+            SessionUpdate::AgentThoughtChunk(ContentChunk::new(ContentBlock::Text(
+                TextContent::new("思考中"),
+            ))),
+        );
+        acc.fold(&thought);
+        assert!(acc.live_stats().and_then(|s| s.ttft_ms).is_some(), "思考 chunk 同样触发首字");
     }
 }

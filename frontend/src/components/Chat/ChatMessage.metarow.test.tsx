@@ -178,7 +178,7 @@ describe('ChatMessageView meta row line breaking', () => {
 
   it('splits the live reading the same way while streaming and follows pushed updates', () => {
     // 流式读数 = 后端 `turn_stats` 推送的显示：注入一帧即渲染，注入新帧即更新。
-    setLiveTurnStats('s3', { workMs: 6_000, toolMs: 3_000, tps: 400 })
+    setLiveTurnStats('s3', { workMs: 6_000, toolMs: 3_000, tps: 400, ttftMs: null })
     act(() => {
       root.render(
         <ChatMessageView
@@ -188,12 +188,12 @@ describe('ChatMessageView meta row line breaking', () => {
         />,
       )
     })
-    let segments = readingSegments()
+    let segments = visibleReadingSegments()
     expect(segments.length).toBe(3)
     expect(segments[0].textContent).toBe('工作中 6秒')
     expect(segments[1].textContent).toBe(' · 工具 3秒')
     expect(segments[2].textContent).toBe(' · 400.0 tok/s')
-    for (const el of segments) {
+    for (const el of readingSegments()) {
       expect(el.style.whiteSpace).toBe('pre')
       expect(el.style.overflowWrap).toBe('normal')
     }
@@ -202,7 +202,7 @@ describe('ChatMessageView meta row line breaking', () => {
     expect(metaRow()?.style.minWidth).toBe('max-content')
 
     // 下一帧推送（工具结束、读数定住）→ 直写 DOM 更新，无需重渲染。
-    act(() => setLiveTurnStats('s3', { workMs: 9_000, toolMs: 3_000, tps: 400 }))
+    act(() => setLiveTurnStats('s3', { workMs: 9_000, toolMs: 3_000, tps: 400, ttftMs: null }))
     segments = readingSegments()
     expect(segments[0].textContent).toBe('工作中 9秒')
   })
@@ -211,7 +211,7 @@ describe('ChatMessageView meta row line breaking', () => {
     // 同一 turn 会被 system 通知 / 工具卡切成多条 streaming 消息；`turn_stats` 是
     // 会话级读数，逐条渲染会让同一组「工作中 … · 工具 … · … tok/s」在消息流里
     // 重复出现（2026-10-18 用户报告截图）。唯一显示处 = 最后一条 assistant 底部。
-    setLiveTurnStats('s7', { workMs: 6_000, toolMs: 3_000, tps: 400 })
+    setLiveTurnStats('s7', { workMs: 6_000, toolMs: 3_000, tps: 400, ttftMs: null })
     act(() => {
       root.render(
         <>
@@ -333,7 +333,7 @@ describe('ChatMessageView meta row hover note', () => {
   })
 
   it('keeps the live note in sync with the pushed frame', () => {
-    setLiveTurnStats('s4', { workMs: 6_000, toolMs: null, tps: null })
+    setLiveTurnStats('s4', { workMs: 6_000, toolMs: null, tps: null, ttftMs: null })
     act(() => {
       root.render(
         <ChatMessageView message={assistant({ streaming: true })} sessionId="s4" isLastAssistant />,
@@ -344,7 +344,7 @@ describe('ChatMessageView meta row hover note', () => {
     expect(metaTip()).toBe('')
 
     // 推送带上工具与速率 → 挂上那句说明。
-    act(() => setLiveTurnStats('s4', { workMs: 9_000, toolMs: 3_000, tps: 400 }))
+    act(() => setLiveTurnStats('s4', { workMs: 9_000, toolMs: 3_000, tps: 400, ttftMs: null }))
     expect(visibleReadingSegments()).toHaveLength(3)
     expect(metaTip()).toBe('ACP 不提供该数据，由 OmniTerm 计算')
   })
@@ -352,7 +352,7 @@ describe('ChatMessageView meta row hover note', () => {
   it('re-translates the live note when the language changes', async () => {
     // 浮层唯一写入方是 effect 里的 draw()（直写 DOM），推送帧覆盖不到语言切换，
     // 只能靠 effect 因 `t`/`i18n` 变化重跑——这条路径没有任何推送触发，必须显式钉住。
-    setLiveTurnStats('s5', { workMs: 9_000, toolMs: 3_000, tps: 400 })
+    setLiveTurnStats('s5', { workMs: 9_000, toolMs: 3_000, tps: 400, ttftMs: null })
     act(() => {
       root.render(
         <ChatMessageView message={assistant({ streaming: true })} sessionId="s5" isLastAssistant />,
@@ -379,7 +379,7 @@ describe('ChatMessageView meta row hover note', () => {
   it('clears the live note when the turn is voided', () => {
     // turn 作废（prompt_done / prompt_error / turn_state inactive）→ clearLiveTurnStats(null)
     // → 三段读数与说明一起撤掉；留着旧说明会解释已经不在屏幕上的数字。
-    setLiveTurnStats('s6', { workMs: 9_000, toolMs: 3_000, tps: 400 })
+    setLiveTurnStats('s6', { workMs: 9_000, toolMs: 3_000, tps: 400, ttftMs: null })
     act(() => {
       root.render(
         <ChatMessageView message={assistant({ streaming: true })} sessionId="s6" isLastAssistant />,
@@ -427,5 +427,74 @@ describe('meta row honest copy in both locales', () => {
     // 跨天带日期），占位符必须叫 {{time}}（不是 {{dur}}，那不是时长）。
     expect(zhMap['chat.msg.endedAt']).toBe('结束于 {{time}}')
     expect(enMap['chat.msg.endedAt']).toBe('Ended at {{time}}')
+  })
+})
+
+describe('ChatMessageView TTFT segment', () => {
+  it('renders TTFT between the main segment and tool/tps on settled and live rows', () => {
+    act(() => {
+      root.render(
+        <ChatMessageView
+          message={assistant({ ttftMs: 850, toolMs: 2_000, tps: 40, finishedAt: todayAt(14, 32) })}
+          sessionId="s-ttft"
+          isLastAssistant
+        />,
+      )
+    })
+    expect(visibleReadingSegments().map((el) => el.textContent)).toEqual([
+      '结束于 14:32',
+      ' · 首字 850ms',
+      ' · 工具 2秒',
+      ' · 40.0 tok/s',
+    ])
+    expect(metaTip()).toBe('ACP 不提供该数据，由 OmniTerm 计算')
+
+    // TTFT 未到（首字前）：流式期只显示工作中与已有读数，不拿已流逝时间冒充 TTFT。
+    setLiveTurnStats('s-ttft-live', { workMs: 3_000, toolMs: null, tps: null, ttftMs: null })
+    act(() => {
+      root.render(
+        <ChatMessageView message={assistant({ streaming: true })} sessionId="s-ttft-live" isLastAssistant />,
+      )
+    })
+    expect(visibleReadingSegments().map((el) => el.textContent)).toEqual(['工作中 3秒'])
+    expect(metaTip()).toBe('')
+
+    // 首个文本 chunk 到达后的下一帧推送带上 ttft_ms → 显示 TTFT 段。
+    act(() => setLiveTurnStats('s-ttft-live', { workMs: 3_000, toolMs: null, tps: null, ttftMs: 1_250 }))
+    expect(visibleReadingSegments().map((el) => el.textContent)).toEqual([
+      '工作中 3秒',
+      ' · 首字 1秒',
+    ])
+  })
+
+  it('omits TTFT for legacy rows (ttftMs null) and translates the label in en', async () => {
+    act(() => {
+      root.render(
+        <ChatMessageView
+          message={assistant({ ttftMs: null, tps: 12.5, finishedAt: todayAt(9, 0) })}
+          sessionId="s-legacy"
+        />,
+      )
+    })
+    expect(visibleReadingSegments().map((el) => el.textContent)).toEqual([
+      '结束于 09:00',
+      ' · 12.5 tok/s',
+    ])
+
+    await act(async () => {
+      await i18n.changeLanguage('en')
+    })
+    act(() => {
+      root.render(
+        <ChatMessageView
+          message={assistant({ ttftMs: 420, finishedAt: todayAt(9, 0) })}
+          sessionId="s-en"
+        />,
+      )
+    })
+    expect(visibleReadingSegments().map((el) => el.textContent)).toEqual([
+      'Ended at 09:00',
+      ' · TTFT 420ms',
+    ])
   })
 })

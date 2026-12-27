@@ -1,6 +1,6 @@
 # ACP 会话工作时长计时
 
-> 状态：已实施（2026-08-30，Phase 1-4 全部落地；侧栏呈现部分事后按设计决策回退，见 E9；流式实时计时为后续翻盘，见 E12；tps 估算与元信息行对齐切换见 E13；输出速度独立观测与工具耗时见 E14；三项读数缺陷修复见 E15；解码窗口翻盘见 E17；工具归因口径两轮修订见 E18–E19；tps 分母翻盘白名单见 E20；迟到帧收敛与顶替定稿见 E21；流式元信息行固定单行见 E22；**计算整体迁后端、前端只显示（翻盘 E13/E14「仍不入库」）见 E23**；**读数文案去掉「约/估算」前缀、诚实口径收进 hover 见 E24**；**定稿主段改「结束于」见 E25**；**实时读数收敛到最后一条 assistant 气泡底部见 E26**；**tps 分子改按字符类别加权（修正中文低报）见 E27**；偏差见文末「勘误」E1–E27）
+> 状态：已实施（2026-08-30，Phase 1-4 全部落地；侧栏呈现部分事后按设计决策回退，见 E9；流式实时计时为后续翻盘，见 E12；tps 估算与元信息行对齐切换见 E13；输出速度独立观测与工具耗时见 E14；三项读数缺陷修复见 E15；解码窗口翻盘见 E17；工具归因口径两轮修订见 E18–E19；tps 分母翻盘白名单见 E20；迟到帧收敛与顶替定稿见 E21；流式元信息行固定单行见 E22；**计算整体迁后端、前端只显示（翻盘 E13/E14「仍不入库」）见 E23**；**读数文案去掉「约/估算」前缀、诚实口径收进 hover 见 E24**；**定稿主段改「结束于」见 E25**；**实时读数收敛到最后一条 assistant 气泡底部见 E26**；**tps 分子改按字符类别加权（修正中文低报）见 E27**；**新增首字延迟 TTFT 读数见 E28**；偏差见文末「勘误」E1–E28）
 > 触发条件：修改 `src/acp/turn_accumulator.rs`（turn 记账 / 速率与工具估算 / `WriterCmd`）、`src/acp/client.rs`（权限 pause 三点 + `turn_timing()` / `live_turn_stats()`）、`src/acp/chat_persistence.rs`（`finalize_message` / `list_messages_page`）、`chat_messages` 读数列（migration `20261015_add_turn_estimates.sql`）、`sessions` 时长列（migration `20260830_add_work_time.sql`）、`src/ws/acp.rs`（`prompt_done.duration` / `turn_stats` 推送）、`ChatMessage` 耗时显示、`frontend/src/utils/turnStats.ts`（推送读数缓存）与 `ChatMessage.tsx` 的读数渲染 任一项前**必读**（侧栏时长显示曾实施后回退，见 E9；本地估算模块 `turnClock.ts` 已随 E23 删除）
 > 关联：`docs/dev/plans/2026-08-10-acp-session-reliability.md`（turn 门控与防抖 writer 的既有骨架，本计划就地扩展）、`docs/dev/plans/2026-08-18-permission-recycle-notice.md`（审批超时回收行为）、`docs/architecture/backend.md`（ACP 生命周期）、`docs/dev/performance-and-safety.md`（§P1 有界累积 / 写盘策略）
 > 背景来源：产品需求——想知道「一个会话实际干了多少活」。现状核查确认主库**无任何时长字段**（`rg duration|elapsed|started_at|finished_at migrations/` 仅命中 auth token 注释），`chat_messages` 只有 `created_at`（实为首次 flush 建行时刻，晚于 turn 起点，见 E12），定稿走 `ON CONFLICT DO UPDATE` 不写结束时刻 → **历史时长不可追溯**，只能上线后起算。
@@ -544,3 +544,31 @@ streaming assistant 时续写，于是**同一 turn 被切成多条 streaming �
 **修复**（`src/acp/turn_accumulator.rs`）：分母口径不动，分子改为按字符类别加权的**输出权重单位**（`OUTPUT_UNITS_PER_TOKEN = 8`）——ASCII 1 字 = 2 单位（仍 4 字符 / token），非 ASCII 1 字 = 5 单位（1.6 字符 / token = 0.625 token/字，取常见 tokenizer 区间中值）；按 Unicode 标量迭代（emoji 代理对由旧 UTF-16 的 2 字一并对改为 1 个非 ASCII 字）。上述两条样本按新口径分别约为 232 / 218 tok/s，与网关 200+ 对齐。`stats_on_output` 的入参、`OutputBurst` 字段与 `compute_tps` 的形参同步改名 `units`；回归向量按 8 单位 = 1 token 翻倍输入、期望值不变。已知边界：仍是估算（各 tokenizer 对 CJK 的压缩率不同，取中值近似）；工具调用参数与图像不计入分子（沿用 E23，与逐字流式口径一致）。
 
 **测试**：`turn_accumulator` 全量 55 例通过（新增 `output_units` 中英混排 / emoji / 中文换算断言，原 `output_chars_counts_utf16_units` 改为 `output_units_weights_ascii_and_non_ascii`）。`docs/architecture/backend.md` 同步注记。历史入库读数不回算。
+
+### E28 — 新增首字延迟 TTFT（2026-12-27）
+
+来源：用户提出「增加 TTFT 计算」。沿用 E23「后端唯一真相源、前端只显示」架构，不新增计时线程、不引入第二套前端计时。
+
+**口径（D-TTFT）**：
+
+- 起点 = `begin_turn` 的 `st.started`（与 `work_ms` 同一单调时钟起点，位于 `mark_prompt_active` / prompt 派发时刻）；终点 = 本 turn 首个**非空**正文（`agent_message_chunk` text）或思考（`agent_thought_chunk` text）chunk 到达时刻。
+- 度量在**工作坐标**（`work_elapsed_ms(now)` = 墙钟 − 已闭合审批等待 − 当前开放等待段）：首字前若发生协议可见审批挂起（如 agent 先要权限再思考），该段等待不计入 TTFT，与工具耗时同坐标系。
+- **不算首字**：控制帧（usage / session_info / mode / config / commands）、工具调用与更新（`ToolCall`/`ToolCallUpdate`）、计划、图片等非文本块、空串文本 chunk（`output_units` 为 0）。工具帧虽属 `output_seen` 可见产出，但不是模型吐出的文字，不拿工具卡到达时刻冒充首字。
+- **三态**：`Some(ms)` = 已测得首字延迟（0 合法，表示亚毫秒到达）；`None` = 首字尚未到达（流式期不渲染 TTFT 段，**不**拿当前已流逝工作时长冒充 TTFT）或整轮无文本输出 / 迁移前历史行。一旦落定不再被后续输出改写，`begin_turn` 清零。
+
+**存储与链路**：
+
+- migration `20261227_add_turn_ttft.sql`：`chat_messages.ttft_ms INTEGER`（NULL 语义同上）。`finalize_message` 改为接收 `&TurnTiming`（避免 positional 参数继续膨胀触发 clippy `too_many_arguments`），`duration_ms`/`wait_ms`/`tool_ms`/`tps`/`ttft_ms`/`finished_at` 同一条 UPDATE 落库。
+- `TurnStats.ttft_ms`（`turn_stats` 帧）与 `TurnTiming.ttft_ms`（`prompt_done.duration` 字段）均 `#[serde(skip_serializing_if = "Option::is_none")]`；实时读数取自 `stats_at`（与定稿同源），首个文本 chunk 后的下一次按秒推送即带出 TTFT 并定住不动。
+- `GET /sessions/{id}/messages` 下发 `ttftMs`（恒下发键，NULL 为 `null`，同 E3 约定）。`ChatMessageRow` 两处 SELECT 同步加列。
+
+**呈现（ui-style-guide §7.5）**：
+
+- 流式行：`工作中 42秒 · 首字 850ms · 工具 30秒 · 12.3 tok/s`（TTFT 段位于「工作中」之后、工具之前；未到达时整段省略）。
+- 定稿行：`结束于 14:32 · 首字 850ms · 工具 30秒 · 12.3 tok/s`（存量行 `ttftMs` 为 NULL 时不渲染 TTFT 段，其余段不受影响；注意 `finishedAt` 为 NULL 的老行仍按 E25 整段不渲染）。
+- `formatTtft`（`utils/formatTime.ts`）：`null/undefined`/负值/非有限 → `null`；`<1s` 用 `Intl.NumberFormat(locale, {style:'unit', unit:'millisecond', unitDisplay:'narrow'})` 出 `850ms`；`≥1s` 复用 `formatWorkDuration`（取整到秒）。i18n `chat.msg.ttft` = zh「首字 {{dur}}」/ en「TTFT {{dur}}」。
+- hover 浮层 `omniComputed` 门控扩为 `ttft || toolDur || rate`（有 TTFT 段即挂，仍只有一句文案）。TTFT 虽为后端实测而非估算，但 ACP 协议本身不提供首字延迟指标、由 OmniTerm 观测计算，归入同一句「ACP 不提供该数据，由 OmniTerm 计算」不违背诚实口径。
+
+**多实现差异（AGENTS §8）**：先发工具调用 / 计划、很久之后才输出文本的 agent，其 TTFT 反映「到第一段文字/思考」的延迟（含前置工具执行，因文本 chunk 之前无输出可计）；先推空串 delta 的实现因 `units > 0` 守卫被跳过，不会被空首包骗出偏小的 TTFT。turn 未经累积器定稿（`turn_state(false)` 离线兜底）时 `prompt_done` 不带 `ttft_ms`，`markDone` 保留消息已有字段不覆盖。
+
+**测试**：后端 `turn_accumulator` 新增 3 例（空串跳过与 latch 不覆盖、审批等待扣除的工作坐标、fold 端到端控制帧/空串不触发 + 定稿与实时一致 + 下轮重置与思考触发），`chat_persistence` 读写回（含 NULL 保持 NULL 与 legacy 行 NULL），`ws::acp` 线格式精确断言；前端 `formatTtft` 边界、`chatStore.markDone` 透传（有 timing 载荷时 `ttftMs` 为权威结算值：null 清空旧值，无 timing 离线兜底才保留）、`useAcpChat` `turn_stats`/`prompt_done` 接线、`ChatMessage.metarow` 段顺序 / 首字前不显示 / NULL 省略 / en 文案。全量后端 1001 例、前端 1795 例通过。

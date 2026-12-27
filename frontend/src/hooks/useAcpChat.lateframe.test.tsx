@@ -125,8 +125,8 @@ describe('useAcpChat 迟到帧收敛（终态帧先到）', () => {
 
     // 实时读数先到（后端 turn 激活期推送），随后终态帧先于本 turn 唯一的内容帧抵达
     // （两条广播链路无顺序保证）。
-    send(ws, { type: 'turn_stats', work_ms: 1_200, tool_ms: 300, tps: 88.5 })
-    expect(getLiveTurnStats('s1')).toEqual({ workMs: 1_200, toolMs: 300, tps: 88.5 })
+    send(ws, { type: 'turn_stats', work_ms: 1_200, tool_ms: 300, tps: 88.5, ttft_ms: 450 })
+    expect(getLiveTurnStats('s1')).toEqual({ workMs: 1_200, toolMs: 300, tps: 88.5, ttftMs: 450 })
     send(ws, { type: 'prompt_done', stop_reason: 'end_turn', row_id: 'row-9' })
     send(ws, { type: 'session_update', seq: 1, data: { update: chunkFrame('Compaction complete.') } })
     flushRaf()
@@ -177,7 +177,29 @@ describe('useAcpChat 迟到帧收敛（终态帧先到）', () => {
     // 实时读数由后端 `turn_stats` 推送驱动（前端不再有本地计时表）：
     // 帧到达即入缓存，streaming 消息据此渲染「工作中」。
     send(ws, { type: 'turn_stats', work_ms: 2_500 })
-    expect(getLiveTurnStats('s1')).toEqual({ workMs: 2_500, toolMs: null, tps: null })
+    expect(getLiveTurnStats('s1')).toEqual({ workMs: 2_500, toolMs: null, tps: null, ttftMs: null })
+  })
+
+  it('prompt_done.duration 的 ttft_ms 当场落到最后一条定稿消息', () => {
+    const ws = mount()
+    act(() => {
+      const st = useChatStore.getState()
+      st.addUserMessage('s1', 'hi')
+      st.beginPrompt('s1')
+    })
+    send(ws, { type: 'session_update', seq: 1, data: { update: chunkFrame('hello') } })
+    flushRaf()
+    send(ws, {
+      type: 'prompt_done',
+      stop_reason: 'end_turn',
+      row_id: 'row-ttft',
+      duration: { work_ms: 3_000, wait_ms: 0, ttft_ms: 780, finished_at: '2026-12-27T08:00:00+00:00' },
+    })
+    const msgs = useChatStore.getState().states['s1'].messages
+    const settled = msgs.find((m) => m.role === 'assistant')
+    expect(settled?.streaming).toBe(false)
+    expect(settled?.ttftMs).toBe(780)
+    expect(getLiveTurnStats('s1')).toBeNull()
   })
 
   it('Superseded 终态：停表定稿且不 fire attention；随后 turn_state(active:true) 重开计时', () => {
@@ -218,7 +240,7 @@ describe('useAcpChat 迟到帧收敛（终态帧先到）', () => {
     const st2 = useChatStore.getState().states['s1']
     expect(st2.sending).toBe(true)
     send(ws, { type: 'turn_stats', work_ms: 100 })
-    expect(getLiveTurnStats('s1')).toEqual({ workMs: 100, toolMs: null, tps: null })
+    expect(getLiveTurnStats('s1')).toEqual({ workMs: 100, toolMs: null, tps: null, ttftMs: null })
     expect(fakeAttention.fire).not.toHaveBeenCalled()
   })
 })

@@ -543,12 +543,12 @@ and render rich cards instead of the current text-only fallback.
   **为什么按 `row_id` 而不是文本匹配**：后端一个 turn 一行，前端本 turn 可能不止一条消息；且文本相等这个不变式易漂移（丢帧、cancel 补发帧、拆分粒度），对不上就会 INSERT 重复行。`ChatMessage.dbId` 承载「已知的真 DB 行 id」（hydrate 行 / `turn_snapshot` 的 `row_id`），本地 `genId()` 的消息不填——谎报会静默命中零行。
   **纯工具调用 turn 的 `text` 为空**（后端只累积 `AgentMessageChunk`），却恰好是 blocks 最肥的一类，所以后端的空 text 跳过守卫只作用于文本匹配路径。
 
-### ACP 实时读数（工作时长 / 工具耗时 / tok/s）：后端结算、前端只显示
+### ACP 实时读数（工作时长 / 首字 TTFT / 工具耗时 / tok/s）：后端结算、前端只显示
 
-三项读数的估算**整体在后端**（`src/acp/turn_accumulator.rs`，口径与回归向量见工作时长计划 E23）：流式期经 WS `turn_stats{work_ms, tool_ms?, tps?}` 帧约 1Hz 推送（`TurnEvent::Started` 后立刻一帧、连接时首个 tick 立即就绪），定稿时随 `prompt_done.duration` 下发并落 `chat_messages`（`duration_ms` / `tool_ms` / `tps`），刷新后由 hydrate 逐消息带回。前端退化为纯显示：
+读数**整体在后端**计算与实测（`src/acp/turn_accumulator.rs`，口径与回归向量见工作时长计划 E23/E28）：流式期经 WS `turn_stats{work_ms, tool_ms?, tps?, ttft_ms?}` 帧约 1Hz 推送（`TurnEvent::Started` 后立刻一帧、连接时首个 tick 立即就绪），定稿时随 `prompt_done.duration` 下发并落 `chat_messages`（`duration_ms` / `tool_ms` / `tps` / `ttft_ms`），刷新后由 hydrate 逐消息带回。前端退化为纯显示：
 
 - `utils/turnStats.ts`：推送读数的模块级有界缓存（`MAX_TRACKED_SESSIONS` 插入序淘汰）+ 订阅回调；`ChatMessage.tsx` 的流式读数（元信息行 `LiveWorkElapsed`）订阅后直写 DOM，不进 React state——隐藏标签页不受定时器节流影响（驱动源是 WS 帧而非本地 `setInterval`）。**流式读数只挂最后一条 assistant 消息**：`turn_stats` 是会话级读数，同一 turn 可能被 system 通知 / 工具卡切成多条 streaming 消息，逐条渲染会让同一组「工作中 … · 工具 … · … tok/s」重复出现（2026-10-18 修复）。收纳行流式期只显示计数、不显示实时时长；结算后才显示 `durationMs`。
-- 定稿读数渲染 `message.toolMs` / `message.tps`（三态：`undefined`/`null` = 无读数不渲染，`0` 同样不渲染），挂在**各自的消息**上——历史行显示自己那一轮的值，不再有「只挂最后一条 assistant」的全局门控（那是内存快照按会话存的旧规避手段）。但同一 turn 的多条 streaming 消息共同对应后端同一行（turn 回写按 id 快照合并），`markDone` 只把结算读数（`durationMs`/`waitMs`/`toolMs`/`tps`/`finishedAt`）落到**该 turn 的最后一条**，避免定稿后在多条气泡底部重复同一组读数。
+- 定稿读数渲染 `message.ttftMs` / `message.toolMs` / `message.tps`（各自由 `utils/formatTime.ts` 的 `formatTtft` / `formatToolDuration` / `formatTps` 收口：`undefined`/`null` 一律不渲染；`ttftMs` 0 有效、亚秒出 `850ms`；`toolMs` 0 不渲染），挂在**各自的消息**上——历史行显示自己那一轮的值，不再有「只挂最后一条 assistant」的全局门控（那是内存快照按会话存的旧规避手段）。但同一 turn 的多条 streaming 消息共同对应后端同一行（turn 回写按 id 快照合并），`markDone` 只把结算读数（`durationMs`/`waitMs`/`toolMs`/`tps`/`ttftMs`/`finishedAt`）落到**该 turn 的最后一条**，避免定稿后在多条气泡底部重复同一组读数。
 - 旧 `utils/turnClock.ts`（本地估算）已随 E23 删除；`useAcpChat` 不再做字符计数 / 工具状态喂表，`chatStore` 不再有起表/停表/冻表接线。
 
 
