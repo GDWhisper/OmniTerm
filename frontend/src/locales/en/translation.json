@@ -399,6 +399,7 @@
   "chat.msg.working": "working {{dur}}",
   "chat.msg.omniComputed": "ACP does not provide this data; OmniTerm computes it",
   "chat.msg.toolTime": "tools {{dur}}",
+  "chat.msg.ttft": "TTFT {{dur}}",
   "chat.msg.tps": "{{tps}} tok/s",
   "chat.msg.regenerate": "regenerate",
   "chat.status.connecting": "connecting…",

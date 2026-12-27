@@ -258,14 +258,15 @@ export interface SlashCommand {
  * `workMs` = agent 工作时间，`waitMs` = 其中等真人审批的时间；
  * `toolMs`/`tps` = 工具耗时与输出速率估算（null = 该读数为空：工具跟踪失效 /
  * 无可测流式窗口）；`finishedAt` = turn 定稿时刻（RFC3339，底部读数主段
- * 「结束于 14:32」据此显示）。全部由后端累积器结算（前端不计算，见 work-time
- * 计划 E23）。
+ * 「结束于 14:32」据此显示）；`ttftMs` = 首字延迟 TTFT（null/缺省 = 本轮无非空文本
+ * 输出）。全部由后端累积器结算（前端不计算，见 work-time 计划 E23/E28）。
  */
 export interface TurnDuration {
   workMs: number
   waitMs: number
   toolMs?: number | null
   tps?: number | null
+  ttftMs?: number | null
   finishedAt?: string | null
 }
 
@@ -334,6 +335,11 @@ export interface ChatMessage {
    * `undefined`/`null` = 无可测流式窗口（历史行 / 未测得）。仅用于显示。
    */
   tps?: number | null
+  /**
+   * 该 turn 的首字延迟 TTFT（ms，后端在工作坐标上实测并落库，已扣审批等待）。来源同
+   * `durationMs`；`undefined`/`null` = 迁移前历史行或本轮无非空文本输出，不渲染。
+   */
+  ttftMs?: number | null
   /**
    * 该 turn 的定稿时刻（RFC3339，UTC 墙钟）。来源同 `durationMs`；hydrate 自
    * `chat_messages.finished_at`，`prompt_done` 时由后端结算下发（与落库同一值，
@@ -1661,6 +1667,9 @@ export const useChatStore = create<ChatStore>((set, getStore) => ({
                     waitMs: timing?.waitMs ?? m.waitMs,
                     toolMs: timing?.toolMs ?? m.toolMs,
                     tps: timing?.tps ?? m.tps,
+                    // 有定稿载荷时 ttftMs 为权威结算值（null = 本轮无非空文本输出，清掉
+                    // 旧值）；无 timing（turn_state(false) 离线兜底）时保留已有值。
+                    ttftMs: timing ? (timing.ttftMs ?? null) : m.ttftMs,
                     finishedAt: timing?.finishedAt ?? m.finishedAt,
                   }
                 : null),

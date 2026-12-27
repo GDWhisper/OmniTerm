@@ -399,6 +399,7 @@
   "chat.msg.working": "工作中 {{dur}}",
   "chat.msg.omniComputed": "ACP 不提供该数据，由 OmniTerm 计算",
   "chat.msg.toolTime": "工具 {{dur}}",
+  "chat.msg.ttft": "首字 {{dur}}",
   "chat.msg.tps": "{{tps}} tok/s",
   "chat.msg.regenerate": "重新生成",
   "chat.status.connecting": "连接中…",

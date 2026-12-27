@@ -25,6 +25,8 @@ export interface StoredMessage {
    *  无可测流式窗口）。 */
   toolMs?: number | null
   tps?: number | null
+  /** 首字延迟 TTFT（ms）；null = 迁移前历史行或本轮无非空文本输出。 */
+  ttftMs?: number | null
   /** turn 定稿时刻（RFC3339）；null = 无记录（迁移前的历史行），该段不渲染。 */
   finishedAt?: string | null
   /** mid-turn 告知归属的 turn 行 id；null = 无归属（终态告知）或迁移前的历史行。 */
@@ -104,6 +106,7 @@ export function toChatMessages(
       waitMs: m.waitMs,
       toolMs: m.toolMs,
       tps: m.tps,
+      ttftMs: m.ttftMs,
       finishedAt: m.finishedAt,
       turnRowId: m.turnRowId,
     }

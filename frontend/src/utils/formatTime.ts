@@ -67,6 +67,19 @@ export function formatToolDuration(ms: number | null | undefined, locale?: strin
   return formatWorkDuration(ms, locale)
 }
 
+/**
+ * 首字延迟（TTFT，ms）格式化：`null/undefined`（历史行 / 本轮无非空文本输出）或负值
+ * → `null`（整段不渲染）；亚秒用 `Intl` millisecond 单位出字形（`850ms`），≥1s 复用
+ * `formatWorkDuration`（`2秒` / `2s`）。TTFT 是实测延迟，0 表示亚毫秒级到达，照常显示。
+ */
+export function formatTtft(ms: number | null | undefined, locale?: string): string | null {
+  if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return null
+  if (ms < 1000) {
+    return new Intl.NumberFormat(locale, { style: 'unit', unit: 'millisecond', unitDisplay: 'narrow' }).format(Math.round(ms))
+  }
+  return formatWorkDuration(ms, locale)
+}
+
 export type RelativeAgeParts =
   | { unit: 'now' }
   | { unit: 'minute' | 'hour' | 'day' | 'month' | 'year'; value: number }

@@ -111,7 +111,7 @@ pub async fn list_messages_page(
     // before returning. One extra row is fetched to detect "there is an older page".
     let rows: Vec<ChatMessageRow> = sqlx::query_as(
         "SELECT role, text, created_at, id, blocks, status, last_seq, duration_ms, wait_ms, \
-                tool_ms, tps, finished_at, turn_row_id \
+                tool_ms, tps, ttft_ms, finished_at, turn_row_id \
          FROM chat_messages \
          WHERE session_id = ? \
            AND (? IS NULL OR created_at < ? OR (created_at = ? AND id < ?)) \
@@ -183,7 +183,7 @@ pub async fn list_messages_page_at(
     // 的并列行里目标行也在页内。
     let rows: Vec<ChatMessageRow> = sqlx::query_as(
         "SELECT role, text, created_at, id, blocks, status, last_seq, duration_ms, wait_ms, \
-                tool_ms, tps, finished_at, turn_row_id \
+                tool_ms, tps, ttft_ms, finished_at, turn_row_id \
          FROM chat_messages \
          WHERE session_id = ? \
            AND (created_at < ? OR (created_at = ? AND id <= ?)) \
@@ -460,6 +460,9 @@ pub struct ChatMessageRow {
     pub tool_ms: Option<i64>,
     /// 该 turn 的输出速率估算（tokens/s，估算）。NULL = 无可测窗口（含迁移前历史行）。
     pub tps: Option<f64>,
+    /// 该 turn 的首字延迟 TTFT（ms，首个非空文本 chunk 工作坐标时刻）。NULL = 迁移前
+    /// 的历史行或本轮无非空文本输出（纯工具/空 turn），前端对 NULL 不渲染。
+    pub ttft_ms: Option<i64>,
     /// 该 turn 的定稿时刻（RFC3339，UTC）。NULL = 迁移前的历史行（无结束时刻记录，
     /// 不可追溯）——前端底部读数主段「结束于 14:32」据此渲染，NULL 不渲染。
     pub finished_at: Option<String>,
@@ -497,31 +500,28 @@ pub async fn upsert_streaming_message(
     Ok(())
 }
 
-/// Mark an in-progress assistant row as finalized and record the turn's duration.
+/// Mark an in-progress assistant row as finalized and record the turn's timing.
 ///
 /// 时长与定稿同一条 UPDATE：`duration_ms`/`wait_ms` 只在 turn 结束那一刻才知道，拆开写
 /// 就存在「行已 complete 但时长缺失」的半成品状态（前端会把它当 0 而非未知）。
-/// `finished_at`（RFC3339）= turn 定稿时刻，由累积器生成并与 `prompt_done` 下发共用
-/// 同一值——底部读数主段「结束于 14:32」据此渲染，刷新前后一致。
+/// `timing` 取 [`crate::acp::turn_accumulator::TurnAccumulator::finalize_turn`] 的结算值（与 `prompt_done.duration`
+/// 下发同一个 `TurnTiming`），其中 `finished_at`（RFC3339）驱动底部「结束于 14:32」。
 /// Idempotent — a missing/already-complete row is a no-op.
 pub async fn finalize_message(
     db: &SqlitePool,
     row_id: &str,
-    duration_ms: i64,
-    wait_ms: i64,
-    tool_ms: Option<i64>,
-    tps: Option<f64>,
-    finished_at: &str,
+    timing: &crate::acp::turn_accumulator::TurnTiming,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE chat_messages SET status = 'complete', duration_ms = ?, wait_ms = ?, \
-         tool_ms = ?, tps = ?, finished_at = ? WHERE id = ?",
+         tool_ms = ?, tps = ?, ttft_ms = ?, finished_at = ? WHERE id = ?",
     )
-    .bind(duration_ms)
-    .bind(wait_ms)
-    .bind(tool_ms)
-    .bind(tps)
-    .bind(finished_at)
+    .bind(timing.work_ms as i64)
+    .bind(timing.wait_ms as i64)
+    .bind(timing.tool_ms.map(|v| v as i64))
+    .bind(timing.tps)
+    .bind(timing.ttft_ms.map(|v| v as i64))
+    .bind(&timing.finished_at)
     .bind(row_id)
     .execute(db)
     .await?;
@@ -1625,17 +1625,16 @@ mod tests {
         let db = fresh_db().await;
         seed_row(&db, "row-a", "assistant", "OK", "2026-08-10T00:00:01Z").await;
 
-        finalize_message(
-            &db,
-            "row-a",
-            4200,
-            800,
-            Some(1500),
-            Some(42.5),
-            "2026-10-16T08:00:00+00:00",
-        )
-        .await
-        .expect("finalize");
+        let timing = crate::acp::turn_accumulator::TurnTiming {
+            work_ms: 4200,
+            wait_ms: 800,
+            tool_ms: Some(1500),
+            tps: Some(42.5),
+            ttft_ms: Some(850),
+            finished_at: "2026-10-16T08:00:00+00:00".into(),
+            row_id: Some("row-a".into()),
+        };
+        finalize_message(&db, "row-a", &timing).await.expect("finalize");
 
         let page = list_messages_page(&db, SESSION, None, 10, usize::MAX).await.expect("page");
         let row = page.rows.first().expect("一行");
@@ -1644,29 +1643,38 @@ mod tests {
         assert_eq!(row.wait_ms, Some(800));
         assert_eq!(row.tool_ms, Some(1500));
         assert_eq!(row.tps, Some(42.5));
+        assert_eq!(row.ttft_ms, Some(850));
         assert_eq!(row.finished_at.as_deref(), Some("2026-10-16T08:00:00+00:00"));
     }
 
-    /// 工具跟踪越界失效（tool_ms = None）与「无速率」（tps = None）必须原样落为
-    /// NULL 而不是 0——前端对 NULL 不渲染，对 0 的 tps 同样不渲染，但语义上
-    /// 「失效」与「测得零」是两回事。
+    /// 工具跟踪越界失效（tool_ms = None）、「无速率」（tps = None）与「无非空文本输出」
+    /// （ttft_ms = None）必须原样落为 NULL 而不是 0——前端对 NULL 不渲染，语义上
+    /// 「未知/未发生」与「测得零」是两回事。
     #[tokio::test]
     async fn finalize_message_keeps_null_estimates_null() {
         let db = fresh_db().await;
         seed_row(&db, "row-b", "assistant", "OK", "2026-08-10T00:00:01Z").await;
 
-        finalize_message(&db, "row-b", 1000, 0, None, None, "2026-10-16T08:00:00+00:00")
-            .await
-            .expect("finalize");
+        let timing = crate::acp::turn_accumulator::TurnTiming {
+            work_ms: 1000,
+            wait_ms: 0,
+            tool_ms: None,
+            tps: None,
+            ttft_ms: None,
+            finished_at: "2026-10-16T08:00:00+00:00".into(),
+            row_id: Some("row-b".into()),
+        };
+        finalize_message(&db, "row-b", &timing).await.expect("finalize");
 
         let page = list_messages_page(&db, SESSION, None, 10, usize::MAX).await.expect("page");
         let row = page.rows.first().expect("一行");
         assert_eq!(row.tool_ms, None);
         assert_eq!(row.tps, None);
+        assert_eq!(row.ttft_ms, None);
     }
 
     /// 迁移前的历史行没有结束时刻记录 → 时长必须是 NULL（未知），不得被读成 0。
-    /// 工具耗时、速率与定稿时刻同理（NULL = 不可追溯）。
+    /// 工具耗时、速率、TTFT 与定稿时刻同理（NULL = 不可追溯）。
     #[tokio::test]
     async fn legacy_rows_read_back_with_unknown_duration() {
         let db = fresh_db().await;
@@ -1678,6 +1686,7 @@ mod tests {
         assert_eq!(row.wait_ms, None);
         assert_eq!(row.tool_ms, None);
         assert_eq!(row.tps, None);
+        assert_eq!(row.ttft_ms, None);
         assert_eq!(row.finished_at, None, "定稿时刻无记录 → NULL，前端该段不渲染");
     }
 
